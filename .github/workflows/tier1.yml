@@ -64,7 +64,7 @@ jobs:
           # otherwise the repo's main branch.
           linked() {
             if [ -n "$BRANCH" ] &&
-              git ls-remote --exit-code --heads "https://github.com/PimpinPumpkin/$1.git" "refs/heads/$BRANCH" > /dev/null; then
+              git ls-remote --exit-code --heads "https://github.com/passbundle/$1.git" "refs/heads/$BRANCH" > /dev/null; then
               echo "$BRANCH"
             else
               echo "$2"
@@ -72,19 +72,19 @@ jobs:
           }
           # Repository names compare without case (the meta repo is "Passbundle").
           caller=$(echo "$CALLER" | tr '[:upper:]' '[:lower:]')
-          if [ "$caller" = pimpinpumpkin/passbundle-server ]; then
+          if [ "$caller" = passbundle/passbundle-server ]; then
             server=${SERVER_IN:-keykeeper}
           else
             server=$(linked passbundle-server keykeeper)
           fi
-          if [ "$caller" = pimpinpumpkin/passbundle-clients ]; then
+          if [ "$caller" = passbundle/passbundle-clients ]; then
             clients=${CLIENTS_IN:-keykeeper}
           else
             clients=$(linked passbundle-clients keykeeper)
           fi
           # The meta repo's own runs test their own commit (checkout's default).
           meta=
-          if [ "$caller" != pimpinpumpkin/passbundle ]; then
+          if [ "$caller" != passbundle/passbundle ]; then
             meta=$(linked Passbundle main)
           fi
           # Our own apps' core, for the interop test (passbundle-apps has its own CI).
@@ -98,7 +98,7 @@ jobs:
               printf '%s' "$2"
               return
             fi
-            sha=$(git ls-remote "https://github.com/PimpinPumpkin/$1.git" "refs/heads/$2" |
+            sha=$(git ls-remote "https://github.com/passbundle/$1.git" "refs/heads/$2" |
               awk -v ref="refs/heads/$2" '$2 == ref { print $1 }')
             if [ -z "$sha" ]; then
               echo "No branch $2 in $1." >&2
@@ -142,7 +142,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-server
+          repository: passbundle/passbundle-server
           ref: ${{ needs.refs.outputs.server }}
           persist-credentials: false
       - name: Install build dependencies
@@ -151,7 +151,7 @@ jobs:
         run: rustup toolchain install
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/Passbundle
+          repository: passbundle/Passbundle
           ref: ${{ needs.refs.outputs.meta }}
           path: meta
           sparse-checkout: docs/vectors
@@ -216,7 +216,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ needs.refs.outputs.clients }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -250,7 +250,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ needs.refs.outputs.clients }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -292,12 +292,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/Passbundle
+          repository: passbundle/Passbundle
           ref: ${{ needs.refs.outputs.meta }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ needs.refs.outputs.clients }}
           path: clients
           sparse-checkout: .keykeeper-base
@@ -353,13 +353,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ needs.refs.outputs.clients }}
           path: clients
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/Passbundle
+          repository: passbundle/Passbundle
           ref: ${{ needs.refs.outputs.meta }}
           path: meta
           sparse-checkout: tools/cli
@@ -393,7 +393,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ needs.refs.outputs.clients }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -404,7 +404,7 @@ jobs:
         run: npm ci --no-audit --no-fund
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-apps
+          repository: passbundle/passbundle-apps
           ref: ${{ needs.refs.outputs.apps }}
           path: passbundle-apps
           sparse-checkout: |
@@ -418,7 +418,7 @@ jobs:
         run: node scripts/keykeeper/check-script-vectors.mjs libs/admin-console/src/common/keykeeper/script-access.vectors.json .
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/Passbundle
+          repository: passbundle/Passbundle
           ref: ${{ needs.refs.outputs.meta }}
           path: meta
           sparse-checkout: docs/vectors
@@ -630,7 +630,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ needs.refs.outputs.clients }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -701,12 +701,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/Passbundle
+          repository: passbundle/Passbundle
           ref: ${{ needs.refs.outputs.meta }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-server
+          repository: passbundle/passbundle-server
           ref: ${{ needs.refs.outputs.server }}
           path: server
           sparse-checkout: src/static/scripts
@@ -740,7 +740,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/Passbundle
+          repository: passbundle/Passbundle
           ref: ${{ needs.refs.outputs.meta }}
           persist-credentials: false
       - name: Lint the scripts
@@ -761,12 +761,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-apps
+          repository: passbundle/passbundle-apps
           ref: ${{ needs.refs.outputs.apps }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ needs.refs.outputs.clients }}
           path: clients
           sparse-checkout: brand
@@ -814,7 +814,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-apps
+          repository: passbundle/passbundle-apps
           ref: ${{ needs.refs.outputs.apps }}
           persist-credentials: false
       - name: The OS secret store's headers
@@ -867,7 +867,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/Passbundle
+          repository: passbundle/Passbundle
           ref: ${{ needs.refs.outputs.meta }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -943,7 +943,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/Passbundle
+          repository: passbundle/Passbundle
           ref: ${{ needs.refs.outputs.meta }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1014,7 +1014,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/Passbundle
+          repository: passbundle/Passbundle
           ref: ${{ needs.refs.outputs.meta }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1104,7 +1104,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/Passbundle
+          repository: passbundle/Passbundle
           ref: ${{ needs.refs.outputs.meta }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

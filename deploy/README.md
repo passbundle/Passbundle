@@ -8,7 +8,7 @@ PassBundle's server and branded web vault in one container image, for the hosted
 
 ## Getting the image
 
-Each release is published to GitHub's container registry as `ghcr.io/pimpinpumpkin/passbundle`, tagged with its version (like `0.1.0`), and the newest also as `latest`. There's no release yet: the first is the owner's to tag ("Making a release"), and until then there's no image to pull. Run the Release workflow instead and load its `image` artifact, which is `passbundle:release`:
+Each release is published to GitHub's container registry as `ghcr.io/passbundle/passbundle`, tagged with its version (like `0.1.0`), and the newest also as `latest`. There's no release yet: the first is the owner's to tag ("Making a release"), and until then there's no image to pull. Run the Release workflow instead and load its `image` artifact, which is `passbundle:release`:
 
 ```sh
 gunzip -c passbundle-image.tar.gz | docker load
@@ -17,7 +17,7 @@ gunzip -c passbundle-image.tar.gz | docker load
 Once there's a release:
 
 ```sh
-docker pull ghcr.io/pimpinpumpkin/passbundle:0.1.0
+docker pull ghcr.io/passbundle/passbundle:0.1.0
 ```
 
 ### Checking where it came from
@@ -26,21 +26,21 @@ A release's image is signed with cosign without a key: Sigstore gives the Releas
 
 ```sh
 version=0.1.0
-cosign verify ghcr.io/pimpinpumpkin/passbundle:$version \
-  --certificate-identity "https://github.com/PimpinPumpkin/Passbundle/.github/workflows/release.yml@refs/tags/server-v$version" \
+cosign verify ghcr.io/passbundle/passbundle:$version \
+  --certificate-identity "https://github.com/passbundle/Passbundle/.github/workflows/release.yml@refs/tags/server-v$version" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 It also has GitHub's build provenance attestation, which says which workflow run built it, from which commit of this repository. Check it with the GitHub CLI, signed in to GitHub:
 
 ```sh
-gh attestation verify oci://ghcr.io/pimpinpumpkin/passbundle:$version \
-  --repo PimpinPumpkin/Passbundle \
-  --signer-workflow PimpinPumpkin/Passbundle/.github/workflows/release.yml \
+gh attestation verify oci://ghcr.io/passbundle/passbundle:$version \
+  --repo passbundle/Passbundle \
+  --signer-workflow passbundle/Passbundle/.github/workflows/release.yml \
   --source-ref refs/tags/server-v$version
 ```
 
-Both check the image the tag points to when you run them. A tag can be moved and a digest can't, so to run exactly what you checked, use its digest: after `docker pull`, `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/pimpinpumpkin/passbundle:$version` prints `ghcr.io/pimpinpumpkin/passbundle@sha256:...`, which both checks and `docker run` take in place of the tag. The image's labels (above) name the server and clients commits in it, the same ones `deploy/release-commits.txt` names at the release's tag.
+Both check the image the tag points to when you run them. A tag can be moved and a digest can't, so to run exactly what you checked, use its digest: after `docker pull`, `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/passbundle/passbundle:$version` prints `ghcr.io/passbundle/passbundle@sha256:...`, which both checks and `docker run` take in place of the tag. The image's labels (above) name the server and clients commits in it, the same ones `deploy/release-commits.txt` names at the release's tag.
 
 ## Running it
 
@@ -51,7 +51,7 @@ docker run -d --name passbundle --network passbundle -v passbundle-data:/data \
   passbundle:release
 ```
 
-With a release, use `ghcr.io/pimpinpumpkin/passbundle:<version>` in place of `passbundle:release`.
+With a release, use `ghcr.io/passbundle/passbundle:<version>` in place of `passbundle:release`.
 
 The apps refuse a server that isn't HTTPS, so put it behind something that serves HTTPS: a reverse proxy, or a Cloudflare tunnel, as the hosted service does. This example is for a reverse proxy that sets `X-Real-IP`, running as a container on the same network at the fixed address 172.30.53.2 (`--ip 172.30.53.2`), outside the range Docker hands out, and reaching the server at `http://passbundle:8080`. Requests that come in through a published port arrive from an address Docker chooses, so a proxy outside Docker is best trusted only if nothing else can reach the server. The hosted service runs its tunnel the same way, in its Compose stack (the private ops repo's `hosting/`).
 
@@ -207,7 +207,7 @@ The address comes from a phone, so the server reaches only public addresses ther
 
 A release is a tag on this repository, `server-v<major>.<minor>.<patch>`. The first is the owner's to tag.
 
-1. In a pull request, put the commits to release in `deploy/release-commits.txt`: `server=` and `clients=`, each a full commit SHA on that repository's `keykeeper` branch (`git ls-remote https://github.com/PimpinPumpkin/passbundle-server.git refs/heads/keykeeper` prints the newest, and the same for `passbundle-clients`). Merge it.
+1. In a pull request, put the commits to release in `deploy/release-commits.txt`: `server=` and `clients=`, each a full commit SHA on that repository's `keykeeper` branch (`git ls-remote https://github.com/passbundle/passbundle-server.git refs/heads/keykeeper` prints the newest, and the same for `passbundle-clients`). Merge it.
 2. On an up-to-date main, tag that merge and push the tag: `git tag server-v0.1.0 && git push origin server-v0.1.0`.
 3. The Release workflow builds the server and the web vault from those commits and the image from the tag's `deploy/`, and runs the smoke test. Only then does it push that same image (it checks the image's ID, so it's never a rebuild) as `0.1.0`, sign it, add the attestation, and tag it `latest` if it's the highest version tagged. It stops, publishing nothing, for a tag that isn't on main, a commit that isn't on its repository's `keykeeper`, an empty `deploy/release-commits.txt`, or a tag that isn't `server-v` and three numbers.
 4. The first push makes the package `passbundle` on GitHub, and a new package is private: anyone can pull it once it's made public in its settings (Package settings, Change visibility).

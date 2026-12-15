@@ -6,7 +6,7 @@ It runs on macOS (Apple silicon and Intel), Linux (x64 and arm64), and 64-bit Wi
 
 ## Install
 
-No release has been published yet. Until the first one, build it yourself ("Building it yourself" below). Releases will be at https://github.com/PimpinPumpkin/Passbundle/releases?q=cli-v&expanded=true (tagged `cli-v0.1.N`), each with one archive per platform:
+No release has been published yet. Until the first one, build it yourself ("Building it yourself" below). Releases will be at https://github.com/passbundle/Passbundle/releases?q=cli-v&expanded=true (tagged `cli-v0.1.N`), each with one archive per platform:
 
 | File | For |
 |---|---|
@@ -20,8 +20,8 @@ macOS and Linux, for yourself:
 
 ```sh
 version=0.1.5   # the release you picked
-curl -LO "https://github.com/PimpinPumpkin/Passbundle/releases/download/cli-v$version/passbundle-$version-linux-x64.tar.gz"
-curl -LO "https://github.com/PimpinPumpkin/Passbundle/releases/download/cli-v$version/SHA256SUMS"
+curl -LO "https://github.com/passbundle/Passbundle/releases/download/cli-v$version/passbundle-$version-linux-x64.tar.gz"
+curl -LO "https://github.com/passbundle/Passbundle/releases/download/cli-v$version/SHA256SUMS"
 shasum -a 256 -c SHA256SUMS --ignore-missing
 mkdir -p ~/.local/bin && tar -xzf "passbundle-$version-linux-x64.tar.gz" -C ~/.local/bin passbundle
 passbundle --version
@@ -328,7 +328,7 @@ openssl pkey -in passbundle-cli-release.pem -pubout -outform DER | tail -c 32 | 
 
 Then:
 
-1. Add the private key as a secret named `PASSBUNDLE_CLI_RELEASE_KEY`, best in an environment named `cli-release` whose deployment rule allows only `main` (Settings, Environments; then uncomment `environment: cli-release` in the workflow's sign job), or as a repository secret: `gh secret set PASSBUNDLE_CLI_RELEASE_KEY -R PimpinPumpkin/Passbundle --env cli-release < passbundle-cli-release.pem` (without `--env` for a repository secret).
+1. Add the private key as a secret named `PASSBUNDLE_CLI_RELEASE_KEY`, best in an environment named `cli-release` whose deployment rule allows only `main` (Settings, Environments; then uncomment `environment: cli-release` in the workflow's sign job), or as a repository secret: `gh secret set PASSBUNDLE_CLI_RELEASE_KEY -R passbundle/Passbundle --env cli-release < passbundle-cli-release.pem` (without `--env` for a repository secret).
 2. Put the public key's 64 hex digits in the workflow (`CLI_RELEASE_PUBLIC_KEY`) and in "Checking a download" above, in one commit, and in passbundle-clients' `brand/brand.json` (`cli.releaseKeys`, a list), which compiles it into the tool for `passbundle update`. Tier 1 checks the workflow's key is in that list, and that the list is empty while the workflow pins none. A secret without that pin, or that doesn't match it, stops the release rather than signing. Copies built before the key was in `releaseKeys` say updates aren't available: install the first signed release by hand.
 3. Keep `passbundle-cli-release.pem` offline (a password manager's attachment or an encrypted drive), and delete the copy you made it in.
 

@@ -13,7 +13,7 @@
 # deploy/release-commits.txt names at that tag, each of which must be on its
 # repository's keykeeper branch. Once the smoke test passes, the publish job
 # pushes that same image, not a rebuild (its ID is checked), to
-# ghcr.io/pimpinpumpkin/passbundle as the version, signs it with cosign
+# ghcr.io/passbundle/passbundle as the version, signs it with cosign
 # keyless (Sigstore, with GitHub's OIDC token: no key, no secret), adds
 # GitHub's build provenance attestation, and tags it latest when it's the
 # highest version tagged. That job is the only one that can write, and it
@@ -107,11 +107,11 @@ jobs:
               echo "$GITHUB_REF_NAME isn't on main: tag a commit on main." >&2
               exit 1
             fi
-            if ! merged PimpinPumpkin/passbundle-server "$server_pin" keykeeper; then
+            if ! merged passbundle/passbundle-server "$server_pin" keykeeper; then
               echo "passbundle-server $server_pin isn't on keykeeper: releases build only what's merged there." >&2
               exit 1
             fi
-            if ! merged PimpinPumpkin/passbundle-clients "$clients_pin" keykeeper; then
+            if ! merged passbundle/passbundle-clients "$clients_pin" keykeeper; then
               echo "passbundle-clients $clients_pin isn't on keykeeper: releases build only what's merged there." >&2
               exit 1
             fi
@@ -129,7 +129,7 @@ jobs:
             # where that repo has such a branch; else its keykeeper branch.
             linked() {
               if [ -n "$BRANCH" ] &&
-                git ls-remote --exit-code --heads "https://github.com/PimpinPumpkin/$1.git" "refs/heads/$BRANCH" > /dev/null; then
+                git ls-remote --exit-code --heads "https://github.com/passbundle/$1.git" "refs/heads/$BRANCH" > /dev/null; then
                 echo "$BRANCH"
               else
                 echo keykeeper
@@ -160,7 +160,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-server
+          repository: passbundle/passbundle-server
           ref: ${{ needs.refs.outputs.server }}
           persist-credentials: false
       - id: commit
@@ -191,7 +191,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ needs.refs.outputs.clients }}
           persist-credentials: false
       - id: commit
@@ -290,7 +290,7 @@ jobs:
       id-token: write # GitHub's OIDC token, for cosign's and the attestation's certificates
       attestations: write # keeps the attestation
     env:
-      IMAGE: ghcr.io/pimpinpumpkin/passbundle
+      IMAGE: ghcr.io/passbundle/passbundle
       VERSION: ${{ needs.refs.outputs.version }}
       TESTED: ${{ needs.image.outputs.id }}
     steps:
@@ -357,7 +357,7 @@ jobs:
       - name: Add the build provenance attestation
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ghcr.io/pimpinpumpkin/passbundle
+          subject-name: ghcr.io/passbundle/passbundle
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
           # Storage records are for organizations' repositories only.

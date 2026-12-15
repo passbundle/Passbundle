@@ -36,7 +36,7 @@ jobs:
         run: |
           for repo in passbundle-server passbundle-clients; do
             ref=keykeeper
-            if [ -n "$BRANCH" ] && git ls-remote --exit-code --heads "https://github.com/PimpinPumpkin/$repo.git" "refs/heads/$BRANCH" > /dev/null; then
+            if [ -n "$BRANCH" ] && git ls-remote --exit-code --heads "https://github.com/passbundle/$repo.git" "refs/heads/$BRANCH" > /dev/null; then
               ref=$BRANCH
             fi
             echo "${repo#passbundle-}=$ref" >> "$GITHUB_OUTPUT"
@@ -44,7 +44,7 @@ jobs:
           done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-server
+          repository: passbundle/passbundle-server
           ref: ${{ steps.refs.outputs.server }}
           path: server
           sparse-checkout: Cargo.lock
@@ -52,7 +52,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ steps.refs.outputs.clients }}
           path: clients
           sparse-checkout: |
@@ -62,7 +62,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-apps
+          repository: passbundle/passbundle-apps
           path: apps
           sparse-checkout: |
             agent/Cargo.lock

@@ -46,14 +46,14 @@ jobs:
         run: |
           # On demand, the one asked for; for a pull request, a linked branch of the same name if there is one.
           ref="${INPUT:-main}"
-          if [ -z "$INPUT" ] && [ -n "$HEAD" ] && git ls-remote --exit-code --heads https://github.com/PimpinPumpkin/passbundle-apps "$HEAD" > /dev/null; then
+          if [ -z "$INPUT" ] && [ -n "$HEAD" ] && git ls-remote --exit-code --heads https://github.com/passbundle/passbundle-apps "$HEAD" > /dev/null; then
             ref="$HEAD"
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "passbundle-apps: $ref"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-apps
+          repository: passbundle/passbundle-apps
           ref: ${{ steps.apps.outputs.ref }}
           path: apps
           persist-credentials: false

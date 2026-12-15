@@ -99,7 +99,7 @@ jobs:
           # there is one (as tier 1 does), else keykeeper.
           ref=${INPUT:-keykeeper}
           if [ -n "$BRANCH" ] &&
-            git ls-remote --exit-code --heads https://github.com/PimpinPumpkin/passbundle-clients.git "refs/heads/$BRANCH" > /dev/null; then
+            git ls-remote --exit-code --heads https://github.com/passbundle/passbundle-clients.git "refs/heads/$BRANCH" > /dev/null; then
             ref=$BRANCH
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
@@ -109,7 +109,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ steps.ref.outputs.ref }}
           path: clients
           # The history, for the notes.
@@ -183,11 +183,11 @@ jobs:
             echo
             echo "${changes:-- Changes in the code the command-line tool shares with the web vault and the extension}"
             echo
-            echo "Built from PimpinPumpkin/passbundle-clients at $SHA."
+            echo "Built from passbundle/passbundle-clients at $SHA."
             echo
             echo "Files: passbundle-$VERSION-macos-arm64.tar.gz is for Macs with Apple silicon and passbundle-$VERSION-macos-x64.tar.gz for Intel Macs; passbundle-$VERSION-linux-x64.tar.gz and passbundle-$VERSION-linux-arm64.tar.gz for 64-bit Linux; passbundle-$VERSION-windows-x64.zip for 64-bit Windows. Each holds the passbundle program, its license, and where its source is. manifest.json names them with their sizes and SHA-256, and SHA256SUMS lists every file's SHA-256."
             echo
-            echo "How to install it, sign in, and use it in scripts: https://github.com/PimpinPumpkin/Passbundle/blob/main/docs/cli.md. To update a copy you installed for yourself, run \`passbundle update\` (once releases are signed with the CLI release key; until then, install the new release the same way)."
+            echo "How to install it, sign in, and use it in scripts: https://github.com/passbundle/Passbundle/blob/main/docs/cli.md. To update a copy you installed for yourself, run \`passbundle update\` (once releases are signed with the CLI release key; until then, install the new release the same way)."
           )
           echo "$notes"
           end="NOTES_$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
@@ -241,7 +241,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ needs.plan.outputs.sha }}
           path: clients
           persist-credentials: false
@@ -262,9 +262,9 @@ jobs:
             echo
             echo "Free software under the GNU General Public License, version 3 (LICENSE.txt),"
             echo "based on the open-source Bitwarden command-line tool. Its source:"
-            echo "https://github.com/PimpinPumpkin/passbundle-clients/tree/$SHA/apps/cli"
+            echo "https://github.com/passbundle/passbundle-clients/tree/$SHA/apps/cli"
             echo
-            echo "How to use it: https://github.com/PimpinPumpkin/Passbundle/blob/main/docs/cli.md"
+            echo "How to use it: https://github.com/passbundle/Passbundle/blob/main/docs/cli.md"
           } > stage/README.txt
           mkdir dist
           name="passbundle-$VERSION-$PLATFORM"
