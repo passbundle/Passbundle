@@ -368,12 +368,14 @@ const wrapNamed = (name) => wraps.find((w) => w.name === name);
 const rawOf = (w) => Buffer.from(w.wrap.slice(4), "base64");
 
 // Wraps to refuse, each with who reads it, for what, and where opening must
-// refuse it: "prefix" (not `pq1.`), "length" (not base64 of 1,785 bytes),
-// "format", "suite", "purpose" (not the one expected where it was found),
-// "recipient" (the hash doesn't name the reader's own public key), or
-// "open" (HPKE doesn't open it: decapsulation or the AEAD fails). Opening
-// says "made by a newer app" for a format or suite it doesn't know, and
-// "damaged" for everything else.
+// refuse it, in this order, all before decapsulating: "prefix" (not `pq1.`),
+// "base64" (what follows isn't standard base64), then, with at least 7
+// bytes, "format" and "suite" (read first, whatever the length), then
+// "length" (fewer than 7 bytes, or not 1,785 for this suite), "purpose" (not
+// the one expected where it was found), "recipient" (the hash doesn't name
+// the reader's own public key), and last "open" (HPKE doesn't open it:
+// decapsulation or the AEAD fails). Opening says "made by a newer app" for a
+// format or suite it doesn't know, and "damaged" for everything else.
 const forBen = wrapNamed("Acme's key for Ben, a member");
 const forAna = wrapNamed("Acme's key for Ana, its owner");
 const benReads = { reader: "ben", purpose: 1, context: [ids.acme, ids.ben] };
@@ -425,10 +427,31 @@ const refusals = [
   { name: "1,784 bytes", wrap: wrapText(rawOf(forBen).subarray(0, WRAP_LEN - 1)), ...benReads, refusedAt: "length" },
   { name: "1,786 bytes", wrap: wrapText(Buffer.concat([rawOf(forBen), Buffer.from([0])])), ...benReads, refusedAt: "length" },
   { name: "nothing after pq1.", wrap: "pq1.", ...benReads, refusedAt: "length" },
-  { name: "a line break in the base64", wrap: `pq1.${body.slice(0, 76)}\n${body.slice(76)}`, ...benReads, refusedAt: "length" },
-  { name: "a space at the end", wrap: `pq1.${body} `, ...benReads, refusedAt: "length" },
-  { name: "padding where there is none", wrap: `pq1.${body}=`, ...benReads, refusedAt: "length" },
-  { name: "base64url's - in it", wrap: `pq1.-${body.slice(1)}`, ...benReads, refusedAt: "length" },
+  { name: "a line break in the base64", wrap: `pq1.${body.slice(0, 76)}\n${body.slice(76)}`, ...benReads, refusedAt: "base64" },
+  { name: "a space at the end", wrap: `pq1.${body} `, ...benReads, refusedAt: "base64" },
+  { name: "padding where there is none", wrap: `pq1.${body}=`, ...benReads, refusedAt: "base64" },
+  { name: "base64url's - in it", wrap: `pq1.-${body.slice(1)}`, ...benReads, refusedAt: "base64" },
+  { name: "6 bytes", wrap: wrapText(rawOf(forBen).subarray(0, 6)), ...benReads, refusedAt: "length" },
+  { name: "the first 7 bytes, this suite's", wrap: wrapText(rawOf(forBen).subarray(0, 7)), ...benReads, refusedAt: "length" },
+  { name: "format 2 in 6 bytes", wrap: wrapText(Buffer.from([2, 0, 0x51, 0, 2, 0])), ...benReads, refusedAt: "length" },
+  {
+    name: "format 2 and 100 bytes",
+    wrap: wrapText(Buffer.concat([Buffer.from([2]), rawOf(forBen).subarray(1, 100)])),
+    ...benReads,
+    refusedAt: "format",
+  },
+  {
+    name: "an unknown KEM (0x0052) and 2,000 bytes",
+    wrap: wrapText(Buffer.concat([Buffer.from([1, 0, 0x52]), rawOf(forBen).subarray(3), Buffer.alloc(2000 - WRAP_LEN)])),
+    ...benReads,
+    refusedAt: "suite",
+  },
+  {
+    name: "an unknown AEAD (0x0003) and 7 bytes",
+    wrap: wrapText(Buffer.from([1, 0, 0x51, 0, 2, 0, 3])),
+    ...benReads,
+    refusedAt: "suite",
+  },
   { name: "format 2", wrap: changed(forBen, 0, 2), ...benReads, refusedAt: "format" },
   { name: "format 0", wrap: changed(forBen, 0, 0), ...benReads, refusedAt: "format" },
   { name: "KEM MLKEM768-P256 (0x0050)", wrap: changedU16(forBen, 1, 0x0050), ...benReads, refusedAt: "suite" },

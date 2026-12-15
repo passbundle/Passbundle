@@ -5,9 +5,10 @@
 //
 //	go run . check <docs/vectors> <eff-large.txt>
 //
-// checks every value in the official vectors (official/), and every key,
+// checks every value in the official vectors (official/), every key,
 // wrap, refusal, and form in hybrid-wrap-v1.json, opening each wrap with
-// crypto/hpke under the opening rules written here from DESIGN.md.
+// crypto/hpke under the opening rules written here from DESIGN.md, and every
+// proof, refusal, and form in join-proofs-v2.json.
 //
 //	go run . fresh <docs/vectors/hybrid-wrap-v1.json> <out.json>
 //
@@ -353,15 +354,20 @@ type refused struct{ at string }
 
 func (r refused) Error() string { return "refused at " + r.at }
 
-// open follows DESIGN.md's order: `pq1.` and 1,785 bytes, format 1, a suite
-// this app supports, the purpose expected, the SHA-256 of the reader's own
-// public key, then HPKE with the same info and aad; the result is 64 bytes.
+// open follows DESIGN.md's order, all before decapsulating: `pq1.`,
+// standard base64, then with at least 7 bytes the format and the suite
+// (whatever the length), then 1,785 bytes for this suite, the purpose
+// expected, the SHA-256 of the reader's own public key; then HPKE with the
+// same info and aad, and the result is 64 bytes.
 func open(text string, me reader, purpose int, context []string) ([]byte, error) {
 	if !strings.HasPrefix(text, "pq1.") {
 		return nil, refused{"prefix"}
 	}
 	raw, ok := strictBase64(text[4:])
-	if !ok || len(raw) != wrapLen {
+	if !ok {
+		return nil, refused{"base64"}
+	}
+	if len(raw) < 7 {
 		return nil, refused{"length"}
 	}
 	if raw[0] != format {
@@ -369,6 +375,9 @@ func open(text string, me reader, purpose int, context []string) ([]byte, error)
 	}
 	if binary.BigEndian.Uint16(raw[1:3]) != kemID || binary.BigEndian.Uint16(raw[3:5]) != kdfID || binary.BigEndian.Uint16(raw[5:7]) != aeadID {
 		return nil, refused{"suite"}
+	}
+	if len(raw) != wrapLen {
+		return nil, refused{"length"}
 	}
 	if int(raw[7]) != purpose {
 		return nil, refused{"purpose"}
@@ -562,6 +571,8 @@ func check(dir, wordList string) {
 		}
 		checks++
 	}
+	checkJoinProofs(dir, v)
+
 	for _, f := range v.Forms.PrivateForms {
 		if privateFormForm(f.Value) != f.Valid {
 			fail("private form %q: %v, not %v", f.Name, !f.Valid, f.Valid)
@@ -628,4 +639,107 @@ func fresh(vectorsPath, outPath string) int {
 		fail("%v", err)
 	}
 	return len(out)
+}
+
+type joinProofsFile struct {
+	Version int `json:"version"`
+	Inputs  struct {
+		OrganizationID string `json:"organizationId"`
+		JoinSecret     string `json:"joinSecret"`
+		People         []struct {
+			Name            string `json:"name"`
+			UserID          string `json:"userId"`
+			PublicKey       string `json:"publicKey"`
+			PublicKeySha256 string `json:"publicKeySha256"`
+		} `json:"people"`
+	} `json:"inputs"`
+	Proofs []struct {
+		Name           string `json:"name"`
+		OrganizationID string `json:"organizationId"`
+		UserID         string `json:"userId"`
+		PublicKey      string `json:"publicKey"`
+		Proof          string `json:"proof"`
+	} `json:"proofs"`
+	Refusals []struct {
+		Name           string `json:"name"`
+		Proof          string `json:"proof"`
+		OrganizationID string `json:"organizationId"`
+		UserID         string `json:"userId"`
+		PublicKey      string `json:"publicKey"`
+		Why            string `json:"why"`
+	} `json:"refusals"`
+	ServerForms []struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+		Valid bool   `json:"valid"`
+	} `json:"serverForms"`
+}
+
+var proofRe = regexp.MustCompile(`^v2\.[A-Za-z0-9_-]{43}$`)
+
+// A version 2 proof's MAC, if the proof has the form: `v2.` and 43 base64url
+// characters of a 32-byte MAC.
+func proofMAC(proof string) ([]byte, bool) {
+	if !proofRe.MatchString(proof) {
+		return nil, false
+	}
+	mac, err := base64.RawURLEncoding.Strict().DecodeString(proof[3:])
+	if err != nil || len(mac) != 32 {
+		return nil, false
+	}
+	return mac, true
+}
+
+// Join proofs, version 2: HMAC-SHA256(secret, "passbundle join v2", the
+// organization id, the user id, SHA-256 of the hybrid public key), each
+// joined with a zero byte.
+func joinProof(secret []byte, org, user string, publicKey []byte) []byte {
+	sum := sha256.Sum256(publicKey)
+	m := hmac.New(sha256.New, secret)
+	m.Write([]byte("passbundle join v2\x00" + org + "\x00" + user + "\x00"))
+	m.Write(sum[:])
+	return m.Sum(nil)
+}
+
+func checkJoinProofs(dir string, v vectorsFile) {
+	var j joinProofsFile
+	readJSON(filepath.Join(dir, "join-proofs-v2.json"), &j)
+	if j.Version != 2 {
+		fail("join proofs: version 2")
+	}
+	secret := must(base64.RawURLEncoding.Strict().DecodeString(j.Inputs.JoinSecret))
+	keys := map[string][]byte{}
+	for _, k := range v.Keys {
+		keys[k.Name], _ = strictBase64(k.PublicKey)
+	}
+	for _, p := range j.Inputs.People {
+		key := keys[p.Name]
+		sum := sha256.Sum256(key)
+		same("join proofs: "+p.Name+"'s key is hybrid-wrap-v1.json's", []byte(p.PublicKey), []byte(base64.StdEncoding.EncodeToString(key)))
+		same("join proofs: "+p.Name+"'s key hash", sum[:], unhex(p.PublicKeySha256))
+	}
+	for _, p := range j.Proofs {
+		mac, ok := proofMAC(p.Proof)
+		if !ok {
+			fail("join proofs: %s isn't in version 2's form", p.Name)
+		}
+		same("join proofs: "+p.Name, mac, joinProof(secret, p.OrganizationID, p.UserID, keys[p.PublicKey]))
+	}
+	for _, r := range j.Refusals {
+		mac, ok := proofMAC(r.Proof)
+		switch {
+		case !ok && r.Why == "form":
+		case ok && r.Why == "mismatch" && !hmac.Equal(mac, joinProof(secret, r.OrganizationID, r.UserID, keys[r.PublicKey])):
+		default:
+			fail("join proofs: %s isn't refused as %s", r.Name, r.Why)
+		}
+		checks++
+	}
+	for _, f := range j.ServerForms {
+		_, ok := proofMAC(f.Value)
+		if ok != f.Valid {
+			fail("join proofs: server form %q: %v, not %v", f.Name, ok, f.Valid)
+		}
+		checks++
+	}
 }

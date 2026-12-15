@@ -173,6 +173,17 @@ jobs:
         run: cmp meta/docs/vectors/billing-webhook-v1.json src/keykeeper_billing/vectors/billing-webhook-v1.json
       - name: The server's push encryption test vector (RFC 8291's) is the meta repo's
         run: cmp meta/docs/vectors/web-push-rfc8291.json src/keykeeper_push/vectors/web-push-rfc8291.json
+      # The hybrid wrap's forms (src/keykeeper_hybrid.rs) and join proofs,
+      # version 2 (src/db/models/keykeeper_seals.rs). A meta branch from
+      # before them has nothing to compare.
+      - name: The server's hybrid wrap and join proof test vectors are the meta repo's
+        run: |
+          if [ ! -e meta/docs/vectors/hybrid-wrap-v1.json ]; then
+            echo "No hybrid wrap vectors on this meta branch yet."
+            exit 0
+          fi
+          cmp meta/docs/vectors/hybrid-wrap-v1.json src/keykeeper_hybrid/vectors/hybrid-wrap-v1.json
+          cmp meta/docs/vectors/join-proofs-v2.json src/db/models/vectors/join-proofs-v2.json
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       # One binary for both supported databases (SQLite and PostgreSQL); the
       # database URL picks which one at startup.
@@ -428,6 +439,7 @@ jobs:
             exit 0
           fi
           node docs/vectors/make-hybrid-wrap-v1.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - docs/vectors/hybrid-wrap-v1.json
+          node docs/vectors/make-join-proofs-v2.mjs | cmp - docs/vectors/join-proofs-v2.json
       - name: Every value, and the official vectors, checked with Go's crypto/hpke
         run: |
           if [ ! -e docs/vectors/hybrid-wrap-v1.json ]; then
@@ -691,6 +703,7 @@ jobs:
           cmp "$vectors/hybrid-wrap-v1.json" "$copies/hybrid-wrap-v1.vectors.json"
           cmp "$vectors/official/hpke-pq-05-a6.json" "$copies/hpke-pq-05-a6.vectors.json"
           cmp "$vectors/official/concrete-hybrid-kems-04-b3.json" "$copies/concrete-hybrid-kems-04-b3.vectors.json"
+          cmp "$vectors/join-proofs-v2.json" libs/admin-console/src/common/keykeeper/join-proofs-v2.vectors.json
           core=passbundle-apps/core/tests/vectors
           if [ ! -e "$core/hybrid-wrap-v1.json" ]; then
             echo "No copy of them on this apps branch yet."
