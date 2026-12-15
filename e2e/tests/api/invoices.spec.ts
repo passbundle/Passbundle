@@ -15,6 +15,9 @@
 //   msp-own-company.spec.ts).
 // - A failed payment puts the pool in grace from that invoice's first failed
 //   attempt, and paying ends it.
+// - Only the days the plan was in effect are billed (decision 16): each daily
+//   reading says whether it was, so a pool whose trial ended with no card
+//   isn't billed for the days until its card.
 // - With PLANS_ENFORCED off, or no provider, nothing here exists or runs.
 // - A server set up for billing by the day without a seat's prices doesn't start.
 //
@@ -348,27 +351,44 @@ async function database(server: InvoicesServer) {
         db.close();
       }
     },
-    /** A client's seats on each day of `month`, as the seats job records them, `seats(d)` for day d. */
-    clientSeats(mspId: string, orgId: string, name: string, month: string, seats: (d: number) => number | null) {
-      this.poolSeats(mspId, month, [{ orgId, name, seats }]);
+    /**
+     * A client's seats on each day of `month`, as the seats job records them, `seats(d)` for day d,
+     * and whether the pool was in effect then, `inEffect(d)` (every day unless it says).
+     */
+    clientSeats(
+      mspId: string,
+      orgId: string,
+      name: string,
+      month: string,
+      seats: (d: number) => number | null,
+      inEffect?: (d: number) => boolean,
+    ) {
+      this.poolSeats(mspId, month, [{ orgId, name, seats, inEffect }]);
     },
     /** The same for several clients, one of them marked as the MSP's own company on every reading if it says so. */
     poolSeats(
       mspId: string,
       month: string,
-      clients: { orgId: string; name: string; seats: (d: number) => number | null; own?: boolean }[],
+      clients: {
+        orgId: string;
+        name: string;
+        seats: (d: number) => number | null;
+        own?: boolean;
+        inEffect?: (d: number) => boolean;
+      }[],
     ) {
       const db = open(false);
       try {
         const insert = db.prepare(
-          "INSERT OR REPLACE INTO msp_client_seats (msp_uuid, org_uuid, day, seats, org_name, own_company) VALUES (?, ?, ?, ?, ?, ?)",
+          "INSERT OR REPLACE INTO msp_client_seats (msp_uuid, org_uuid, day, seats, org_name, own_company, in_effect) VALUES (?, ?, ?, ?, ?, ?, ?)",
         );
         // All at once, so the invoices job never reads half a month.
         db.exec("BEGIN IMMEDIATE");
-        for (const { orgId, name, seats, own } of clients) {
+        for (const { orgId, name, seats, own, inEffect } of clients) {
           for (let d = 1; d <= daysIn(month); d++) {
             const n = seats(d);
-            if (n !== null) insert.run(mspId, orgId, day(month, d), n, name, own ? 1 : 0);
+            const effect = inEffect ? inEffect(d) : true;
+            if (n !== null) insert.run(mspId, orgId, day(month, d), n, name, own ? 1 : 0, effect ? 1 : 0);
           }
         }
         db.exec("COMMIT");
@@ -690,6 +710,62 @@ test.describe("where plans are enforced, Stripe is the payment provider, and bil
     await stripe.collect(invoice.id);
     await expect.poll(async () => (await planOf(api, admin, `?msp=${mspId}`)).state).toBe("active");
     expect(await planOf(api, admin, `?msp=${mspId}`)).toMatchObject({ until: null, endsAt: null });
+  });
+
+  test("a month bills only the days the pool was in effect: not the days after its trial ended with no card, until the card", async ({
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const api = new Api(request);
+    const admin = await api.account("invoices-ended");
+    const mspId = await api.msp(admin, "Invoices Ended MSP");
+    const clientId = await api.client(admin, mspId, "Invoices Ended Client");
+    const month = lastMonth();
+    const days = daysIn(month);
+    // Its free days ended on the 5th of last month, and no card was put on file: the pool's plan has ended.
+    await billedByTheDay("msps", mspId, "msp", `${day(month, 5)}T00:00:00Z`);
+    expect(await planOf(api, admin, `?msp=${mspId}`)).toMatchObject({ plan: "msp", state: "ended" });
+    // Each day's reading says so.
+    const db = await database(server!);
+    const today = new Date().toISOString().slice(0, 10);
+    const todays = () =>
+      db
+        .rows("SELECT in_effect FROM msp_client_seats WHERE msp_uuid = ? AND org_uuid = ? AND day = ?", mspId, clientId, today)
+        .map((row) => Number(row.in_effect));
+    await expect.poll(todays, { timeout: 30_000 }).toEqual([0]);
+
+    // Last month as its readings had it: 7 seats every day, free to the 4th,
+    // ended from the 5th to the 14th, and in effect from the 15th.
+    db.clientSeats(mspId, clientId, "Invoices Ended Client", month, () => 7, (d) => d < 5 || d >= 15);
+    // A card on file: in effect from now on, and the day's reading says so.
+    await addCard(api, admin, `?msp=${mspId}`, { msp: mspId, plan: "msp" });
+    await expect.poll(todays, { timeout: 30_000 }).toEqual([1]);
+
+    const seatDays = 7 * (days - 14);
+    const prorated = hundredths(seatDays, days);
+    const amount = Math.floor((prorated * 150 + 50) / 100);
+    await expect.poll(async () => (await invoicesOf(api, admin, `?msp=${mspId}`))[0]?.state, { timeout: 30_000 }).toBe("invoiced");
+    const [listed] = await invoicesOf(api, admin, `?msp=${mspId}`);
+    expect(listed).toMatchObject({
+      month,
+      seatDays,
+      freeDays: 4,
+      endedDays: 10,
+      daysInMonth: days,
+      prorated: prorated / 100,
+      priceCents: 150,
+      amountCents: amount,
+    });
+    const customer = (await stripe.customerOf(`msp_${mspId}`)).id;
+    const [invoice] = await stripe.invoicesOf(customer);
+    expect(invoice.total).toBe(amount);
+    expect(invoice.lines.data[0].description).toBe(
+      `MSP seat pool, ${inWords(month)}: ${seatDays} seat-days over the month's ${days} days (its first 4 days free; 10 days the plan had ended, not billed), ${(prorated / 100).toFixed(2)} seats at $1.50 a seat`,
+    );
+    // The seat report still shows every seat-day of the month.
+    const report = await api.call(admin, "GET", `/api/keykeeper/msp/${mspId}/seats?month=${month}`);
+    expect(report.status).toBe(200);
+    expect(report.body.totals).toMatchObject({ seatDays: 7 * days });
   });
 
   test("the server stopping before Stripe is asked: the month is written down, and once it's back it's sent as written, once", async ({

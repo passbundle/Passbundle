@@ -98,10 +98,11 @@ layout: wide
       <ul class="checks">
         <li>Unlimited passwords, devices, and sync</li>
         <li>Autofill, the password generator, and passkeys</li>
-        <li>Two-step login with an authenticator app, a security key, or email</li>
+        <li>Two-step login with an authenticator app, a security key, a YubiKey, Duo, or email</li>
         <li>Fingerprint or face unlock on Android</li>
         <li>Weak, reused, and exposed password reports</li>
         <li>Item templates and expiration reminders</li>
+        <li>Archive, for items you keep but don't use</li>
         <li>Legacy contacts</li>
         <li>Send text with an expiring link</li>
         <li>Import from other password managers</li>
@@ -167,6 +168,10 @@ layout: wide
           <td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td>
         </tr>
         <tr>
+          <th scope="row">Archive<span>Items you keep but don't use, out of your lists and autofill</span></th>
+          <td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td>
+        </tr>
+        <tr>
           <th scope="row">Item history<span>Every edit keeps the version before</span></th>
           <td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td>
         </tr>
@@ -185,7 +190,7 @@ layout: wide
           <td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td>
         </tr>
         <tr>
-          <th scope="row">Two-step login<span>An authenticator app, a security key, or email, in the web vault, the extension, and our own apps</span></th>
+          <th scope="row">Two-step login<span>An authenticator app, a security key, a YubiKey, Duo, or email, in the web vault, the extension, and our own apps</span></th>
           <td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td>
         </tr>
         <tr>
@@ -215,8 +220,8 @@ layout: wide
           <td>Text</td><td>Text and files</td><td>Text and files</td><td>Text and files</td><td>Text and files</td>
         </tr>
         <tr>
-          <th scope="row">Encrypted file attachments</th>
-          <td class="no"><span class="sr-only">Not included</span></td><td>5 GB</td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td><td class="yes"><span class="sr-only">Included</span></td>
+          <th scope="row">Encrypted file attachments<span>On shared items, {{prices.orgStorageGbPerPerson}} GB for each person, shared, and never less than {{prices.orgStorageMinGb}} GB</span></th>
+          <td class="no"><span class="sr-only">Not included</span></td><td>5 GB</td><td>{{prices.orgStorageGbPerPerson}} GB a person</td><td>{{prices.orgStorageGbPerPerson}} GB a person</td><td>{{prices.orgStorageGbPerPerson}} GB a person</td>
         </tr>
         <tr>
           <th scope="row">Shared folders<span>With what each person and group can do in each</span></th>
@@ -302,6 +307,10 @@ layout: wide
     <details>
       <summary>What happens if I stop paying?</summary>
       <p>Your vault stays yours. A Premium or Families account goes back to the free plan, with every password intact. Built-in two-step codes stop showing, but their keys stay in your items, and the codes come back with Premium. You can export everything at any time.</p>
+    </details>
+    <details>
+      <summary>Can I get my money back?</summary>
+      <p>Yes, within 30 days of paying for a year of Premium or Families: write to us and we'll refund that payment. Your account goes back to the free plan with every password intact. Business plans and MSP seat pools are billed after each month for the days used, so nothing is paid ahead.</p>
     </details>
     <details>
       <summary>Are prices in US dollars?</summary>

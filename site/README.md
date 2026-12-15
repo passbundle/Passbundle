@@ -58,7 +58,7 @@ On the day:
 
 1. In `site.json`, set `links.vault` to the hosted web vault's address, `https://vault.passbundle.com`.
 2. In `site.json`, set `links.extensionZip` to `https://github.com/passbundle/Passbundle/releases/latest/download/passbundle-extension-chromium.zip`, and `links.extensionFirefoxZip` to `https://github.com/passbundle/Passbundle/releases/latest/download/passbundle-extension-firefox-unsigned.zip`. The extension's first release has to be out first ("The extension's first release", below).
-3. In `pages/privacy.html` and `pages/terms.html`, replace each highlighted placeholder: the company's legal name, the payment processor, the server host, the storage provider, refunds, and the governing law.
+3. In `pages/privacy.html` and `pages/terms.html`, replace each highlighted placeholder: the company's legal name, the payment processor, the server host, the storage provider, and the governing law.
 4. Run `site/deploy.sh --production`, and commit what you changed.
 
 `node site/build.mjs && node site/check.mjs` says at any time what's left, under "blocks going live on passbundle.com".

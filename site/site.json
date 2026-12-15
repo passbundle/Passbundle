@@ -13,7 +13,9 @@
     "msp3": "$1.00",
     "mspTier2From": "500",
     "mspTier3From": "2,500",
-    "trialDays": "30"
+    "trialDays": "30",
+    "orgStorageGbPerPerson": "1",
+    "orgStorageMinGb": "5"
   },
   "links": {
     "vault": "",
