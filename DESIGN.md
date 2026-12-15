@@ -3601,6 +3601,341 @@ Built on the inherited emergency access feature (web vault and server). Bitwarde
   1. Version 1 keeps the upstream model with stronger defaults: Argon2id, plus master-password strength and breach checks at signup. Changing the key hierarchy is the riskiest change possible.
   2. Business orgs get trusted-device unlock, where a device key works like a Secret Key the user never sees.
   3. After an external crypto review: an optional account key for Solo and Family, added to the KDF input and kept on devices and in the recovery kit. New devices get it from an existing device by QR code, never by typing or downloading.
+- **Replacing RSA where keys are shared** (proposed December 2026): "Quantum-safe encryption" below wraps every key one person or device shares with another (organization keys, account recovery, legacy contacts, sign-in approvals) with a hybrid of ML-KEM-1024 and P-384 in HPKE, and adds a hybrid key pair to each account and organization. The master password, the user key, and how the vault is encrypted stay as they are.
+
+## Quantum-safe encryption
+
+Design, December 6, 2026. **Status: decided. The owner answered its questions on December 6 ("The owner's answers", at the end). Nothing is built yet.** It changes encryption, keys, and sign-in, so this note comes first, and each piece below makes its test vectors before its code.
+
+The owner asked to go through every piece and give it a better standard, so that PassBundle can honestly say it's safe against quantum computers. The vault's own encryption is symmetric and stays safe. What isn't is RSA-2048, which wraps every key one person or device shares with another. A copy of the database, or a recording of the traffic, taken today opens later on a large enough quantum computer ("harvest now, decrypt later"). This section lists every cryptographic operation in the four repos, says what changes and what stays, in what order, and what PassBundle can claim after each step.
+
+### Where things stand (checked December 6, 2026)
+
+- **The standards hold.** ML-KEM (FIPS 203) and ML-DSA (FIPS 204) are final and in force. NIST's planning notes on both (November 17, 2025, and July 31, 2026) promise corrections in a future revision; neither says security is affected. HQC, the code-based backup KEM NIST picked in March 2025, has no draft standard yet (FIPS 207).
+- **The "lattice rumor" is Anthropic's,** published November 30 as four papers with Lean proofs (`anthropics/formal-math`, `lattices/`). The main result is a quantum algorithm for module lattices over power-of-two cyclotomic rings: quasi-polynomial in the ring degree for a fixed rank, exponential in the rank. There's no classical improvement, and no improvement on unstructured lattices. The Cryptography Incident Review Group's assessment the same day calls the cost for the standards "galactic", and recommends continuing the move to post-quantum, choosing the highest security level each application can support, hybrids of different foundations, and agility. The CRYSTALS team said the same on NIST's forum, and NIST said on December 3 that it "remains confident" in its standards. ML-KEM fixes the ring degree at 256 and gets its security from the rank (2, 3, and 4 for ML-KEM-512, 768, and 1024), so the result doesn't apply to it as specified, and a higher rank is further from this line of attack.
+- **December 2:** a joint statement from the White House's ONCD, NSA, and CISA says US companies disclosed discoveries that affect some cryptography in use, with no immediate, widespread threat and no deadlines. NSA's advisory the same day (PP-26-4956, read here through quotations: the PDF wasn't opened) says to inventory everything, flags elliptic curves other than P-384 and P-521 and EdDSA, wants hybrid key exchange configured per RFC 10024 (X25519MLKEM768), keeps RSA-3072 or P-384 for roots of trust, and repeats CNSA 2.0's ML-KEM-1024 and ML-DSA-87.
+- **December 5:** OpenAI and Anthropic say they found weaknesses in the underlying mathematics of some cryptography in use, unrelated to the lattice papers and not affecting NIST's post-quantum standards. They name no algorithm and publish no method. One cryptographer's reading of NSA's advisory (Filippo Valsorda, December 2 and 4) is that 256-bit elliptic curves (P-256, X25519, Ed25519) are affected; nobody official has said which.
+- **RSA-2048 has no public break.** This year's factoring records are RSA-260 (862 bits, September) and RSA-896 (896 bits, September 19), both on GPUs, both far from 2048.
+- **What NIST still approves:** AES with 128-, 192-, and 256-bit keys (its post-quantum FAQ: Grover's algorithm gives "little or no advantage" against AES). NIST IR 8547 is final (October 27, 2026): RSA and elliptic curves deprecated after 2030 and disallowed after 2035, per secondary summaries, and NIST says a "more aggressive" timeline is coming.
+
+**What that means here.** The RSA wraps are the urgent part. A hybrid's classical half exists to protect us if the post-quantum half fails. After December 5 nobody outside the government and the two companies knows which classical algorithms are weak, so the classical half should be the one NSA still approves after December 2 (P-384), and the post-quantum half the highest level (ML-KEM-1024). Every format carries its suite, so it can change again.
+
+### Inventory
+
+Every cryptographic operation in passbundle-server (server), passbundle-clients (clients), passbundle-apps (apps), and this repo (meta), read at `origin/keykeeper` and `origin/main` on December 6, 2026. "Upstream" means upstream's code in the clients, much of it through the SDK. Quantum exposure:
+
+- **Harvest now:** a public-key encryption or key agreement whose output is stored or sent, so a recording today opens later. "Local only" means the output never leaves the device, so only someone who already copied the disk or watched the local channel has it.
+- **Forge later:** a signature. It matters only once a quantum computer exists, and only for what's checked then.
+- **Weakened only:** symmetric encryption, hashes, MACs, and KDFs, where Grover's algorithm at most halves the security bits.
+- **None.**
+
+| # | What | Where | Algorithm and parameters | Protects | Stored or sent | Exposure |
+|---|---|---|---|---|---|---|
+| 1 | Master key | apps `core/src/kdf.rs` (`MasterKey::derive`); clients: upstream | PBKDF2-SHA256, 600,000 by default (`core/src/signup.rs` `KDF`, upstream's default), or Argon2id 16 to 1,024 MiB, 2 to 10 passes, 1 to 16 lanes; salt the email (its SHA-256 for Argon2id) | the user key | never: made on the device | Weakened only |
+| 2 | Login hash, and the server's hash of it | apps `MasterKey::login_hash`; server `src/crypto.rs` (`hash_password`) | PBKDF2-SHA256, 1 round, on the device; the server runs PBKDF2-SHA256 600,000 over it | signing in | sent at sign-in (rows 45 to 47); server `users` | Weakened only |
+| 3 | User key wrap | apps `core/src/crypto.rs`, `signup.rs`; clients: upstream | stretched master key (HKDF-Expand-SHA256, `enc` and `mac`); type 2: AES-256-CBC, then HMAC-SHA256 | the vault | server `users.akey`, every device's kept sync | Weakened only |
+| 4 | Vault data: items, item keys, folders, collection names (collections have no keys of their own), passkeys' private keys, website checksums, password history, attachments, Sends | apps `crypto.rs`, `vault.rs`, `app/files.rs`, `send.rs`; clients: upstream (SDK) | type 2 under the item, user, or organization key; an attachment has a key of its own; a Send's key is HKDF-SHA256 of a 16-byte seed, its password PBKDF2-SHA256 100,000 | everything in the vault | server database and files; devices | Weakened only |
+| 5 | The account's RSA key pair | apps `crypto.rs` (`PrivateKey::generate`), `signup.rs`; clients: upstream | RSA-2048, exponent 65537; private key PKCS#8 as type 2 under the user key | receives rows 9, 12, 13 | server `users.public_key`, `users.private_key` | Weakened only at rest; rows 9, 12, and 13 are harvested through its public key |
+| 6 | Exports | apps `core/src/export.rs`; clients: upstream | account-restricted: type 2 under the user or organization key; password-protected: the account's KDF over a random salt, HKDF-Expand, type 2; plain `.json` and `.csv` | an export file | the person's disk | Weakened only (plain files: none) |
+| 7 | Web vault's reload key | clients `apps/web/src/app/keykeeper/reload-key/reload-key.ts` | type 2 under a random 64-byte key, which an HttpOnly cookie holds; the wrap is in sessionStorage | the user key across a reload | browser | Weakened only |
+| 8 | PIN in the web vault and extension | clients: upstream | the PIN through the account's KDF, type 2 | the user key | browser storage | Weakened only |
+| 9 | An organization's key, for each member, MSP staff in every client included | clients: `libs/admin-console/src/common/organization-user/services/default-organization-user.service.ts` (confirm), `base-bulk-confirm.component.ts`, `apps/cli/src/admin-console/commands/confirm.command.ts`, the MSP console's and background work's confirms (`msp-work.ts`, through upstream's confirm), creating an organization (`libs/key-management/src/key.service.ts`); opened by the SDK (`initialize_org_crypto`) and apps `vault.rs` (`Vault::open_with`, `PrivateKey::decrypt`) | RSA-2048 OAEP with SHA-1 (type 4; type 3 read) | the organization's items, and its private key | server `users_organizations.akey`; in every sync and confirm | **Harvest now** |
+| 10 | An organization's RSA key pair | clients: upstream (creating an organization); server `organizations` | RSA-2048; private key type 2 under the organization key | receives row 11 | server `organizations.public_key`, `private_key` | Weakened only at rest; row 11 is harvested through its public key |
+| 11 | Account recovery: the user key wrapped to the organization | clients: `libs/common/src/auth/services/password-reset-enrollment.service.implementation.ts`, `default-organization-invite.service.ts`, `default-set-initial-password.service.implementation.ts`, `recovery-at-unlock.ts`, `apps/browser/src/keykeeper/enrollment.ts` (pinned); apps `core/src/recovery.rs` (`wrap`); opened by `organization-user-reset-password.service.ts` | RSA-2048 OAEP with SHA-1 to the organization's public key (type 4) | the member's user key: their whole account | server `users_organizations.reset_password_key` | **Harvest now** |
+| 12 | Legacy contacts (emergency access) | clients `apps/web/src/app/auth/emergency-access/services/emergency-access.service.ts`; server `emergency_access.rs` | RSA-2048 OAEP with SHA-1 to the contact's public key (type 4), made again at each key change | the grantor's user key | server `emergency_access.key_encrypted` | **Harvest now** |
+| 13 | Approving a sign-in from another device | apps `core/src/device_approval.rs` (`wrap_user_key`), `device_signin.rs` (a new RSA-2048 pair per request); clients `libs/auth/src/common/services/auth-request/auth-request.service.ts`; server `put_auth_request` | RSA-2048 OAEP with SHA-1 (type 4) to the request's key | the user key | server `auth_requests.public_key`, `enc_key` (purged after 15 minutes); sent to both devices | **Harvest now** |
+| 14 | Trusted devices for single sign-on | not built ("Proposal: single sign-on sessions approving", step two) | upstream's design: a device RSA key pair that receives the user key | the user key | would be the server's database | Harvest now, if built upstream's way |
+| 15 | Fingerprint phrases | clients: upstream `KeyService.getFingerprint`, the console's Staff list (`staff-fingerprint`); apps `device_approval::fingerprint_phrase` | SHA-256 of the public key, HKDF-Expand-SHA256 under the account id or email, 5 words of EFF's long list (about 64.6 bits) | that a public key is the person's | shown on screens | Weakened only (but see "Fingerprint phrases" below) |
+| 16 | The organization key pin (`-OrgKey`, managed `orgKeyFingerprint`) | clients `enrollment.ts`; apps `recovery.rs`, `managed.rs`; meta installers | SHA-256 of the organization's RSA public key (SPKI), base64url | which key account recovery may go to | device policy | Weakened only (it pins an RSA key) |
+| 17 | Join key, join proofs, and seals | clients `libs/admin-console/src/common/keykeeper/join-seals.ts`, `join-checks.ts`; server `keykeeper_seals.rs` | HKDF-SHA256 of the organization key; HMAC-SHA256; a proof binds the SHA-256 of the person's public key | who's let in without approval | server database | Weakened only |
+| 18 | Script access and its grants | clients `script-access.ts` (admin console and CLI); server `keykeeper_script_access.rs` | HKDF-SHA256 from a seed, type 2; tokens kept as SHA-256 | scripts' copies of items | server database | Weakened only |
+| 19 | The server's RSA key and its tokens | server `src/auth.rs` (`encode_jwt`, for every issuer: login, two-step (`|api.2fa`), invite, legacy contact invite, delete, verify email, admin, Send, organization API key, file download, register verify, remembered two-step login) | RSA-2048 (`rsa_key.pem`, made by OpenSSL), RS256 | sessions, and every token in an email | tokens sent to clients and in emails | **Forge later**: any two tokens give away the public key |
+| 20 | Keys derived from the server's RSA key | server `keykeeper_streaming/secrets.rs`, `api/core/keykeeper_sso/secret.rs`, `db/models/keykeeper_install_tokens.rs`, `db/models/keykeeper_site_fixes.rs` | HMAC-SHA256 over the key's PKCS#1 DER with a label; AES-256-GCM with associated data; HMAC for site fixes | event destinations' secrets, single sign-on client secrets, install command tokens, site fix reporters | sealed values in the database | **Harvest now**, through the RSA key: a database copy plus two tokens opens later |
+| 21 | Admin token | server `config.rs`, `api/admin.rs` | Argon2 PHC | the admin page | configuration | Weakened only |
+| 22 | Tokens kept as hashes (SCIM, scripts, install commands), rate limits | server | SHA-256 | finding a token | server database | Weakened only |
+| 23 | Two-step login | server `api/core/two_factor/*`, `duo_oidc.rs`; apps `two_step.rs`, `totp.rs` | TOTP (HMAC-SHA1), Duo (JWT HS512 under Duo's secret), YubiKey OTP, emailed codes | the second step | server database, as upstream keeps it | Weakened only |
+| 24 | Security keys and passkeys as a second step | server (webauthn-rs); apps `core/src/security_key/*` | the authenticator's ES256, EdDSA, or RS256 | the second step | public keys in the server's database | Forge later, fixed by the authenticators |
+| 25 | A security key's PIN | apps `core/src/security_key/client_pin.rs` | CTAP 2.1 PIN/UV protocols 1 and 2: ECDH P-256, HKDF-SHA256, AES-256-CBC, HMAC-SHA256 | the key's PIN | over USB or NFC | Harvest now, local only; fixed by CTAP |
+| 26 | Single sign-on | server `keykeeper_sso` (openidconnect); apps `sso.rs` | Entra's RS256 ID tokens checked with the tenant's keys; PKCE with S256 | who's signing in | | Forge later, fixed by Microsoft |
+| 27 | Billing and event webhooks | server `keykeeper_billing/signature.rs`, `keykeeper_streaming/format.rs` | HMAC-SHA256 | that a webhook is real | sent | Weakened only |
+| 28 | Push to phones | server `keykeeper_push/webpush.rs`; apps `push.rs` | RFC 8291: ECDH P-256, HKDF-SHA256, AES-128-GCM; VAPID: an ES256 JWT under the server's P-256 key (`vapid_key.pem`) | a wake-up that says a sign-in waits, nothing secret | through push services | Harvest now with nothing secret inside; VAPID: Forge later |
+| 29 | Refresh and device tokens in the OS's store | apps `core/src/store.rs`, `secrets.rs` | Credential Manager (DPAPI), Secret Service, Keychain, Android Keystore (AES-256-GCM); on the Mac a type 2 string under HKDF-SHA256 of the user key (`keykeeper refresh token v1`) | the session | the device | Weakened only |
+| 30 | Windows Hello unlock | apps `agent/src/windows_hello.rs`, `sealed.rs` | Windows Hello's RSA-2048 key signs a 32-byte challenge (PKCS#1 v1.5); HKDF-SHA256 of the signature; AES-256-GCM seals the user key; DPAPI wraps the file | the user key | the person's app data | Harvest now, local only (needs the file, DPAPI's keys, and the key's public half); fixed by Windows |
+| 31 | Touch ID on the Mac | apps `app/macos/Runner/TouchID.swift` | ECDH P-256 with a Secure Enclave key, HKDF-SHA256 (`keykeeper Touch ID v1`), AES-256-GCM | the user key | `touch-id/<account id>.json` | Harvest now, local only (needs the file and the enclave key's public half, which only code on that Mac can read) |
+| 32 | PIN unlock in our apps | apps `core/src/pin.rs`, `secrets.rs`, Android `Keystore.kt`, the Mac's and iPhone's Swift | Argon2id 64 MiB, 3 passes, 4 lanes; HKDF-Expand-SHA256 (`keykeeper PIN unlock v1`); type 2; sealed to the device: Keystore or Keychain AES-256-GCM, DPAPI, or on the Mac the Secure Enclave as in row 31 | the user key | `pin.json` | Weakened only; on the Mac, the seal as row 31, and then the PIN falls to guessing at Argon2id's cost |
+| 33 | Phones' biometric unlock | apps Android Keystore (AES-256-GCM, strong biometrics), iOS Keychain (`biometryCurrentSet`) | the OS's symmetric keys | the user key | the device | Weakened only |
+| 34 | The agent's channel (extension and app to the desktop agent) | clients `apps/browser/src/background/nativeMessaging.background.ts`; apps `agent/src/channel.rs`, `core/src/agent.rs` | RSA-2048 OAEP with SHA-1 wraps a 64-byte session key; messages are type 2 | the user key, at enrolling and unlocking | a local pipe or socket only | Harvest now, local only |
+| 35 | Reading browsers' saved passwords | apps `browsers/src/chromium.rs`, `nss.rs` | Chromium's and Firefox's own formats (AES-128-CBC with PBKDF2-SHA1; DPAPI and AES-256-GCM; NSS's PBES2) | other apps' passwords | read, never written | None (not ours to change) |
+| 36 | Passkeys for websites | apps `core/src/passkey.rs`; clients: upstream | ES256 (P-256, RFC 6979 nonces) | signing in to websites | private keys as type 2 in items; public keys at the websites | Forge later, fixed by the websites |
+| 37 | Local vaults | apps `core/src/local/*` | Argon2id (writes 64 MiB, 6 passes, 4 lanes); HKDF-Expand-SHA256; type 2 for the user key, the body, and backups; the header's MAC under an HKDF key; its PIN as row 32 | the vault | its file and backups | Weakened only |
+| 38 | The command-line tool | clients `apps/cli` (upstream, through the SDK) | as the web vault: rows 1 to 4, 9, 11; a session key for its data file | | the person's disk | as those rows |
+| 39 | Desktop updates (Windows, Linux) | apps `core/src/updates/manifest.rs` | Ed25519 over `PassBundle desktop release v1\n` and the manifest; a test key today | what the apps install | `manifest.json.sig` | Forge later |
+| 40 | The agent's updates (the Windows task) | apps `agent/src/update.rs` | minisign (Ed25519); no key made | what the task installs | the manifest's signature | Forge later |
+| 41 | Command-line tool releases | clients `apps/cli/src/keykeeper/self-update.ts` | Ed25519 over `PassBundle CLI release v1\n`; no key made | what `passbundle update` installs | `manifest.json.sig` | Forge later |
+| 42 | The site rules feed | clients `apps/browser/src/autofill/keykeeper/site-rules-signature.ts`; meta `tools/site-rules/sign.mjs` | Ed25519 over `PassBundle site rules v1\n`; a root key and signing keys planned, none made | which fill rules the extension takes | `manifest.json.sig` | Forge later |
+| 43 | Platform signing: Android packages, the Mac's code signature and notarization, Windows Authenticode (the installer pins the signer), the iPhone app, Chrome Web Store packages (CRX3), Firefox add-on signing | meta release workflows | the platforms': RSA and ECDSA | what the OS or browser installs | | Forge later, fixed by the platforms |
+| 44 | The server's container image | meta `release.yml` | cosign without a key (Sigstore, ECDSA P-256) | that an image is ours | Sigstore's log | Forge later, fixed by Sigstore |
+| 45 | Browsers to the server (web vault, extension) | the browser and whatever terminates TLS | the browser's TLS: X25519MLKEM768 by default in Chrome 131 and later, Edge, Firefox 132 and later, and Safari 26 | everything the web clients send and get | sent | Harvest now, unless both sides offer X25519MLKEM768 (current browsers and Cloudflare do) |
+| 46 | Our apps to the server | apps `core/src/net.rs` (ureq 3.4.2, rustls 0.23.46 with ring) | TLS with X25519 only: ring has no ML-KEM | the login hash, tokens, every sync, every secret typed in | sent | **Harvest now** |
+| 47 | The command-line tool to the server | Node 24, packed by pkg (meta `tools/cli`) | OpenSSL in Node: X25519MLKEM768 by default from Node 24.5 | as row 46 | sent | Harvest now, unless the packed Node is 24.5 or later |
+| 48 | The server's own connections: Entra, Duo, Stripe, event destinations, push services, the breach check, icons, object storage, SMTP, syslog | server reqwest 0.13 (rustls with ring), lettre (ring), tokio-rustls (ring) | TLS with X25519 only | client secrets, API keys, events, emails | sent | **Harvest now** |
+| 49 | Edge to server, and server to database | hosting (not settled) | Cloudflare's edge, Tunnel, and origin pulls offer X25519MLKEM768; a proxy or database depends on its OpenSSL or Go | everything | sent | Harvest now until hosting sets it |
+| 50 | Updates' downloads, and the site | the agent (OS TLS), the apps' updaters, Cloudflare Pages | as each OS or Cloudflare offers | public files, signed | sent | None |
+| 51 | Test code | meta `e2e/tests/support/vault-crypto.ts`, `tools/test-tenants` | the formats above, for tests | test data | | None |
+
+**Counts:** Harvest now, stored or sent: 11 (rows 9, 11, 12, 13, 20, 28, 45, 46, 47, 48, 49), and row 14 if trusted devices are built upstream's way. Harvest now, local only: 4 (rows 25, 30, 31, 34). Forge later: 10 (rows 19, 24, 26, 36, 39 to 44). Weakened only: 21. None: 3 (rows 35, 50, 51). Row 38 (the tool) has its rows' exposures, and row 28 counts once, as harvest now (its VAPID token is forge later).
+
+**The chain that matters most:** an MSP technician's row 9 opens a client's organization key, which opens the client's RSA private key, which opens every member's account recovery key (row 11), which opens each member's whole account, and through their own RSA keys, every other organization they're in. Row 11 is also open straight through the organization's public key. So the first piece covers rows 9 and 11 together.
+
+### What changes, row by row
+
+| Rows | Change, or keep and why | Piece |
+|---|---|---|
+| 1 | Keep the KDFs; new accounts default to Argon2id at 64 MiB, 6 passes, 4 lanes (Q5). Not a quantum change: Grover's speedup on guessing needs the KDF inside a quantum computer. | 8 |
+| 2 to 4, 6 to 8, 17, 18, 21 to 23, 27, 29, 32 (but the Mac's seal), 33, 37 | Keep. AES-256, HMAC-SHA256, SHA-256, and these KDFs aren't broken by quantum computers ("Symmetric encryption" below). | |
+| 5, 10 | Keep the RSA key pairs only because upstream's SDK needs one to start ("The web vault, the extension, and the tool"). Nothing is ever wrapped to their public keys again: the server refuses it. Each account and organization gets a hybrid key pair. | 1 |
+| 9, 11 | The hybrid wrap ("Key wrapping"). The server refuses type 3 to 6 strings for both. | 1, 2 |
+| 12 | The hybrid wrap. | 5 |
+| 13 | The hybrid wrap, to a hybrid key the asking device makes. | 4 |
+| 14 | When built, the hybrid wrap from the start. | (when built) |
+| 15, 16 | Same computations over the hybrid public keys; an account's or organization's phrase is 8 words, a sign-in request's 5 (Q8). The pin keeps its form (43 base64url characters), names the hybrid key, and an old pin matches nothing. | 1, 2 |
+| 19 | HMAC (HS256) under a server secret, since the server is the only one that checks its tokens. | 6 |
+| 20 | Derived from a new random server secret, never from the RSA key. | 6 |
+| 24, 26, 36, 43, 44 | Keep: fixed by authenticators, Microsoft, websites, the platforms, and Sigstore. Revisit as each offers ML-DSA. | |
+| 25 | Keep: CTAP has no post-quantum PIN protocol, and the channel is the USB or NFC link to a key in the person's hand. | |
+| 28 | Keep: the message carries nothing secret, and Web Push has no post-quantum VAPID. | |
+| 30 | Keep: Windows Hello's key is RSA and only Windows can change it. DPAPI (symmetric, tied to the person's Windows password) still has to be opened first. | |
+| 31, 32 (the Mac's seal) | Replace with a data protection keychain item once the Apple developer account exists (planned already); before that, a hybrid seal only if the owner wants it (Q9). | 10 |
+| 34 | The hybrid wrap for the session key. Local only, so late. | 9 |
+| 35, 50, 51 | Keep (the test code follows the formats). | |
+| 38 | Follows rows 9 and 11, and its update signatures (row 41). | 1, 2, 7 |
+| 39 to 42 | Composite ML-DSA-87 and ECDSA P-384 signatures, before any of their keys is made. | 7 |
+| 45 to 49 | X25519MLKEM768 on every connection we control; hosting's part is listed for the owner. | 3 |
+
+### Key wrapping: one hybrid, in HPKE
+
+Every key wrapped to someone's public key becomes an HPKE message (RFC 9180, base mode) whose KEM is a hybrid of a post-quantum KEM and an elliptic curve, so it stays safe while either half holds. HPKE is published, has official test vectors, and has independent implementations; the hybrid KEMs inside it are the IETF's, with their own vectors, so we write no combiner of our own.
+
+**Chosen (Q1 A): MLKEM1024-P384**, HPKE KEM `0x0051` (`draft-ietf-hpke-pq-05`; the construction is `draft-irtf-cfrg-concrete-hybrid-kems-04` over `draft-irtf-cfrg-hybrid-kems-12`'s CG framework), with HKDF-SHA384 (KDF `0x0002`) and AES-256-GCM (AEAD `0x0002`). That exact suite has official vectors (`draft-ietf-hpke-pq-05`, appendix A.6).
+
+**Compared with X-Wing** (`draft-connolly-cfrg-xwing-kem-11`: ML-KEM-768 with X25519; HPKE KEM `0x647a`, called MLKEM768-X25519 there and in `concrete-hybrid-kems`, which says it's identical):
+
+| | MLKEM1024-P384 (Q1 A) | X-Wing (Q1 B) |
+|---|---|---|
+| Post-quantum half | ML-KEM-1024: NIST category 5, rank 4; what CNSA 2.0 requires | ML-KEM-768: category 3, rank 3 |
+| Classical half | P-384: what NSA still approves after December 2 | X25519: in NSA's December 2 list of curves to flag, and in the published guess about December 5's weaknesses |
+| Specification | two IRTF drafts that still need a revision; their labels changed between versions (noble keeps "QSF" presets for the older ones) | one draft, unchanged in its algorithm since version 05; an independent submission, not an RFC |
+| HPKE suite with official vectors | A.6: HKDF-SHA384, AES-256-GCM | A.5: HKDF-SHA256, ChaCha20-Poly1305 |
+| Rust | no crate for the pair: composed from RustCrypto `ml-kem`, `p384`, and `sha3`, checked by the vectors | RustCrypto `x-wing` 0.1.1 |
+| Other implementations | Go's standard library (`crypto/hpke`, `MLKEM1024P384`), noble (`ml_kem1024_p384`) | Go, noble, CryptoKit (macOS and iOS 26), Bouncy Castle, Chrome 155's WebCrypto, Node 26.10 |
+| Public key, ciphertext | 1,665 bytes, 1,665 bytes | 1,216 bytes, 1,120 bytes |
+| Upstream's direction | | Bitwarden says it will move from RSA to "an ML-KEM/X25519 hybrid KEM" (its forum, December 4), with no format published |
+
+**Why MLKEM1024-P384:** what's wrapped is stored for years and can be copied today, so it has to hold against whatever is found in that time, in both halves. Anthropic's result grows steeply with the rank, CIRG says to use the highest level an application can carry, and a password manager can carry 1,665 bytes per key easily. The classical half should be the one most likely to still stand after December 5, and NSA, which knows the findings, still approves P-384 and flags X25519. It's also the level NSA's CNSA 2.0 sets for national security systems. **What it costs:** more code of our own (composing the two halves and HPKE's key schedule, about 200 lines in Rust, checked by the official vectors and two independent implementations), drafts that may move again (we pin versions and our vectors), and P-384 is slower in JavaScript than X25519, about the cost of today's RSA decryption per organization key. X-Wing was the easier build (Q1 B, not chosen). Moving to it later would change only the suite constants, the sizes, and the vectors.
+
+**Not chosen:** the LAMPS composite ML-KEM (`draft-ietf-lamps-pq-composite-kem-24`, in the RFC Editor's queue) uses the same combiner with independently made component keys, but it's built for X.509 and has no HPKE KEM id. Our own KEM plus HKDF plus a type 2 string would be a construction of our own. ML-KEM alone breaks the rule that every replacement is a hybrid.
+
+**If ML-KEM is weakened:** the classical half still protects against everyone without a quantum computer, and the result above weakens lower ranks first. Every wrap and public key carries its suite, so a new one (an HQC-based hybrid once FIPS 207 exists, say) is added as another suite: accounts and organizations make new key pairs at their next unlock, owners and admins wrap organization keys again (they hold them), recovery enrolls again at unlock, and grantors wrap legacy contacts' keys again. The server can count wraps by suite to show the progress. Copies already taken can't be fixed, which is why the margin matters now.
+
+### Keys
+
+- **Each account** gets a hybrid key pair: a 32-byte seed from the OS's random source (the KEM's decapsulation key), its private form a type 2 string under the user key, its public key on the server. It's made at sign-up, in our apps (`core/src/signup.rs`) and the web vault, next to the RSA pair. A key change (rotation) wraps the same seed under the new user key.
+- **Each organization** gets one too, made by the browser that makes the organization, its private form a type 2 string under the organization key.
+- **One purpose each:** an account's hybrid key receives keys shared with that account (organization keys, legacy contacts' keys); an organization's receives account recovery keys; a request's is made for one sign-in request and dropped when it ends. A hybrid key never signs, its seed is never used as anything else, and its P-384 half never does ECDH outside the KEM. What's wrapped, and for what, is bound into every wrap (below), so a wrap made for one purpose never opens as another, nor for another organization or person.
+- **The RSA pairs stay, unused**, because upstream's SDK starts only with one. The server refuses any RSA wrap (type 3 to 6) wherever a wrap is stored, so nothing can be wrapped to them.
+
+### Formats
+
+All integers are big-endian. Text is UTF-8. Ids are lowercase UUIDs with hyphens, as the server writes them. Base64 is standard, with padding, as the rest of the format.
+
+**A hybrid public key** (1,668 bytes; 2,224 base64 characters):
+
+| Bytes | Field |
+|---|---|
+| 1 | Format: `0x01` |
+| 2 | HPKE KEM id: `0x0051` |
+| 1,665 | The KEM's public key: ML-KEM-1024's (1,568 bytes), then the P-384 point, uncompressed (97 bytes) |
+
+**Its private form**, inside a type 2 string: `0x01`, the KEM id (2 bytes), then the 32-byte seed: 35 bytes.
+
+**A hybrid wrap**, written `pq1.` and the base64 of these 1,785 bytes (2,384 characters in all):
+
+| Offset | Bytes | Field |
+|---|---|---|
+| 0 | 1 | Format: `0x01` |
+| 1 | 2 | KEM id: `0x0051` |
+| 3 | 2 | KDF id: `0x0002` |
+| 5 | 2 | AEAD id: `0x0002` |
+| 7 | 1 | Purpose: 1 organization key, 2 account recovery, 3 legacy contact, 4 sign-in approval, 5 agent session, 6 trusted device |
+| 8 | 32 | SHA-256 of the recipient's hybrid public key (all 1,668 bytes) |
+| 40 | 1,665 | HPKE's `enc` |
+| 1,705 | 80 | HPKE's ciphertext: the 64-byte key, then the 16-byte tag |
+
+- **Sealing:** `SetupBaseS(pkR, info)`, with `pkR` the recipient's KEM public key (the 1,665 bytes) and `info` = `passbundle wrap v1` ‖ `0x00` ‖ the purpose's name; then `Seal(aad, key)` once, with `aad` = the 40 header bytes ‖ `0x00` ‖ the context, its fields joined with `0x00`. The context goes in `aad`, not `info`, because RFC 9180 recommends that implementations limit `info` to 64 bytes.
+
+  | Purpose | Name | Context |
+  |---|---|---|
+  | 1 | `organization key` | organization id, the member's user id |
+  | 2 | `account recovery` | organization id, the member's user id |
+  | 3 | `legacy contact` | the emergency access id, the grantor's user id, the contact's user id |
+  | 4 | `sign-in approval` | the request's id, the account's email in lower case |
+  | 5 | `agent session` | the user id |
+  | 6 | `trusted device` | the user id, the device's identifier |
+
+- **Opening** refuses, before any decapsulation, anything that isn't `pq1.` and 1,785 bytes, format 1, a suite this app supports, the purpose expected where the wrap was found, and the SHA-256 of the reader's own public key. Then HPKE opens it with the same `info` and `aad`, and the result must be 64 bytes. Any failure is "damaged" or "made by a newer app", never a guess. The server checks the same form, and that the hash names the recipient's current public key, before it stores one.
+- **Telling old from new:** `pq1.` never parses as a numbered type (upstream's are `<number>.`), so upstream's apps and earlier builds of ours refuse it rather than misread it. Hybrid keys travel in new fields, which they ignore. A sign-in request's `publicKey` holds either kind: an RSA key in DER starts with `0x30`, a hybrid key with `0x01`.
+
+**Where the new fields go** (JSON names as upstream's style, `keykeeperKemPublicKey` and `keykeeperKemPrivateKey`): sign-up, the token response and profile (the account's own pair), `GET /api/users/<id>/public-key`, the list of who's waiting, the MSP console's staff list, a legacy contact's grantee key, `GET /api/organizations/<id>/keys` and creating an organization (the organization's pair), and a key change. The server gets new columns on `users` and `organizations` (a migration); wraps go in today's columns (`akey`, `reset_password_key`, `key_encrypted`, `enc_key`) as `pq1.` strings.
+
+**What else names a key:**
+
+- **The organization key pin** (`-OrgKey`, `orgKeyFingerprint`, `org_key_fingerprint`): the SHA-256 of the organization's hybrid public key (1,668 bytes), base64url without padding, 43 characters, as now. An install command made before names an RSA key and matches nothing, so nothing is sent; owners make the command again.
+- **Join proofs, version 2:** `HMAC-SHA256(secret, "passbundle join v2" ‖ 0x00 ‖ organization id ‖ 0x00 ‖ user id ‖ 0x00 ‖ SHA-256(the person's hybrid public key))`. The apps and the server take only version 2. Seals are unchanged: they don't name keys.
+- **Fingerprint phrases:** upstream's computation over the hybrid public key's 1,668 bytes. A long-lived key's phrase is 5 words (about 64.6 bits) today, and someone who can make keys cheaply can search for one whose phrase matches: varying only the last bytes (the P-384 point, or today an RSA key's exponent) lets them hash most of each key once, so about 2^64 cheap tries, within reach of a large GPU fleet over months. That's a classical weakness of today's phrase, not a quantum one, but new key types are the cheap moment to fix it. **So an account's or an organization's hybrid key gets 8 words** (about 103 bits, Q8): the same computation, with 8 words taken from the hash instead of 5. A sign-in request's phrase keeps 5 words: its 15 minutes are too short for that search.
+
+### Signatures
+
+| Signature | When | What |
+|---|---|---|
+| Desktop updates (row 39), the agent's updates (row 40), command-line tool releases (row 41), the site rules feed and its root and signing keys (row 42) | **Now, before any of these keys is made.** An installed copy can't learn a new rule later without an update that its old rule must accept, so the rule has to be hybrid in the first release that has a real key. | Composite ML-DSA-87 and ECDSA P-384 (RFC 10073, `id-MLDSA87-ECDSA-P384-SHA512`, Q3 A); every verifier requires both halves |
+| The server's tokens (row 19) | Now, and cheaply: the server signs and checks them alone | HMAC-SHA256 (HS256) under the server secret, no public key at all |
+| VAPID (row 28), the server image (row 44), passkeys for websites (row 36) | Later: Web Push has no post-quantum VAPID; Sigstore is adding ML-DSA; websites choose what they accept | Revisit as each one offers ML-DSA |
+| Windows Hello (row 30), security keys (rows 24, 25), Entra ID (row 26), app stores, Authenticode, Apple's signing, Chrome's packages and extension IDs (row 43), TLS certificates | Fixed by others | Nothing we can change; Microsoft says Windows signing moves to post-quantum in 2027 |
+
+**The composite signature's bytes:**
+
+- **Public key:** ML-DSA-87's (2,592 bytes), then the P-384 point, uncompressed (97 bytes): 2,689 bytes, built into each verifier in base64.
+- **Signature:** RFC 10073's: ML-DSA-87's (4,627 bytes), then ECDSA's, DER (at most 104 bytes), in a file beside today's: `manifest.json.csig`, its base64.
+- **What's signed:** the manifest's exact bytes, with RFC 10073's context string `ctx` naming the use, so a signature for one never passes for another: `PassBundle desktop release v2`, `PassBundle agent release v2`, `PassBundle CLI release v2`, `PassBundle site rules v2`, and for a root's signature over a signing key, `PassBundle signing key v1` over the signing key's public key ‖ `0x00` ‖ its start ‖ `0x00` ‖ its end (RFC 3339, UTC, as `2026-12-06T00:00:00Z`).
+- **Signing**, offline: ML-DSA's deterministic variant (FIPS 204) and RFC 6979's nonces for ECDSA, so the same input signs the same; verifiers don't depend on it.
+- **Moving over:** one test release carries both `manifest.json.sig` (Ed25519, for builds out there now) and `.csig`; builds from then on read only `.csig`. The agent drops minisign for the same format.
+- **Not chosen (Q3 B):** `id-MLDSA65-Ed25519-SHA512`: smaller (1,984-byte keys, 3,373-byte signatures), but its classical half is Ed25519, the curve the December guesses point at.
+
+### Symmetric encryption
+
+AES-256 with HMAC-SHA256 (type 2) isn't broken by quantum computers: NIST keeps AES-128, -192, and -256, and says Grover's algorithm gives little or no advantage against it. **Keep type 2** for everything it encrypts today (Q4 A).
+
+An AEAD (AES-256-GCM or XChaCha20-Poly1305) would bring smaller values and associated data, which could bind a field to its item so a server can't move encrypted values between items. That's a real gain, but a classical one, and it costs compatibility everywhere: the web vault, the extension, and the tool decrypt items inside upstream's SDK, which can't read a symmetric type it doesn't know and which we can't fork (CLEAN_ROOM.md); upstream's own apps would lose personal vaults too; and the local vault's format would change. Upstream's own newer type 7 (COSE, XChaCha20-Poly1305 in its GPL clients' enum) lives in that SDK, and our core refuses it. If binding is wanted, it's a design of its own. What we add new uses an AEAD already: HPKE's AES-256-GCM here, as our seals and server secrets do.
+
+### Password KDFs
+
+Accounts default to PBKDF2-SHA256 at 600,000 (our apps' `core/src/signup.rs`, and upstream's default in the web vault). Local vaults and PINs use Argon2id at 64 MiB. A quantum computer changes none of this: Grover's speedup on guessing would need the KDF itself inside the quantum computer, and Argon2id's memory makes that far harder. The threat stays a stolen database guessed on GPUs, where Argon2id is much stronger.
+
+**New accounts default to Argon2id, 64 MiB, 6 passes, 4 lanes** (Q5). The owner first picked RFC 9106's second recommended setting (3 passes, the PIN's) and moved it to 6 passes the same day, to match what a local vault writes (row 37). Each guess then costs twice as much, and the memory stays within what iOS's AutoFill tolerates ("Argon2id's memory"). At that setting Argon2id took 0.51 s on a Pixel 4a (5G), and 1.66 s on its slow cores alone ("What opening takes"). Upstream's Argon2id default (32 MiB, 6 passes) uses half the memory, and memory is what limits an attacker's GPUs. It's a small piece of its own: the core's `KDF`, the web vault's default for new accounts (a Keykeeper block over upstream's), and the server's made-up settings for unknown emails ("Unknown emails at prelogin"), which must lean toward the new default so an unknown email still looks like a real account. No quantum claim comes from it.
+
+### TLS
+
+| Connection | Today | Needs | Whose |
+|---|---|---|---|
+| Browsers to the hosted service | Current browsers offer X25519MLKEM768; Cloudflare's edge takes it | Nothing while hosting is on Cloudflare. A self-hosted proxy: Go 1.24 or later (Caddy 2.10 or later), or OpenSSL 3.5 or later with the group on | Hosting |
+| Our apps to the server (row 46) | X25519 only | rustls with the aws-lc-rs provider: X25519MLKEM768 is preferred from rustls 0.23.27 and whatever the features from 0.23.48; ureq without its ring provider | apps, piece 3 |
+| The command-line tool (row 47) | Node 24 from pkg | Node 24.5 or later inside the packed tool, and a test that it offers the group | meta `tools/cli`, piece 3 |
+| The server's own connections (row 48) | X25519 only | aws-lc-rs as rustls's default provider (`main.rs`), with lettre's and tokio-rustls's features to match; Rocket's TLS too where the server terminates TLS itself | server, piece 3 |
+| Edge to server | Hosting not settled | Cloudflare Tunnel or Cloudflare's origin pulls (both offer X25519MLKEM768), or a proxy as above | Hosting |
+| Server to PostgreSQL | Hosting not settled | The database on the same host or a private network with TLS from OpenSSL 3.5 or later | Hosting |
+| Updates' downloads, the site | Public, signed files | Nothing | |
+
+Our side gets the group offered and preferred; the other side decides. Microsoft's, Stripe's, and each event destination's servers do what they do, and the connection falls back to X25519 where they don't. The hosting rows go to the owner with the hosting decision. Certificates stay classical everywhere until CAs and browsers move (Cloudflare plans Merkle Tree Certificates).
+
+### The web vault, the extension, and the tool
+
+They're upstream's code, and they decrypt through upstream's SDK, which knows only RSA strings for organization keys (`initialize_org_crypto` takes `UnsignedSharedKey`) and which we can't read or fork. So our TypeScript does the hybrid work beside the SDK:
+
+- **A module of our own,** `libs/key-management/src/keykeeper/hybrid/`, that makes and opens hybrid keys and wraps (noble's `ml_kem1024_p384`, WebCrypto's HKDF and AES-GCM), with `// Keykeeper:` blocks at each place upstream wraps or opens a shared key: the confirms (`default-organization-user.service.ts`, `base-bulk-confirm.component.ts`, the CLI's `confirm.command.ts`), creating an organization (`key.service.ts`, `legacy-compat-key.service.ts`), account recovery (`password-reset-enrollment.service.implementation.ts`, `default-organization-invite.service.ts`, `default-set-initial-password.service.implementation.ts`, `organization-user-reset-password.service.ts`, `enrollment.ts`), legacy contacts (`emergency-access.service.ts`), sign-in requests (`auth-request.service.ts`), and organization keys read in TypeScript (`encrypted-organization-key.ts`, `key.service.ts`).
+- **Organization keys into the SDK:** at unlock, before `initialize_org_crypto` (`default-sdk.service.ts`), our code opens each `pq1.` organization key with the account's hybrid key and wraps it to the account's own RSA public key (the SDK's `encapsulate_key_unsigned`), in memory only, and passes those. They're never stored or sent, so nothing is harvested from them. A test after unlocking checks that no type 4 string reached any storage. If a black-box test of the SDK's public API shows it takes a symmetric wrap there instead, that's simpler.
+- **Moving the web clients onto the core** (compiled to WebAssembly, as "Clients" foresees) would remove this bridge, and is its own project.
+
+### Libraries
+
+| Language | For | Library | Notes |
+|---|---|---|---|
+| Rust (the core; the agent for piece 9) | ML-KEM-1024 | RustCrypto `ml-kem` 0.3 (Apache-2.0 or MIT) | FIPS 203 final, keys from seeds; NIST's ACVP vectors, Wycheproof, and a binary constant-time check (cargo-checkct) in its CI; not independently audited |
+| | P-384 ECDH and ECDSA | RustCrypto `p384` (Apache-2.0 or MIT) | the family the core already uses for P-256 |
+| | SHAKE256, SHA3-256, HKDF-SHA384, AES-256-GCM | RustCrypto `sha3`, `hkdf`, `sha2`, `aes-gcm` | `aes-gcm`, `hkdf`, and `sha2` are in the tree already |
+| | ML-DSA-87 (verifying; signing in the offline tool) | RustCrypto `ml-dsa` 0.1 (Apache-2.0 or MIT) | FIPS 204; three advisories, all fixed before 0.1.0 (CVE-2026-22705, CVE-2026-24850, GHSA-h37v-hp6w-2pp8); not independently audited |
+| | TLS | rustls 0.23.48 or later with `aws-lc-rs` 1.19 (ISC and Apache-2.0) | ML-KEM from mlkem-native; AWS-LC FIPS 4.0 (certificate 5595) lists ML-KEM and ML-DSA; needs a C compiler, and NASM or its `prebuilt-nasm` feature on Windows |
+| | Not used | libcrux (pre-release, its ARM backend unverified, nine advisories in 2026), aws-lc-rs for the wraps (its safe API makes no ML-KEM key from a seed), Bitwarden's SDK crates, upstream's `desktop_native` crates | |
+| Rust (the server) | Checking wraps' and keys' form; TLS | `sha2`; rustls with `aws-lc-rs` | The server never wraps or opens a key |
+| TypeScript (web vault, extension, tool, e2e) | MLKEM1024-P384, ML-DSA-87, P-384 | `@noble/post-quantum` 0.7, `@noble/curves`, `@noble/hashes` (MIT) | noble-curves audited (Trail of Bits, August 2026); noble-post-quantum not independently audited and claims no constant time; HKDF and AES-GCM from WebCrypto |
+| Swift | Nothing for pieces 1 to 9: the core does it | CryptoKit's `SecureEnclave.MLKEM1024` (macOS 26) only if Q9 is B | |
+| Kotlin | Nothing: Android's Keystore stays symmetric | | |
+| The independent checker | Opening every vector and making wraps for our code to open; verifying signatures | Go's standard library: `crypto/hpke` (`MLKEM1024P384`, `HKDFSHA384`, `AES256GCM`), `crypto/mlkem`, `crypto/mldsa`, `crypto/ecdsa` (BSD-3-Clause) | written by other people than both our implementations; CI installs Go with `actions/setup-go` at a pinned SHA, looked up when the piece is built |
+
+Every library here is MIT, ISC, BSD-3-Clause, or Apache-2.0, all of which can ship in GPLv3 and AGPLv3 code. Each must pass, in our own CI: the HPKE suite's official vectors (`hpke-pq-05` A.6), the KEM's (`concrete-hybrid-kems-04` B.3), NIST's ACVP vectors for ML-KEM and ML-DSA, Wycheproof's for ML-KEM, ML-DSA, and P-384, RFC 10073's for the composite signature, and ours. The official vectors are copied into `docs/vectors/` with where they're from, once their terms are checked (the IETF Trust's for the drafts and RFCs, NIST's for ACVP, Apache-2.0 for Wycheproof).
+
+### Compatibility
+
+- **Upstream's own Bitwarden apps and SDK** against a PassBundle server: personal vaults still open (they're symmetric). They can't read organization keys (`pq1.`), so organizations' items don't open there; they can't make an account (sign-up needs a hybrid key), approve or ask for a sign-in, enroll in account recovery, recover an account, or use legacy contacts. Each refusal is the server's, with a message. The owner accepted this (Q2 A): our own apps, the web vault, the extension, and the tool are the supported clients.
+- **Bitwarden's import and export formats:** unchanged. Plain, account-restricted, and password-protected exports use no RSA. Importing from Bitwarden reads a file, not a key.
+- **Our command-line tool:** gets the hybrid through the same TypeScript as the web vault (its confirm, recovery, and unlock), and `passbundle update` reads `.csig`.
+- **Our extension:** the same, plus the feed's composite signature, and the agent's channel at piece 9. Earlier builds refuse `pq1.` as damaged.
+- **Our apps:** an earlier build says an organization's key was "made by a newer app" until it updates.
+- **The test server's accounts and organizations** have RSA wraps and no hybrid keys. With no users, nothing moves over: its data is reset at the release that ships piece 1, and `tools/test-tenants` (with `e2e/tests/support/vault-crypto.ts`) seeds it again with hybrid keys (Q7 A).
+
+### Order of work
+
+Each piece is testable alone. Vectors come first in each: made by a script from fixed inputs, checked by an independent checker, as `docs/vectors/` does today. Node can't make an ML-KEM encapsulation from fixed randomness, so `make-hybrid-wrap-v1.mjs` takes the KEM's part (seed, public key, `enc`, shared secret) from the official vectors and does the rest in plain Node: HPKE's key schedule (HKDF-SHA384), AES-256-GCM, the header, and the context. The checker is a Go program, `docs/vectors/check-hybrid/`, which opens every wrap with Go's own HPKE and makes fresh ones for the Rust and TypeScript tests to open. Tier 1 runs both, and checks each repo's copy of the file is the same.
+
+| # | Piece | Size | Closes | Vectors first | Tests | Touches |
+|---|---|---|---|---|---|---|
+| 1 | **The hybrid wrap, and organization keys shared with it** | L | Rows 5, 9, 10, 15, and 38 in part: the largest harvest-now risk | `hybrid-wrap-v1.json`: keys from fixed seeds, their encodings and fingerprints, a wrap of each purpose, and wraps to refuse (each header field changed, another purpose or context, another recipient, the old type 4, a short or long one); `join-proofs-v2.json`. Checked by Go, the core, and the clients' jest tests | The core: every vector, refusals, an organization's items opening from a `pq1.` key on a stand-in and a real server. Clients: each hook, and the SDK bridge (no type 4 in storage after unlock). Server: form checks, refusing type 3 to 6 in `akey`, keys served. End to end: an owner makes an organization, invites, confirms; an MSP console confirms staff in a client; the background work confirms; our apps open the items; a scan of the database after the run finds no type 3 to 6 string | server: migration, `organizations.rs` (create, confirm, bulk confirm, keys), `keykeeper_orgs.rs`, the MSP routes, `accounts.rs` (sign-up, profile, public key, key change), `keykeeper_whole_saves.rs`. clients: the hybrid module, confirm hooks, organization creation, the SDK bridge, `join-seals.ts` (proof v2), the staff phrase, the CLI's confirm. apps: `core/src/hybrid.rs`, `crypto.rs`, `vault.rs`, `signup.rs`, `server.rs`. meta: this note, vectors, the Go checker, Tier 1, `vault-crypto.ts`, test tenants |
+| 2 | **Account recovery** | M | Row 11, and the pin (row 16) | `recovery-at-unlock-v2.json`: an organization's hybrid pair, its pin, pins that don't count, a user key and its wrap (purpose 2), the old pin refused | Today's recovery tests with hybrid keys: web vault, extension (pinned), and apps enroll; a different key is refused; an admin's Recover account opens it; the server refuses type 4 in `reset_password_key`; installers write the new pin | server `put_reset_password_enrollment`, admin recovery; clients the recovery hooks, `enrollment.ts`; apps `recovery.rs`, `app/recovery.rs`; meta the console's install command (new pin), vectors |
+| 3 | **TLS** | S | Rows 46, 47, 48 (our side) | None: TLS libraries carry their own | The core against a local TLS server that takes only X25519MLKEM768 (it connects) and one that takes only X25519 (it still connects); the same for the server's HTTP, SMTP, and syslog clients; the packed tool's Node version and group; release sizes measured (aws-lc-rs adds C code to every app) | apps `Cargo.toml`, `net.rs`; server `Cargo.toml`, `main.rs`; meta `tools/cli`, and the hosting checklist in `deploy/README.md` |
+| 4 | **Sign-in approvals** | M | Row 13 | `device-approval-v2.json`, `device-signin-v2.json`: a request's hybrid pair, its phrase, the user key's wrap (purpose 4), refusals (an RSA key, a wrap for another request or email) | Today's approval tests in both directions (web vault or extension asking, our apps approving, and the reverse) with hybrid keys; the server refuses an RSA request key and a type 4 approval | server `post_auth_request`, `put_auth_request`; clients `auth-request.service.ts`; apps `device_approval.rs`, `device_signin.rs` |
+| 5 | **Legacy contacts** | M | Row 12 | `legacy-contacts-v1.json`: grantor, contact, the wrap (purpose 3), and the same after the grantor's key change | Invite, confirm, request, wait, view, and take over, with hybrid keys; a key change wraps again; the server refuses type 4 | server `emergency_access.rs`, the key change; clients `emergency-access.service.ts` |
+| 6 | **The server's secrets off RSA** | S | Rows 19, 20 | `server-secrets-v2.json`: a fixed server secret, each derived key (`passbundle jwt v1`, `passbundle event streaming secrets v2`, `passbundle sso client secrets v2`, `passbundle install command tokens v2`, `passbundle site fix reporters v2`: HKDF-SHA256, 32 bytes each), and sealed values; replaces `server-derived-keys-v1`, `event-streaming-secrets-v1`, and `sso-client-secret-v1` | Every token issuer signs and checks HS256 and refuses RS256 and `none`; sealed secrets open; a new secret file is made on first start, beside where `rsa_key.pem` is, never in the database | server `auth.rs`, the four derived-key modules, `config.rs`; meta vectors, `deploy/README.md`. Admins enter event destinations' and SSO secrets again, and make install commands again (there are no users) |
+| 7 | **Signatures** | M | Rows 39 to 42 | `signed-releases-v2.json`: a fixed composite test key, a manifest of each kind signed with it, and changes each verifier must refuse (either half wrong or missing, another use's `ctx`, a changed manifest); made by the Go program (deterministic ML-DSA and ECDSA), checked by Node's ML-DSA and ECDSA | The core's updater, the agent's, the tool's `update`, and the extension's feed reader, each against the vectors; the transition release; a root certifying a signing key | apps `updates/manifest.rs`, `agent/src/update.rs`; clients `self-update.ts`, `brand.ts`, `site-rules-signature.ts`, `site-rules-keys.ts`; meta `tools/site-rules/sign.mjs`, `cli-release.yml`, the release workflows, and an offline signing tool |
+| 8 | **Argon2id for new accounts** | S | Row 1 (classical) | `core-v1.json` gains an Argon2id sign-up at the new setting | Sign-up in the apps and web vault makes Argon2id at 64 MiB, 6 passes, 4 lanes; unknown emails' made-up settings lean the same way | apps `signup.rs`; clients registration default; server prelogin's made-up settings |
+| 9 | **The agent's channel** | S | Row 34 | `native-messaging-v2.json`: an extension's hybrid key, the session key's wrap (purpose 5), messages as today | The extension, the app, and the agent agree; an RSA `setupEncryption` is refused | clients `nativeMessaging.background.ts`; apps `agent/src/channel.rs`, `protocol.rs`, `core/src/agent.rs` |
+| 10 | **The Mac's Secure Enclave seal** | S | Rows 31, 32 (the Mac's seal) | With the Apple developer account: none (the keychain item has no public-key step). Q9 B: `mac-local-v2.json` | By hand on a Mac at the release | apps `TouchID.swift`, the PIN's seal |
+
+Pieces 1 and 2 ship in the same release, because each leaves a way around the other: an RSA recovery key opens a member's account and with it their organization keys, and an RSA organization key opens the organization's private keys and with them every recovery key. Pieces 3, 6, and 8 touch nothing the others do and can go at any time, in parallel. Piece 7 must land before any of its keys is made. Trusted devices, when built, use purpose 6 from the start. **Before launch (Q6):** an adversarial outside review of the cryptography (at least pieces 1, 2, 4, 5, and 7, and the TypeScript bridge to the SDK), as "Account keys" asks for any change to the key hierarchy, and a full code audit. Agents write most of the code, so each piece also leaves a reading guide for the auditors in this note: where its code starts, what each part is for, which vectors pin it, and what its tests prove, in the order a person would read it.
+
+### What PassBundle can honestly claim
+
+**The headline (Q10):** "Your passwords stay locked, even when quantum computers arrive." It's the Security page's headline and a line on the homepage, whose own headline stays "Bundle your passwords." Algorithm names stay in the detail under it: the statements below, and what's never ours to claim. It goes up only once everything that wraps a key to another person or device is on the hybrid: pieces 1 and 2 (organizations, MSPs' staff, account recovery), 4 (sign-in approvals), and 5 (legacy contacts, which wrap a whole account's key too). Until then, a recording of a legacy contact's wrap or a sign-in approval could open a vault later, and the headline wouldn't be true.
+
+**Already true today:** "Your vault is encrypted with AES-256, which quantum computers don't break. Your master password never leaves your device." Nothing about sharing is true yet.
+
+**After pieces 1 and 2:** "Keys shared inside an organization, including the keys an MSP's staff hold for its clients, and account recovery keys, are protected with ML-KEM-1024 and P-384 together, as NIST and the IETF specify. PassBundle's server refuses to store a key wrapped with RSA."
+
+**After piece 3:** "Our desktop and phone apps, and our server, offer post-quantum key agreement (X25519MLKEM768) on every connection and use it with every server that supports it." Plus, if hosting is set: "So does every connection to our hosted service from a current browser."
+
+**After pieces 4 and 5:** "PassBundle never stores or sends a key wrapped with RSA. Every key shared between people or devices is protected with ML-KEM-1024 and P-384 together."
+
+**After piece 6:** "Sign-in tokens, and the secrets the server keeps for organizations, don't depend on RSA."
+
+**After piece 7:** "Updates to our apps, the command-line tool, and the extension's site rules are signed with ML-DSA-87 and ECDSA P-384 together, and our software refuses an update unless both signatures check out."
+
+**Never ours to claim:** that app stores', Apple's, Microsoft's, and Google's signatures, Windows Hello, security keys, passkeys at websites, Entra's sign-in, or TLS certificates are post-quantum. Their makers decide that. So the honest summary is "protected against quantum computers" for the vault and everything PassBundle shares, with that list, never "quantum-proof".
+
+### The owner's answers (December 6, 2026)
+
+The questions as they were asked, each with its answer after it.
+
+- **Q1. The hybrid for key wrapping.** A: MLKEM1024-P384 in HPKE (pick: the most margin in both halves for wraps that are stored for years, CNSA 2.0's level, and NSA's approved curve). B: X-Wing in HPKE (the easier build, with a ready Rust crate and the most implementations). **Answer: A.**
+- **Q2. Upstream's Bitwarden apps.** A: accept that they lose organizations, account recovery, legacy contacts, and sign-in approvals against PassBundle, keeping personal vaults (pick: our own apps, the web vault, the extension, and the tool are the supported clients, and an RSA path for them would make the claim false). B: keep RSA wraps beside the hybrid ones for them (then nothing about sharing can be claimed). **Answer: A.**
+- **Q3. Signatures.** A: composite ML-DSA-87 and ECDSA P-384 for updates, the tool, the agent, and the feed, before any of their keys is made (pick: the same reasoning as Q1, and no key exists yet, so it costs nothing to start there). B: composite ML-DSA-65 and Ed25519 (smaller; Ed25519 is the curve under suspicion). C: Ed25519 now, hybrid later (an installed copy can't be moved later without trusting Ed25519 for that move). **Answer: A.**
+- **Q4. An AEAD for vault data.** A: keep type 2 (pick: no quantum gain, and it would break the SDK-based web clients and upstream's apps). B: a design of its own later for binding values to their items. **Answer: A.**
+- **Q5. Argon2id for new accounts.** A: 64 MiB, 3 passes, 4 lanes (pick: RFC 9106's setting, the PIN's, within iOS AutoFill's memory). B: upstream's 32 MiB and 6 passes. C: keep PBKDF2 at 600,000. **Answer: A, then 6 passes instead of 3 the same day,** to match the local vault: 64 MiB, 6 passes, 4 lanes.
+- **Q6. An outside review.** A: an outside cryptographer reviews pieces 1, 2, and 4 before the claim is published (pick: the Rust composition and the TypeScript bridge are our own code around audited and unaudited libraries). B: publish on our own tests and vectors. **Answer: not now, and more before launch:** an adversarial outside review of the cryptography and a full code audit, with a reading guide for the auditors ("Order of work").
+- **Q7. The test server.** A: reset its data at the release with piece 1 and seed it again (pick: no users, and moving organizations over is code nobody needs). B: build a move-over path. **Answer: A.**
+- **Q8. Fingerprint phrases for the new long-lived keys.** A: 5 words, as now. B: 8 words (about 103 bits) for accounts' and organizations' hybrid keys, 5 for sign-in requests (pick: the search above is within reach of a large GPU fleet, and new key types are the cheapest moment to lengthen it). **Answer: B,** 8 words.
+- **Q9. The Mac's Secure Enclave seal (Touch ID and the PIN).** A: leave it until the Apple developer account replaces it with a keychain item (pick: it's local only, and needs the file plus code that ran on that Mac). B: a hybrid seal with the enclave's ML-KEM-1024 on macOS 26 before then. **Answer: A.**
+- **Q10. The claim's wording.** A: only the statements above, piece by piece, with the list of what's not ours (pick). B: a "quantum-safe" headline on the site (not true while platform signatures and Windows Hello stay classical). **Answer: a headline, in plain words:** "Your passwords stay locked, even when quantum computers arrive." Protocol names only in the detail ("What PassBundle can honestly claim").
+
+### Sources
+
+- NIST: FIPS 203 (https://csrc.nist.gov/pubs/fips/203/final), FIPS 204 (https://csrc.nist.gov/pubs/fips/204/final), the post-quantum project (https://csrc.nist.gov/projects/post-quantum-cryptography) and FAQ (https://csrc.nist.gov/projects/post-quantum-cryptography/faqs), NIST IR 8547 (https://csrc.nist.gov/pubs/ir/8547/final), the statement of December 3, 2026 (https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security).
+- The lattice papers (https://github.com/anthropics/formal-math/tree/main/lattices), CIRG's assessment (https://cirg.org/statements/1/), the CRYSTALS team's reply (https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/No-cfdfij_M), Cloudflare's reading (https://blog.cloudflare.com/pq-is-still-safe/).
+- The joint statement of December 2 (https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities); NSA's advisory (https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF, read through https://words.filippo.io/nsa-advisory/); OpenAI's and Anthropic's statement of December 5 (https://openai.com/index/joint-statement-recent-advances-cryptography/).
+- Factoring: https://cognition.com/blog/factoring-rsa-260, https://saweis.net/posts/rsa-896.html.
+- IETF: X-Wing (https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/), HPKE with post-quantum KEMs (https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/), hybrid KEMs (https://datatracker.ietf.org/doc/draft-irtf-cfrg-hybrid-kems/), concrete hybrid KEMs (https://datatracker.ietf.org/doc/draft-irtf-cfrg-concrete-hybrid-kems/), composite ML-KEM (https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-kem/), RFC 9180 (https://www.rfc-editor.org/rfc/rfc9180), RFC 10024 (https://datatracker.ietf.org/doc/rfc10024/), RFC 10073 (https://datatracker.ietf.org/doc/rfc10073/), RFC 9106 (https://www.rfc-editor.org/rfc/rfc9106).
+- TLS support: Cloudflare (https://developers.cloudflare.com/ssl/post-quantum-cryptography/pqc-cloudflare-products/, https://developers.cloudflare.com/ssl/post-quantum-cryptography/pqc-support/), Apple (https://support.apple.com/en-us/122756).
+- Libraries: RustCrypto KEMs (https://github.com/RustCrypto/KEMs) and signatures' advisories (https://github.com/RustCrypto/signatures/security/advisories), aws-lc-rs (https://aws.github.io/aws-lc-rs/platform_support.html; https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5595), noble (https://github.com/paulmillr/noble-post-quantum), Go (https://pkg.go.dev/crypto/hpke), libcrux (https://github.com/celabshq/libcrux).
+- Platforms: Microsoft's signing plans (https://support.microsoft.com/help/5125813), Chrome's package format (https://chromium.googlesource.com/chromium/src/+/64.0.3273.2/components/crx_file/crx3.proto).
+- Passwords: OWASP (https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
+- Upstream's public statements: the security whitepaper (https://bitwarden.com/help/bitwarden-security-white-paper/), its forum (https://community.bitwarden.com/t/post-quantum-cryptography/105063).
 
 ## Browser password manager
 
