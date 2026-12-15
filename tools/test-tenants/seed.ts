@@ -6,7 +6,18 @@
 // or account's key. The server gets only what the apps would send it.
 import { createHash, generateKeyPairSync, randomBytes, randomInt, randomUUID } from "node:crypto";
 
-import { encrypt, encryptTo, KDF, masterKeys, rsaKeyPair } from "../../e2e/tests/support/vault-crypto.ts";
+import {
+  encrypt,
+  encryptTo,
+  type HybridKeyPair,
+  hybridKeyPair,
+  KDF,
+  masterKeys,
+  newOrganizationKeys,
+  rsaKeyPair,
+  sealedHybridPrivateForm,
+  wrapOrganizationKey,
+} from "../../e2e/tests/support/vault-crypto.ts";
 import { type Api, ApiError, type Credentials, NewDeviceHeld, type Session, totp, stepOf } from "./api.ts";
 import {
   emailOf,
@@ -237,7 +248,11 @@ function encryptView(
   return body;
 }
 
-type Live = { state: PersonState; session: Session; userKey: Buffer; publicKey: Buffer };
+/** A signed-in person: their user key, RSA public key, and hybrid key pair, which organization keys are wrapped to. */
+type Live = { state: PersonState; session: Session; userKey: Buffer; publicKey: Buffer; kem: HybridKeyPair };
+
+/** A person as wrapping an organization's key to them takes them (vault-crypto.ts). */
+const recipient = (l: Live) => ({ userId: l.state.userId!, kem: l.kem });
 
 type OrgLive = {
   spec: OrgSpec;
@@ -320,6 +335,7 @@ export class Seeder {
       this.save();
       const userKey = randomBytes(64);
       const { publicKey, privateKey } = rsaKeyPair();
+      const kem = hybridKeyPair();
       const token = await this.api.call(
         null,
         "POST",
@@ -346,6 +362,8 @@ export class Seeder {
             publicKey: publicKey.toString("base64"),
             encryptedPrivateKey: encrypt(userKey, privateKey),
           },
+          keykeeperKemPublicKey: kem.publicKey.toString("base64"),
+          keykeeperKemPrivateKey: sealedHybridPrivateForm(userKey, kem),
           ...KDF,
         },
         `Signing up ${p.name}`,
@@ -355,7 +373,7 @@ export class Seeder {
       const session = await this.api.signIn(st);
       const profile = await this.api.call(session, "GET", "/api/accounts/profile");
       st.userId = profile.id;
-      this.live.set(p.key, { state: st, session, userKey, publicKey });
+      this.live.set(p.key, { state: st, session, userKey, publicKey, kem });
       if (p.authenticator) {
         const started = await this.api.call(session, "POST", "/api/two-factor/get-authenticator", {
           masterPasswordHash: passwordHash,
@@ -400,8 +418,9 @@ export class Seeder {
   /** An organization with its own keys: a client (by Harbor IT), Harbor IT's own, or the family's. */
   private async createOrganization(spec: OrgSpec) {
     const creator = this.who(spec.creator);
-    const key = randomBytes(64);
-    const { publicKey, privateKey } = rsaKeyPair();
+    // Its id, keys, and the creator's wrap of its key, as the browser makes them.
+    const keys = newOrganizationKeys(recipient(creator));
+    const key = keys.key;
     const firstName = encrypt(key, spec.firstFolder);
     const business = spec.kind === "client" && spec.preset === "business";
     const adminsName = business ? encrypt(key, "Admins") : undefined;
@@ -409,8 +428,7 @@ export class Seeder {
       name: spec.name,
       billingEmail: creator.state.email,
       collectionName: firstName,
-      key: encryptTo(creator.publicKey, key),
-      keys: { publicKey: publicKey.toString("base64"), encryptedPrivateKey: encrypt(key, privateKey) },
+      ...keys.body,
     };
     const made =
       spec.kind === "client"
@@ -485,7 +503,7 @@ export class Seeder {
         maya.session,
         "POST",
         `/api/organizations/${org.id}/users/${p.memberId}/confirm`,
-        { key: encryptTo(member.publicKey, org.key) },
+        { key: wrapOrganizationKey(recipient(member), org.id, org.key) },
         `Letting ${member.state.name} into ${org.spec.name}`,
       );
       count++;
@@ -564,7 +582,7 @@ export class Seeder {
         creator.session,
         "POST",
         `/api/organizations/${org.id}/users/${membership.id}/confirm`,
-        { key: encryptTo(member.publicKey, org.key) },
+        { key: wrapOrganizationKey(recipient(member), org.id, org.key) },
         `Letting ${p.name} into ${spec.name}`,
       );
     }

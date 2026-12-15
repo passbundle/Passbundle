@@ -1,11 +1,13 @@
 // The MSP console in the web vault: set up an MSP, add a client, add a
 // technician, and the technician gets into the client without anyone
 // confirming them by hand. Both accounts are real, made through the UI, since
-// confirming encrypts the org key to the technician's real public key.
+// confirming wraps the org key to the technician's real hybrid public key
+// (`pq1.`, DESIGN.md, "Quantum-safe encryption").
 import { expect, test, type Page } from "@playwright/test";
 
 import { brand } from "../paths.mjs";
 
+import { keepsHybridOrgKey } from "./api/support";
 import { acceptRole, chooseRole, reloadVault, signUpWithAuthenticator, webUserFor } from "./support/web";
 
 /** A toast message. Toasts here have no ARIA role, so find them by text. */
@@ -170,6 +172,16 @@ test("an MSP admin adds a client and a technician, and the technician gets in on
   await techClient.getByRole("link", { name: "Admin console" }).click();
   await expect(tech).toHaveURL(/#\/organizations\/[^/]+\/members/);
   await expect(tech.getByText(techUser.email).first()).toBeVisible();
+
+  // The console wrapped the client's key to the technician's hybrid key, and
+  // the technician's web vault opens it: the client's item opens for them.
+  const clientId = /organizations\/([0-9a-f-]{36})\//.exec(tech.url())![1];
+  expect(await keepsHybridOrgKey(clientId, techUser.email)).not.toBe(false);
+  await tech.goto(`/#/organizations/${clientId}/vault`);
+  await tech.getByText("Front desk PC").first().click();
+  const techOpened = tech.getByRole("dialog", { name: /^View/ });
+  await expect(techOpened.getByRole("textbox", { name: "Username" })).toHaveValue("frontdesk@acme.test");
+  await techOpened.getByRole("button", { name: "Close" }).first().click();
 
   // Technicians can't manage the MSP.
   await tech.goto("/#/msp");

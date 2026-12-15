@@ -1,6 +1,10 @@
 // A small client for the server's HTTP API, for black-box tests. The server
 // stores keys and encrypted values as opaque strings and never decrypts them,
-// so tests use stand-in key material instead of real crypto.
+// so tests use stand-in key material instead of real crypto. The server does
+// check the form of hybrid keys and wraps (DESIGN.md, "Quantum-safe
+// encryption", "Formats"), so those stand-ins come from vault-crypto.ts
+// (standInHybrid*), and every organization key a test stores goes through
+// Api.orgKeyFor.
 import { createHmac, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,6 +17,12 @@ import {
 } from "@playwright/test";
 
 import { port } from "../../paths.mjs";
+import {
+  newOrganizationId,
+  standInHybridPrivateForm,
+  standInHybridPublicKey,
+  standInHybridWrap,
+} from "../support/vault-crypto";
 
 const b64 = (s: string) => Buffer.from(s).toString("base64");
 
@@ -24,6 +34,28 @@ export const encString = (label: string) =>
 export const publicKey = (label: string) => b64(`public-key-${label}`);
 
 /**
+ * The account's hybrid key in a key change (DESIGN.md, "Keys": a key change
+ * wraps the same seed under the new user key): its private form under the
+ * new key (a stand-in unless given) and its public key unchanged, to go in
+ * `accountKeys` beside the RSA private key. `keykeeperKemPrivateKey` goes at
+ * the top of the change too (kemKeyChange(...).keykeeperKemPrivateKey).
+ */
+export const kemKeyChange = (kemPublicKey?: string, privateForm = standInHybridPrivateForm()) => ({
+  keykeeperKemPrivateKey: privateForm,
+  ...(kemPublicKey ? { keykeeperKemPublicKey: kemPublicKey } : {}),
+});
+
+/**
+ * A stand-in hybrid key pair as making an account sends it (DESIGN.md,
+ * "Keys"): a real public key from a random seed, so an app can still wrap to
+ * it, and a private form nothing opens, in the form the server checks.
+ */
+export const standInKemKeys = (kemPublicKey = standInHybridPublicKey()) => ({
+  keykeeperKemPublicKey: kemPublicKey,
+  keykeeperKemPrivateKey: standInHybridPrivateForm(),
+});
+
+/**
  * A stand-in invitation or staff seal in version 2's form
  * (docs/vectors/joins-v2.json): `v2.<expires>.<nonce>.<mac>`, ending a day
  * from now unless told otherwise. The server can't tell a real one from this.
@@ -31,11 +63,20 @@ export const publicKey = (label: string) => b64(`public-key-${label}`);
 export const expiringSeal = (n: number, endsInSeconds = 86_400) =>
   `v2.${Math.floor(Date.now() / 1000) + endsInSeconds}.${Buffer.alloc(16, n).toString("base64url")}.${Buffer.alloc(32, n).toString("base64url")}`;
 
+/**
+ * A stand-in join proof in version 2's form (DESIGN.md, "Formats",
+ * docs/vectors/join-proofs-v2.json): `v2.` and the 32-byte MAC in base64url
+ * without padding. The server can't tell a real one from this.
+ */
+export const joinProof = (n: number) => `v2.${Buffer.alloc(32, n).toString("base64url")}`;
+
 export type Account = {
   email: string;
   password: string;
   token: string;
   userId: string;
+  /** Its hybrid public key (base64), when Api.account made it; Api.orgKeyFor reads it from the server otherwise. */
+  kemPublicKey?: string;
 };
 
 export type Result = { status: number; body: any };
@@ -118,6 +159,7 @@ export class Api {
     prefix: string,
     email = `${prefix.toLowerCase()}-${randomUUID().slice(0, 8)}@api.example.test`,
     accountPublicKey = publicKey(email),
+    kemPublicKey = standInHybridPublicKey(),
   ): Promise<Account> {
     const password = b64(`hash-${email}`);
     const verify = await this.request.post(
@@ -141,6 +183,7 @@ export class Api {
             publicKey: accountPublicKey,
             encryptedPrivateKey: encString(`private-key-${email}`),
           },
+          ...standInKemKeys(kemPublicKey),
           kdf: 0,
           kdfIterations: 600000,
         },
@@ -150,7 +193,53 @@ export class Api {
     const token = await this.logIn(email, password);
     const profile = await this.call({ token }, "GET", "/api/accounts/profile");
     expect(profile.status).toBe(200);
-    return { email, password, token, userId: profile.body.id };
+    return { email, password, token, userId: profile.body.id, kemPublicKey };
+  }
+
+  /** Someone's hybrid public key (base64), as the server serves it to an app about to wrap to them. */
+  async kemPublicKey(caller: { token: string }, userId: string): Promise<string> {
+    const keys = await this.call(caller, "GET", `/api/users/${userId}/public-key`);
+    expect(keys.status, JSON.stringify(keys.body)).toBe(200);
+    expect(keys.body.keykeeperKemPublicKey, `a hybrid public key for ${userId}`).toBeTruthy();
+    return keys.body.keykeeperKemPublicKey;
+  }
+
+  /**
+   * The organization key an owner's or admin's app would store for someone:
+   * the one stand-in for it (standInHybridWrap), naming their current hybrid
+   * public key, which the server checks. Pass the person, their user id, or
+   * (`membership`) an organization and membership to look them up in.
+   */
+  async orgKeyFor(
+    caller: { token: string },
+    member: { userId: string; kemPublicKey?: string } | string | { orgId: string; membershipId: string },
+  ): Promise<string> {
+    if (typeof member === "object" && "membershipId" in member) {
+      const details = await this.call(caller, "GET", `/api/organizations/${member.orgId}/users/${member.membershipId}`);
+      expect(details.status, JSON.stringify(details.body)).toBe(200);
+      return this.orgKeyFor(caller, details.body.userId as string);
+    }
+    const who: { userId: string; kemPublicKey?: string } = typeof member === "string" ? { userId: member } : member;
+    return standInHybridWrap(who.kemPublicKey ?? (await this.kemPublicKey(caller, who.userId)));
+  }
+
+  /**
+   * What making an organization sends besides its name and folders, as the
+   * browser makes it (DESIGN.md, "Formats"), in stand-ins: its id (a random
+   * lowercase v4 UUID), the organization key for the owner (orgKeyFor), its
+   * RSA pair, and its hybrid pair. For upstream's request, a company's own
+   * organization, and an MSP's client alike.
+   */
+  async orgCreation(owner: Account, name: string) {
+    return {
+      keykeeperId: newOrganizationId(),
+      key: await this.orgKeyFor(owner, owner),
+      keys: {
+        publicKey: publicKey(`org-${name}`),
+        encryptedPrivateKey: encString(`org-private-${name}`),
+      },
+      ...standInKemKeys(),
+    };
   }
 
   /**
@@ -286,18 +375,16 @@ export class Api {
 
   /** A new organization owned by this account. */
   async organization(owner: Account, name: string): Promise<string> {
+    const made = await this.orgCreation(owner, name);
     const created = await this.call(owner, "POST", "/api/organizations", {
       name,
       billingEmail: owner.email,
       collectionName: encString(`collection-${name}`),
-      key: encString(`org-key-for-${owner.email}`),
-      keys: {
-        publicKey: publicKey(`org-${name}`),
-        encryptedPrivateKey: encString(`org-private-${name}`),
-      },
+      ...made,
       planType: 0,
     });
     expect(created.status, JSON.stringify(created.body)).toBe(200);
+    expect(created.body.id).toBe(made.keykeeperId);
     return created.body.id;
   }
 
@@ -390,7 +477,7 @@ export class Api {
       "POST",
       `/api/organizations/${orgId}/users/${membership.id}/confirm`,
       {
-        key: encString(`org-key-for-${member.email}`),
+        key: await this.orgKeyFor(owner, member),
       },
     );
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
@@ -417,6 +504,7 @@ export class Api {
     name: string,
     preset?: "business",
   ): Promise<string> {
+    const made = await this.orgCreation(admin, name);
     const created = await this.call(
       admin,
       "POST",
@@ -426,14 +514,11 @@ export class Api {
         preset,
         collectionName: encString(`collection-${name}`),
         adminsCollectionName: preset ? encString(`admins-${name}`) : undefined,
-        key: encString(`org-key-for-${admin.email}`),
-        keys: {
-          publicKey: publicKey(`org-${name}`),
-          encryptedPrivateKey: encString(`org-private-${name}`),
-        },
+        ...made,
       },
     );
     expect(created.status, JSON.stringify(created.body)).toBe(200);
+    expect(created.body.id).toBe(made.keykeeperId);
     return created.body.id;
   }
 
@@ -484,7 +569,7 @@ export class Api {
         "POST",
         `/api/organizations/${p.organizationId}/users/${p.memberId}/confirm`,
         {
-          key: encString(`org-key-for-${p.email}`),
+          key: await this.orgKeyFor(caller, { userId: p.userId, kemPublicKey: p.keykeeperKemPublicKey ?? undefined }),
         },
       );
       expect(result.status, JSON.stringify(result.body)).toBe(200);
@@ -627,7 +712,7 @@ export class Api {
       "POST",
       `/api/organizations/${orgId}/users/${membership.id}/confirm`,
       {
-        key: encString(`org-key-for-${member.email}`),
+        key: await this.orgKeyFor(owner, member),
       },
     );
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
@@ -657,6 +742,28 @@ export async function serverDatabase(): Promise<
       db.close();
     }
   };
+}
+
+/**
+ * Whether the organization's key the server keeps for someone is a hybrid
+ * wrap (`pq1.`, DESIGN.md, "Quantum-safe encryption"), as an app that made
+ * the organization or confirmed them sends it: read in the test server's
+ * SQLite database. Null when the server runs on PostgreSQL (KK_DATABASE_URL),
+ * where tests leave this out; false when there's no such key at all.
+ */
+export async function keepsHybridOrgKey(orgId: string, email: string): Promise<boolean | null> {
+  const count = await serverDatabase();
+  if (!count) {
+    return null;
+  }
+  return (
+    count(
+      `SELECT count(*) FROM users_organizations uo JOIN users u ON u.uuid = uo.user_uuid
+        WHERE uo.org_uuid = ? AND u.email = ? AND uo.akey LIKE 'pq1.%'`,
+      orgId,
+      email.toLowerCase(),
+    ) === 1
+  );
 }
 
 /**

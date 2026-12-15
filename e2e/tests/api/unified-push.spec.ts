@@ -33,7 +33,7 @@ import { type APIRequestContext, expect, request as apiRequest, test } from "@pl
 import { unifiedPushServerPort } from "../../paths.mjs";
 
 import { type Cert, throwawayCert } from "./siem";
-import { Api, encString, publicKey } from "./support";
+import { Api, encString, publicKey, standInKemKeys } from "./support";
 
 const e2eDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const vector = JSON.parse(fs.readFileSync(path.join(e2eDir, "../docs/vectors/web-push-rfc8291.json"), "utf8"));
@@ -235,6 +235,7 @@ async function register(name: string) {
       masterPasswordHint: null,
       userSymmetricKey: encString(`user-key-${email}`),
       userAsymmetricKeys: { publicKey: publicKey(email), encryptedPrivateKey: encString(`private-${email}`) },
+      ...standInKemKeys(),
       kdf: 0,
       kdfIterations: 600000,
     },

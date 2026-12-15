@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
 import { type MatrixRow, permissionMatrix } from "./matrix";
-import { type Account, Api, encString } from "./support";
+import { type Account, Api } from "./support";
 
 const DISABLE_SEND = 6;
 
@@ -143,7 +143,7 @@ test("a client's own owner sees what the MSP did in their organization, newest f
       "POST",
       `/api/organizations/${p.organizationId}/users/${p.memberId}/confirm`,
       {
-        key: encString(`org-key-for-${p.email}`),
+        key: await api.orgKeyFor(admin, p.userId),
         ...(p.organizationId === dental ? { keykeeperAutomatic: true } : {}),
       },
     );
