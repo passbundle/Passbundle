@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { dnsPort, entraPort, paths, port, siemPort, smtpPort } from "./paths.mjs";
+import { scanAsItStops } from "./rsa-wraps.mjs";
 
 // KK_MAIL=1 starts the server that sends email to the mail catcher. KK_LIMITS=1
 // starts one with the real login limits, which the others relax. KK_GROUPS=1
@@ -535,6 +536,8 @@ setInterval(() => {
   }
 }, 1000).unref();
 child.on("exit", (code) => {
+  // No organization key wrapped with RSA, before the data goes (rsa-wraps.mjs).
+  scanAsItStops(port, data, database);
   if (!keptData) {
     fs.rmSync(data, { recursive: true, force: true });
   }
