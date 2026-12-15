@@ -165,7 +165,7 @@ test.describe("where plans are enforced", () => {
     }
   });
 
-  test("a client of another MSP, one that joined with a code, and one that revoked the admin can't be marked, and nothing changes", async ({
+  test("a client of another MSP, one that pays directly, and one that revoked the admin can't be marked, and nothing changes", async ({
     request,
   }) => {
     test.setTimeout(120_000);
@@ -182,20 +182,24 @@ test.describe("where plans are enforced", () => {
       expect([refused.status, refused.body?.message]).toEqual([404, "Client not found"]);
     }
 
-    // One that joined with a code pays for itself.
-    const owner = await api.account("own-company-refused-owner");
-    const joined = await api.organization(owner, "Joined Dental");
-    const code = await api.call(admin, "POST", `/api/keykeeper/msp/${mspId}/link-codes`, {});
-    expect(code.status, JSON.stringify(code.body)).toBe(200);
-    const link = await api.call(owner, "POST", `/api/keykeeper/organizations/${joined}/msp/link`, { code: code.body.code });
-    expect(link.status, JSON.stringify(link.body)).toBe(200);
-    const paysForItself = await api.call(admin, "PUT", ownCompany(mspId), { organizationId: joined });
-    expect([paysForItself.status, paysForItself.body?.message]).toEqual([
+    // One the MSP chose to have pay directly isn't in the pool (DESIGN.md,
+    // "Who pays for a client").
+    const direct = await api.client(admin, mspId, "Direct Dental");
+    const billing = await api.call(admin, "PUT", `/api/keykeeper/msp/${mspId}/clients/${direct}/billing`, {
+      clientPays: true,
+    });
+    expect(billing.status, JSON.stringify(billing.body)).toBe(200);
+    const paysDirectly = await api.call(admin, "PUT", ownCompany(mspId), { organizationId: direct });
+    expect([paysDirectly.status, paysDirectly.body?.message]).toEqual([
       400,
-      "Joined Dental joined with a code and pays for itself, so it can't be your own company: your seats don't cover it.",
+      "Direct Dental pays for PassBundle directly, so it can't be your own company: your pool doesn't cover it.",
     ]);
-    // Nor is it offered.
-    expect((await seats(api, admin, mspId)).clients.map((c: { name: string }) => c.name)).toEqual(["Northwind"]);
+    // Nor is it offered: the report lists it, paying directly, with nothing to mark.
+    const listed = (await seats(api, admin, mspId)).clients;
+    expect(listed.map((c: { name: string }) => c.name)).toEqual(["Direct Dental", "Northwind"]);
+    expect(listed[0]).toMatchObject({ paysDirectly: true, seatDays: 0, today: 0 });
+    expect(listed[0].markCounts).toBeUndefined();
+    expect(typeof listed[1].markCounts).toBe("boolean");
 
     // One where the admin has no place of their own any more.
     const revoking = await api.client(admin, mspId, "Revoking Co");
