@@ -194,8 +194,8 @@ async function main() {
   );
   // The forks' main branches, or the branches a pull request links.
   const [serverBase, clientsBase] = await Promise.all([
-    raw("PimpinPumpkin/passbundle-server", args["server-ref"] || "keykeeper", ".keykeeper-base"),
-    raw("PimpinPumpkin/passbundle-clients", args["clients-ref"] || "keykeeper", ".keykeeper-base"),
+    raw("passbundle/passbundle-server", args["server-ref"] || "keykeeper", ".keykeeper-base"),
+    raw("passbundle/passbundle-clients", args["clients-ref"] || "keykeeper", ".keykeeper-base"),
   ]);
   const releases = await github("repos/dani-garcia/vaultwarden/releases?per_page=20");
   const vaultwardenReleases = releases
@@ -224,7 +224,7 @@ async function main() {
   // The site data's commit, and whether Apple changed its quirks since.
   const ours = siteDataCommit(
     await raw(
-      "PimpinPumpkin/passbundle-clients",
+      "passbundle/passbundle-clients",
       args["clients-ref"] || "keykeeper",
       "libs/common/src/tools/keykeeper/site-password-rules.data.ts",
     ),

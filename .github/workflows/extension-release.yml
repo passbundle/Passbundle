@@ -31,7 +31,7 @@
 # The zips are always named passbundle-extension-chromium.zip and
 # passbundle-extension-firefox-unsigned.zip, and each release is marked as
 # this repository's latest (the CLI's never are), so
-# https://github.com/PimpinPumpkin/Passbundle/releases/latest/download/passbundle-extension-chromium.zip
+# https://github.com/passbundle/Passbundle/releases/latest/download/passbundle-extension-chromium.zip
 # is always the newest one: the site's links.extensionZip (site/site.json),
 # and the same for the Firefox zip (links.extensionFirefoxZip). The same name
 # also keeps the unzipped folder's name the same from one version to the
@@ -95,13 +95,13 @@ jobs:
           # there is one (as tier 1 does), else keykeeper.
           ref=${INPUT:-keykeeper}
           if [ -n "$BRANCH" ] &&
-            git ls-remote --exit-code --heads https://github.com/PimpinPumpkin/passbundle-clients.git "refs/heads/$BRANCH" > /dev/null; then
+            git ls-remote --exit-code --heads https://github.com/passbundle/passbundle-clients.git "refs/heads/$BRANCH" > /dev/null; then
             ref=$BRANCH
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ steps.ref.outputs.ref }}
           path: clients
           # The history, for the notes.
@@ -201,7 +201,7 @@ jobs:
               echo "- Changes in the code the extension shares with the web vault"
             fi
             echo
-            echo "Built from PimpinPumpkin/passbundle-clients at $SHA."
+            echo "Built from passbundle/passbundle-clients at $SHA."
             echo
             echo "passbundle-extension-chromium.zip is the extension for Chrome, Edge, Brave, and other Chromium browsers (version $BASE on the browser's extensions page). To install it, unzip it, open the browser's extensions page (chrome://extensions, or edge://extensions in Edge), turn on Developer mode, choose Load unpacked, and pick the unzipped folder. It doesn't update itself: for a new version, put the new zip's files in the same folder and choose Reload. Steps: https://passbundle.com/download/#extension"
             echo
@@ -232,7 +232,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
       # No npm cache: a release builds from the registry alone, as the CLI's does.
@@ -271,7 +271,7 @@ jobs:
             echo
             echo "Free software under the GNU General Public License, version 3 (LICENSE.txt),"
             echo "based on the open-source Bitwarden clients. Its source:"
-            echo "https://github.com/PimpinPumpkin/passbundle-clients/tree/$SHA/apps/browser"
+            echo "https://github.com/passbundle/passbundle-clients/tree/$SHA/apps/browser"
           } > stage/README.txt
           # The files at the top of the zip, so the folder it unzips to is
           # the one to load.
@@ -321,7 +321,7 @@ jobs:
             echo
             echo "Free software under the GNU General Public License, version 3 (LICENSE.txt),"
             echo "based on the open-source Bitwarden clients. Its source:"
-            echo "https://github.com/PimpinPumpkin/passbundle-clients/tree/$SHA/apps/browser"
+            echo "https://github.com/passbundle/passbundle-clients/tree/$SHA/apps/browser"
           } > stage-firefox/README.txt
           # Firefox wants manifest.json at the top of the zip.
           (cd stage-firefox && zip -q -r -X ../dist/passbundle-extension-firefox-unsigned.zip .)

@@ -61,7 +61,7 @@ const MARK =
 const brandMark = `
       <span class="brand-tile" aria-hidden="true"><svg viewBox="0 0 26 32"><path fill-rule="evenodd" d="${MARK}"/></svg></span>
       <span class="brand-word" aria-hidden="true"><b>pass</b>bundle</span>`;
-const GITHUB = "https://github.com/PimpinPumpkin/Passbundle";
+const GITHUB = "https://github.com/passbundle/Passbundle";
 const YEAR = 2026;
 
 const escape = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");

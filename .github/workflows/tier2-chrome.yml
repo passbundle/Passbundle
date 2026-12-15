@@ -60,7 +60,7 @@ jobs:
           # otherwise the repo's keykeeper branch.
           linked() {
             if [ -n "$BRANCH" ] &&
-              git ls-remote --exit-code --heads "https://github.com/PimpinPumpkin/$1.git" "refs/heads/$BRANCH" > /dev/null; then
+              git ls-remote --exit-code --heads "https://github.com/passbundle/$1.git" "refs/heads/$BRANCH" > /dev/null; then
               echo "$BRANCH"
             else
               echo keykeeper
@@ -82,7 +82,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-server
+          repository: passbundle/passbundle-server
           ref: ${{ needs.refs.outputs.server }}
           persist-credentials: false
       - name: Install build dependencies
@@ -110,7 +110,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ needs.refs.outputs.clients }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -144,7 +144,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ needs.refs.outputs.clients }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
