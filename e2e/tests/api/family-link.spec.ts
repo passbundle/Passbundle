@@ -27,7 +27,7 @@ import { expect, test } from "@playwright/test";
 import { familyLinkServerPort } from "../../paths.mjs";
 import { DAY, fromNow, type PlansServer, startPlansServer } from "../support/plans";
 
-import { type Account, Api, encString, type Result } from "./support";
+import { type Account, Api, encString, joinProof, type Result } from "./support";
 
 const LINK_DOESNT_WORK = "This invite link doesn't work. Ask whoever sent it for a new one.";
 const NOT_FOUND = "Organization not found";
@@ -43,8 +43,8 @@ const paid = (plan: "families" | "business") => ({
 
 /** A link's token, as the browser makes one: 32 random bytes, base64url. */
 const newToken = () => randomBytes(32).toString("base64url");
-/** A join's proof, of the right form. */
-const proof = (n: number) => Buffer.alloc(32, n).toString("base64");
+/** A join's proof, of the right form (version 2, DESIGN.md, "Formats"). */
+const proof = joinProof;
 
 const linkPath = (orgId: string) => `/api/keykeeper/organizations/${orgId}/family-link`;
 
@@ -300,7 +300,7 @@ test("joining with the link waits for the family's key, and the owner confirms t
   // The owner confirms him: upstream's confirm, with the family's key for him.
   expectOk(
     await api.call(owner, "POST", `/api/organizations/${orgId}/users/${benEntry.memberId}/confirm`, {
-      key: encString(`org-key-for-${ben.email}`),
+      key: await api.orgKeyFor(owner, ben),
     }),
   );
   const benInSync = (await api.call(ben, "GET", "/api/sync?excludeDomains=true")).body.profile.organizations.find(

@@ -364,7 +364,7 @@ test("a client's single-organization policy doesn't lock its MSP out, and its tw
     "POST",
     `/api/organizations/${strict}/users/${memberIn.id}/confirm`,
     {
-      key: "2.aXY=|Y3Q=|bWFj",
+      key: await api.orgKeyFor(admin, member),
     },
   );
   expect(confirm.status).toBe(400);
@@ -439,12 +439,11 @@ test("presets are checked", async ({ request }) => {
   const api = new Api(request);
   const admin = await api.account("msp-admin");
   const mspId = await api.msp(admin, "Wingtip IT");
-  const create = (data: Record<string, unknown>) =>
+  const create = async (data: Record<string, unknown>) =>
     api.call(admin, "POST", `/api/keykeeper/msp/${mspId}/clients`, {
       name: "Client",
       collectionName: "2.aXY=|Y3Q=|bWFj",
-      key: "2.aXY=|Y3Q=|bWFj",
-      keys: { publicKey: "cHVibGlj", encryptedPrivateKey: "2.aXY=|Y3Q=|bWFj" },
+      ...(await api.orgCreation(admin, "Client")),
       ...data,
     });
   const unknown = await create({ preset: "enterprise" });
@@ -500,7 +499,7 @@ test("in Business clients, MSP staff reach every client, but a member can't also
     "POST",
     `/api/organizations/${second}/users/${pending.id}/confirm`,
     {
-      key: "2.aXY=|Y3Q=|bWFj",
+      key: await api.orgKeyFor(admin, member),
     },
   );
   expect(confirm.status).toBe(400);

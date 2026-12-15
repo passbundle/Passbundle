@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import { mailHttpPort, plansMailServerPort } from "../../paths.mjs";
-import { Api, encString } from "../api/support";
+import { Api, encString, joinProof } from "../api/support";
 import { Operator } from "../support/plans";
 
 import { inviteParams, joinByEmail, type Message, waitForMessage } from "./mailbox";
@@ -363,7 +363,7 @@ test("a join with a family's invite link emails its owners, waiting for a tap or
     api.call(who, "POST", "/api/keykeeper/family-link/join", {
       organizationId: orgId,
       token,
-      proof: Buffer.alloc(32, n).toString("base64"),
+      proof: joinProof(n),
     });
 
   // One tap: the owners hear someone is waiting.

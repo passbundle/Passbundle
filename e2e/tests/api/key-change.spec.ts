@@ -26,6 +26,9 @@ import {
   realOrganization,
   realPersonalLogin,
   type SymmetricKey,
+  openOrganizationKey,
+  standInHybridPublicKey,
+  wrapOrganizationKey,
 } from "../support/vault-crypto";
 
 import { type Account, Api, encString } from "./support";
@@ -139,7 +142,7 @@ test.describe("changing the key of a member of an organization that removes the 
     const membershipId = invitation.get("organizationUserId")!;
     const users = `/api/organizations/${org.id}/users`;
     await ok(api.call(member, "POST", `${users}/${membershipId}/accept`, { token: invitation.get("token") }));
-    await ok(api.call(owner, "POST", `${users}/${membershipId}/confirm`, { key: encryptTo(member.publicKey, org.key) }));
+    await ok(api.call(owner, "POST", `${users}/${membershipId}/confirm`, { key: wrapOrganizationKey(member, org.id, org.key) }));
 
     const policy = (type: number, data: unknown) =>
       ok(api.call(owner, "PUT", `/api/organizations/${org.id}/policies/${type}`, { policy: { enabled: true, data } }));
@@ -245,9 +248,13 @@ test.describe("changing the key of a member of an organization that removes the 
           },
         ],
       },
+      // The hybrid key's private form: the same seed under the new key.
+      keykeeperKemPrivateKey: again(vault.profile.keykeeperKemPrivateKey),
       accountKeys: {
         userKeyEncryptedAccountPrivateKey: again(vault.profile.privateKey),
         accountPublicKey: member.publicKey.toString("base64"),
+        keykeeperKemPrivateKey: again(vault.profile.keykeeperKemPrivateKey),
+        keykeeperKemPublicKey: member.kem.publicKey.toString("base64"),
       },
       accountData: {
         ciphers: vault.ciphers
@@ -324,9 +331,14 @@ test.describe("changing the key of a member of an organization that removes the 
     const takeover = await ok(api.call(contact, "POST", `/api/emergency-access/${who.legacyId}/takeover`));
     const taken = openSealed(takeover.keyEncrypted, decrypt(contact.userKey, contactProfile.privateKey));
 
+    // The organization's key is wrapped to the member's hybrid key, which a
+    // key change doesn't change: it opens with the same pair either way.
+    const orgKey = vault.profile.organizations.find((o: { id: string }) => o.id === org.id).key;
     return {
       account: which(decrypt(stretched, vault.profile.key), old, next),
       privateKey: by(vault.profile.privateKey),
+      hybridKey: by(vault.profile.keykeeperKemPrivateKey),
+      organizationKeyOpens: openOrganizationKey(member, org.id, orgKey).equals(org.key),
       folder: by(vault.folders[0].name),
       login: by(login.name),
       loginPassword: by(login.login.password),
@@ -342,6 +354,8 @@ test.describe("changing the key of a member of an organization that removes the 
   const all = (key: "old" | "new") => ({
     account: key,
     privateKey: key,
+    hybridKey: key,
+    organizationKeyOpens: true,
     folder: key,
     login: key,
     loginPassword: key,
@@ -416,6 +430,32 @@ test.describe("changing the key of a member of an organization that removes the 
       const refused = await changeKey(who, data);
       expect([refused.status, refused.body.message], what).toEqual([400, message]);
       // Read with the session from before, which still works.
+      expect(await everything(api, who.member), what).toEqual(before);
+    }
+    // A change without the hybrid key's private form under the new key
+    // (DESIGN.md, "Keys"), or with another hybrid public key, would leave a
+    // key nothing opens: refused, with nothing changed.
+    for (const [what, change] of [
+      [
+        "no hybrid private key",
+        (data: any) => {
+          delete data.keykeeperKemPrivateKey;
+          delete data.accountKeys.keykeeperKemPrivateKey;
+        },
+      ],
+      [
+        "another hybrid public key",
+        (data: any) => {
+          const other = standInHybridPublicKey();
+          data.keykeeperKemPublicKey = other;
+          data.accountKeys.keykeeperKemPublicKey = other;
+        },
+      ],
+    ] as const) {
+      const data = await keyChange(who, next);
+      change(data);
+      const refused = await changeKey(who, data);
+      expect(refused.status, `${what}: ${JSON.stringify(refused.body)}`).toBe(400);
       expect(await everything(api, who.member), what).toEqual(before);
     }
     const reloaded = await ok(api.call(who.member, "POST", "/api/keykeeper/reload-key/release", { tabId }));
