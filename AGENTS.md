@@ -16,15 +16,17 @@ These rules apply to every coding agent working on PassBundle: in this repo, in 
 5. Never weaken or delete a test to make it pass. A red test is information.
 6. Before merging upstream changes, read the diff. Passing tests are not enough.
 7. Never put "Bitwarden" in product UI, names, IDs, or domains. Attribution ("based on the open-source Bitwarden clients") is allowed where the Bitwarden trademark guidelines permit it.
-8. In the fork repos, run `gh repo set-default` to the PimpinPumpkin repo (`passbundle-clients`, `passbundle-server`) so PRs never target upstream.
+8. In the fork repos, run `gh repo set-default` to our own repo (`passbundle/passbundle-clients`, `passbundle/passbundle-server`) so PRs never target upstream.
 
 ## Layout
 
 All three repos are checked out side by side. The local folders keep the code name; the test rig also finds `passbundle-*` folders.
 
-- `~/Documents/keykeeper`: this repo, [PimpinPumpkin/Passbundle](https://github.com/PimpinPumpkin/Passbundle) (design, test rig, installer, infrastructure).
-- `~/Documents/keykeeper-clients`: [PimpinPumpkin/passbundle-clients](https://github.com/PimpinPumpkin/passbundle-clients), from `bitwarden/clients`.
-- `~/Documents/keykeeper-server`: [PimpinPumpkin/passbundle-server](https://github.com/PimpinPumpkin/passbundle-server), from `dani-garcia/vaultwarden`.
+- `~/Documents/keykeeper`: this repo, [passbundle/Passbundle](https://github.com/passbundle/Passbundle) (design, test rig, installer, infrastructure).
+- `~/Documents/keykeeper-clients`: [passbundle/passbundle-clients](https://github.com/passbundle/passbundle-clients), from `bitwarden/clients`.
+- `~/Documents/keykeeper-server`: [passbundle/passbundle-server](https://github.com/passbundle/passbundle-server), from `dani-garcia/vaultwarden`.
+
+The repositories were under PimpinPumpkin until December 14, 2026. A checkout from before then has the old address as its remote: `git remote set-url origin` to the new one.
 
 ## Branding
 

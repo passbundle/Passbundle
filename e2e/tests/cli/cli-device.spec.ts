@@ -218,7 +218,7 @@ test("update says updates aren't available yet before the CLI release key is mad
     expect(keys).toContain(pinned![1]);
     expect(fs.readFileSync(path.join(metaRoot, "docs/cli.md"), "utf8")).toContain(pinned![1]);
   }
-  expect(brand.cli.releaseRepository).toBe("PimpinPumpkin/Passbundle");
+  expect(brand.cli.releaseRepository).toBe("passbundle/Passbundle");
 
   // Tier 1's copy is no release's (its version is 0.0.0-test), and while no
   // key is pinned, it says updates aren't available yet. Either way it

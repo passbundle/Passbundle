@@ -21,11 +21,11 @@
     "chrome": "",
     "edge": "",
     "firefox": "",
-    "apps": "https://github.com/PimpinPumpkin/passbundle-apps/releases",
-    "extension": "https://github.com/PimpinPumpkin/Passbundle/releases?q=extension-v&expanded=true",
-    "extensionZip": "",
-    "extensionFirefoxZip": "",
-    "cli": "https://github.com/PimpinPumpkin/Passbundle/releases?q=cli-v&expanded=true",
-    "cliGuide": "https://github.com/PimpinPumpkin/Passbundle/blob/main/docs/cli.md"
+    "apps": "https://github.com/passbundle/passbundle-apps/releases",
+    "extension": "https://github.com/passbundle/Passbundle/releases?q=extension-v&expanded=true",
+    "extensionZip": "https://github.com/passbundle/Passbundle/releases/latest/download/passbundle-extension-chromium.zip",
+    "extensionFirefoxZip": "https://github.com/passbundle/Passbundle/releases/latest/download/passbundle-extension-firefox-unsigned.zip",
+    "cli": "https://github.com/passbundle/Passbundle/releases?q=cli-v&expanded=true",
+    "cliGuide": "https://github.com/passbundle/Passbundle/blob/main/docs/cli.md"
   }
 }

@@ -12,10 +12,12 @@ It's built on two widely used open-source codebases: the [Bitwarden clients](htt
 
 | Repo | Based on | License | What |
 |---|---|---|---|
-| [Passbundle](https://github.com/PimpinPumpkin/Passbundle) (this one) | | AGPL-3.0 | Design, tests, installers, infrastructure, and the website (`site/`) |
-| [passbundle-clients](https://github.com/PimpinPumpkin/passbundle-clients) | [bitwarden/clients](https://github.com/bitwarden/clients) | GPL-3.0 | Web vault, browser extension, CLI |
-| [passbundle-server](https://github.com/PimpinPumpkin/passbundle-server) | [dani-garcia/vaultwarden](https://github.com/dani-garcia/vaultwarden) | AGPL-3.0 | Server |
-| [passbundle-apps](https://github.com/PimpinPumpkin/passbundle-apps) | | GPL-3.0 | Our own apps for Windows, macOS, Linux, Android, and iOS (one Flutter app on a Rust core), and the desktop agent |
+| [Passbundle](https://github.com/passbundle/Passbundle) (this one) | | AGPL-3.0 | Design, tests, installers, infrastructure, and the website (`site/`) |
+| [passbundle-clients](https://github.com/passbundle/passbundle-clients) | [bitwarden/clients](https://github.com/bitwarden/clients) | GPL-3.0 | Web vault, browser extension, CLI |
+| [passbundle-server](https://github.com/passbundle/passbundle-server) | [dani-garcia/vaultwarden](https://github.com/dani-garcia/vaultwarden) | AGPL-3.0 | Server |
+| [passbundle-apps](https://github.com/passbundle/passbundle-apps) | | GPL-3.0 | Our own apps for Windows, macOS, Linux, Android, and iOS (one Flutter app on a Rust core), and the desktop agent |
+
+They were under github.com/PimpinPumpkin until December 14, 2026; GitHub still sends the old addresses here, but use these.
 
 Start with [DESIGN.md](DESIGN.md). Before contributing, read [CLEAN_ROOM.md](CLEAN_ROOM.md).
 

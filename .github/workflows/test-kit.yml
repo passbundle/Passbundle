@@ -40,13 +40,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-server
+          repository: passbundle/passbundle-server
           ref: ${{ inputs.server-ref || 'keykeeper' }}
           path: server
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-apps
+          repository: passbundle/passbundle-apps
           ref: ${{ inputs.apps-ref || 'main' }}
           path: apps
           # The agent, its brand, and the socket crate it shares with the core.
@@ -89,7 +89,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: PimpinPumpkin/passbundle-clients
+          repository: passbundle/passbundle-clients
           ref: ${{ inputs.clients-ref || 'keykeeper' }}
           path: clients
           persist-credentials: false

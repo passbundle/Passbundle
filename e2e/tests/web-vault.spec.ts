@@ -38,7 +38,7 @@ test("server identifies as PassBundle, links its source, and suppresses nags", a
   const config = await (await request.get("/api/config")).json();
   expect(config.server.name).toBe(brand.name);
   // AGPL-3.0 section 13: network users get a link to the server's source.
-  expect(config.server.url).toBe("https://github.com/PimpinPumpkin/passbundle-server");
+  expect(config.server.url).toBe("https://github.com/passbundle/passbundle-server");
   expect(config.settings.suppressOnboardingInterstitials).toBe(true);
 });
 
