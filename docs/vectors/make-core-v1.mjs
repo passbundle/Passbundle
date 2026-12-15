@@ -20,6 +20,7 @@ import {
   constants,
 } from "node:crypto";
 
+import { hybridPrivateForm, hybridPublicKey, hybridWrap, officialKemPart } from "./hybrid-node.mjs";
 import { publicKey as p256Public, sign as rfc6979Sign } from "./rfc6979-p256.mjs";
 
 const bytes = (start, length) => Buffer.from(Array.from({ length }, (_, i) => (start + i) & 0xff));
@@ -339,6 +340,17 @@ const encryptedPrivateKey = enc2(userKey, privateKeyDer);
 const encryptedOrganizationKey = `4.${b64(rsa("sha1", organizationKey))}`;
 const encryptedOrganizationKeySha256 = `3.${b64(rsa("sha256", organizationKey))}`;
 const encryptedItemKey = enc2(userKey, itemKey);
+// The account's quantum-safe key pair (DESIGN.md, "Quantum-safe encryption"):
+// draft-irtf-cfrg-concrete-hybrid-kems-04 B.3 vector 2's seed, its private
+// form under the user key (an IV of its own), and the organization key
+// wrapped to it (`pq1.`, purpose 1, this organization and this person) with
+// that vector's encapsulation, as hybrid-wrap-v1.json makes its wraps. The
+// sync's organization key is that wrap: organization keys reach members only
+// this way now. The type 3 and 4 strings stay, for RSA's own checks.
+const hybridPart = officialKemPart(2);
+const hybridKey = hybridPublicKey(hybridPart.kemPublicKey);
+const encryptedHybridPrivateKey = enc2(userKey, hybridPrivateForm(hybridPart.seed), bytes(0x37, 16));
+const hybridOrganizationKey = hybridWrap(hybridPart, 1, [ids.organization, ids.user], organizationKey);
 
 const cipher = (id, fields, extra = {}) => ({
   id,
@@ -364,7 +376,9 @@ const sync = {
     email: salt,
     key: protectedUserKeyPbkdf2,
     privateKey: encryptedPrivateKey,
-    organizations: [{ id: ids.organization, name: "Contoso", key: encryptedOrganizationKey, type: 0, status: 2, enabled: true }],
+    keykeeperKemPublicKey: b64(hybridKey),
+    keykeeperKemPrivateKey: encryptedHybridPrivateKey,
+    organizations: [{ id: ids.organization, name: "Contoso", key: hybridOrganizationKey, type: 0, status: 2, enabled: true }],
   },
   folders: [{ id: ids.folder, name: enc(userKey, "Personal"), revisionDate: "2026-10-20T18:00:00.000Z" }],
   collections: [{ id: ids.collection, organizationId: ids.organization, name: enc(organizationKey, "IT"), readOnly: false }],
@@ -506,6 +520,10 @@ const vectors = {
     organizationKey: b64(organizationKey),
     encryptedOrganizationKey,
     encryptedOrganizationKeySha256,
+    hybridSeed: b64(hybridPart.seed),
+    hybridPublicKey: b64(hybridKey),
+    encryptedHybridPrivateKey,
+    hybridOrganizationKey,
     itemKey: b64(itemKey),
     encryptedItemKey,
   },
