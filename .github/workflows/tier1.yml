@@ -156,14 +156,20 @@ jobs:
           path: meta
           sparse-checkout: docs/vectors
           persist-credentials: false
-      # The unit tests check event streaming's secrets against the server's
-      # copy of these vectors; this keeps that copy the meta repo's.
-      - name: The server's event streaming test vectors are the meta repo's
-        run: cmp meta/docs/vectors/event-streaming-secrets-v1.json src/keykeeper_streaming/vectors/event-streaming-secrets-v1.json
-      - name: The server's single sign-on client secret test vectors are the meta repo's
-        run: cmp meta/docs/vectors/sso-client-secret-v1.json src/api/core/keykeeper_sso/vectors/sso-client-secret-v1.json
-      - name: The server's site fix and install token key test vectors are the meta repo's
-        run: cmp meta/docs/vectors/server-derived-keys-v1.json src/db/models/vectors/server-derived-keys-v1.json
+      # The unit tests check the server's secret, its tokens, and every key
+      # derived from it (event destinations' secrets, single sign-on client
+      # secrets, install command tokens, site fix reporters) against the
+      # server's copy of these vectors (DESIGN.md, "The server's secret");
+      # this keeps that copy the meta repo's. A meta commit from before them
+      # has none to compare.
+      - name: The server's secret's test vectors are the meta repo's
+        run: |
+          vectors=meta/docs/vectors/server-secrets-v2.json
+          if [ ! -e "$vectors" ]; then
+            echo "No $vectors on this meta branch: the server's copy isn't compared."
+            exit 0
+          fi
+          cmp "$vectors" src/vectors/server-secrets-v2.json
       - name: The server's joining seal and script grant seal test vectors are the meta repo's
         run: |
           cmp meta/docs/vectors/joining-v2.json src/db/models/vectors/joining-v2.json
@@ -545,10 +551,13 @@ jobs:
         run: |
           node meta/docs/vectors/make-reload-key-v1.mjs | cmp - meta/docs/vectors/reload-key-v1.json
           cmp meta/docs/vectors/reload-key-v1.json apps/web/src/app/keykeeper/reload-key/reload-key-v1.json
-      - name: Single sign-on's client secret test vectors, as their generator makes them
-        run: node meta/docs/vectors/make-sso-client-secret-v1.mjs | cmp - meta/docs/vectors/sso-client-secret-v1.json
-      - name: Site fix and install token key test vectors, as their generator makes them
-        run: node meta/docs/vectors/make-server-derived-keys-v1.mjs | cmp - meta/docs/vectors/server-derived-keys-v1.json
+      - name: The server's secret's test vectors, as their generator makes them
+        run: |
+          if [ ! -e meta/docs/vectors/server-secrets-v2.json ]; then
+            echo "No server secret v2 vectors on this meta branch."
+            exit 0
+          fi
+          node meta/docs/vectors/make-server-secrets-v2.mjs | cmp - meta/docs/vectors/server-secrets-v2.json
       - name: Payment webhook signature test vectors, as their generator makes them
         run: node meta/docs/vectors/make-billing-webhook-v1.mjs | cmp - meta/docs/vectors/billing-webhook-v1.json
       # Seals a hacked server can't steer (DESIGN.md, "Joins a hacked server

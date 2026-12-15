@@ -55,9 +55,11 @@ const withStreaming = process.env.KK_EVENT_STREAMING === "1";
 // KK_SHARES_DATABASE_OF=<port>: a second server on the database of the
 // server on that port, as two servers behind one address would be (the same
 // tests): its PostgreSQL database (the main one, KK_DATABASE_URL, or its own)
-// or its SQLite file, and its RSA key, which signs logins and seals event
-// streaming's secrets. This server's own data folder holds the rest, its
-// certificate among them.
+// or its SQLite file, and its RSA key's folder, which also holds the
+// server's secret (server_secret.key, beside the RSA key unless
+// SERVER_SECRET_FILENAME says otherwise), from which it derives the keys that
+// sign logins and seal event streaming's secrets. This server's own data
+// folder holds the rest, its certificate among them.
 const sharesWith = process.env.KK_SHARES_DATABASE_OF;
 // KK_SITE_RULES_FEED=<url> with KK_SITE_RULES_FEED_KEY: a server that mirrors
 // that site rules feed as an operator's own (SITE_RULES_FEED), from this
