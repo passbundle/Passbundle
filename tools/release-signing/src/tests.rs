@@ -88,20 +88,35 @@ fn it_certifies_a_signing_key_exactly_as_the_vectors_root_did() {
 }
 
 #[test]
-fn it_checks_and_refuses_as_the_apps_do() {
+fn it_takes_every_signed_vector() {
     let v = vectors();
     for s in v["signed"].as_array().unwrap() {
         let signature = STANDARD
             .decode(s["signature"].as_str().unwrap().trim())
             .unwrap();
-        assert!(verify(
-            &public(&v, s["key"].as_str().unwrap()),
-            ctx_for(s["use"].as_str().unwrap()),
-            s["manifest"].as_str().unwrap().as_bytes(),
-            &signature
-        ));
+        assert!(
+            verify(
+                &public(&v, s["key"].as_str().unwrap()),
+                ctx_for(s["use"].as_str().unwrap()),
+                s["manifest"].as_str().unwrap().as_bytes(),
+                &signature
+            ),
+            "{}",
+            s["name"]
+        );
     }
-    for r in v["refused"].as_array().unwrap() {
+}
+
+/// The vectors' refusals for `why`, each refused as the apps refuse it.
+fn refuses(why: &str) {
+    let v = vectors();
+    let mut count = 0;
+    for r in v["refused"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["why"] == why)
+    {
         let name = r["name"].as_str().unwrap();
         let Ok(signature) = STANDARD.decode(r["signature"].as_str().unwrap().trim()) else {
             continue; // Not base64: refused before any check.
@@ -115,7 +130,29 @@ fn it_checks_and_refuses_as_the_apps_do() {
             ),
             "{name}"
         );
+        count += 1;
     }
+    assert!(count >= 8, "{why}");
+}
+
+#[test]
+fn it_refuses_a_signature_that_isnt_a_composite_one() {
+    refuses("form");
+}
+
+#[test]
+fn it_refuses_a_signature_whose_ml_dsa_half_fails() {
+    refuses("mldsa");
+}
+
+#[test]
+fn it_refuses_a_signature_whose_ecdsa_half_fails() {
+    refuses("ecdsa");
+}
+
+#[test]
+fn it_refuses_a_signature_neither_half_of_which_checks() {
+    refuses("both");
 }
 
 #[test]
