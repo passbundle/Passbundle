@@ -389,9 +389,6 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             let root = read_key(root)?;
             let certified = public_key_arg(key)?;
-            if certified == root.public() {
-                return Err("a root certifies signing keys, never itself".into());
-            }
             let mut message = certified.clone();
             message.push(0);
             message.extend_from_slice(start.as_bytes());
