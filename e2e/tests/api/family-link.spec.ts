@@ -1,10 +1,11 @@
 // A family's invite link (DESIGN.md, "A family's invite link"): the server's
 // side, black box.
 //
-// - Only a family has one (an organization whose plan is Families, where
-//   plans are enforced, that isn't an MSP's client), and only its owners and
-//   admins see, make, replace, change, or turn off the link. Everyone else,
-//   and every other organization, gets "not found", never 403.
+// - Only a family has one (an organization that isn't an MSP's client and was
+//   made as a family with New organization, on any server, or whose plan is
+//   Families, where plans are enforced), and only its owners and admins see,
+//   make, replace, change, or turn off the link. Everyone else, and every
+//   other organization, gets "not found", never 403.
 // - The server keeps the token only as a hash and the settings as the browser
 //   sealed them; no answer ever carries the token.
 // - The join page's question answers with the family's name and who made the
@@ -16,18 +17,23 @@
 //   says the server lets them in automatically only while the link is
 //   automatic and was when they joined. Then the owner confirms them.
 // - A family's owners are offered a legacy contact until they say No thanks.
+// - Where plans aren't enforced (the default test server, as every
+//   self-hosted server unless its operator turns plans on), a family made as
+//   one with New organization has the link with no people limit, and a
+//   business or an organization made the upstream way has none (the owner's
+//   answer D39; DESIGN.md, "Made as a family").
 //
-// The test server sends no email. The tests stand in for the browser: tokens
+// The test servers send no email. The tests stand in for the browser: tokens
 // are random, and sealed settings and proofs are stand-ins of the right form,
 // since the server can't read either.
 import { randomBytes, randomUUID } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
 
-import { familyLinkServerPort } from "../../paths.mjs";
+import { familyLinkServerPort, port } from "../../paths.mjs";
 import { DAY, fromNow, type PlansServer, startPlansServer } from "../support/plans";
 
-import { type Account, Api, encString, type Result } from "./support";
+import { type Account, Api, encString, publicKey, type Result } from "./support";
 
 const LINK_DOESNT_WORK = "This invite link doesn't work. Ask whoever sent it for a new one.";
 const NOT_FOUND = "Organization not found";
@@ -441,4 +447,121 @@ test("a family's owner is offered a legacy contact until they say No thanks", as
   expect(await asks(businessOwner)).toBe(false);
   expectOk(await api.call(owner, "POST", "/api/keykeeper/legacy-contact-suggestion/dismiss"));
   expect(await asks(owner)).toBe(false);
+});
+
+test.describe("on a server that doesn't enforce plans", () => {
+  test.use({ baseURL: `https://127.0.0.1:${port}` });
+
+  /**
+   * New organization, as the web vault makes one: "family" for "A family or a
+   * group", or "business", which asks two-step login of its owner first.
+   */
+  async function newOrganization(api: Api, owner: Account, name: string, preset: "family" | "business") {
+    if (preset === "business") {
+      await api.giveAuthenticator(owner);
+    }
+    const created = await api.call(owner, "POST", "/api/keykeeper/organizations", {
+      name,
+      collectionName: encString(`collection-${name}`),
+      adminsCollectionName: preset === "business" ? encString(`admins-${name}`) : undefined,
+      preset,
+      key: encString(`org-key-for-${owner.email}`),
+      keys: { publicKey: publicKey(`org-${name}`), encryptedPrivateKey: encString(`org-private-${name}`) },
+    });
+    expectOk(created);
+    return created.body.id as string;
+  }
+
+  test("a family made with New organization has the link; a business and an organization made the upstream way don't", async ({
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const api = new Api(request);
+    const owner = await api.account("self-link-owner");
+    const admin = await api.account("self-link-admin");
+    const member = await api.account("self-link-member");
+    const outsider = await api.account("self-link-outsider");
+    const orgId = await newOrganization(api, owner, "Okafor family", "family");
+    await api.addMember(owner, orgId, admin, "admin");
+    await api.addMember(owner, orgId, member, "user");
+
+    // Its owners and admins see and make the link, as on Families.
+    for (const who of [owner, admin]) {
+      const view = await api.call(who, "GET", linkPath(orgId));
+      expectOk(view);
+      expect(view.body).toMatchObject({ on: false, live: false, sealed: null, joins: [] });
+    }
+    const token = await makeLink(api, admin, orgId);
+    const good = await info(api, orgId, token);
+    expectOk(good);
+    expect(good.body).toEqual({ organizationName: "Okafor family", invitedBy: "self-link-admin" });
+
+    // Anyone else gets "not found", never 403.
+    const sealed = encString("someone-else");
+    for (const who of [member, outsider]) {
+      expectNotFound(await api.call(who, "GET", linkPath(orgId)));
+      expectNotFound(await api.call(who, "PUT", linkPath(orgId), { token: newToken(), sealed, automatic: true, days: 7 }));
+      expectNotFound(await api.call(who, "DELETE", linkPath(orgId), { sealed }));
+    }
+
+    // A business made with New organization, and an organization made the
+    // upstream way: their owners are told it isn't a family, and can't make
+    // a link.
+    const businessOwner = await api.account("self-link-business");
+    const business = await newOrganization(api, businessOwner, "Cedar Builders", "business");
+    const groupOwner = await api.account("self-link-upstream");
+    const upstream = await api.organization(groupOwner, "Made the upstream way");
+    for (const [who, other] of [
+      [businessOwner, business],
+      [groupOwner, upstream],
+    ] as const) {
+      expectNoFamily(await api.call(who, "GET", linkPath(other)));
+      expectNotFound(
+        await api.call(who, "PUT", linkPath(other), { token: newToken(), sealed: encString("s"), automatic: false, days: 7 }),
+      );
+    }
+
+    // The family's owner isn't offered a legacy contact: that stays with the
+    // Families plan, where plans are enforced.
+    const suggestion = await api.call(owner, "GET", "/api/keykeeper/legacy-contact-suggestion");
+    expectOk(suggestion);
+    expect(suggestion.body.show).toBe(false);
+  });
+
+  test("joining a family made as one has no people limit: a seventh and an eighth person join and are confirmed", async ({
+    request,
+  }) => {
+    test.setTimeout(240_000);
+    const api = new Api(request);
+    const owner = await api.account("self-link-many-owner");
+    const orgId = await newOrganization(api, owner, "Silva family", "family");
+    const token = await makeLink(api, owner, orgId);
+
+    // The owner and seven more: past the six a Families plan covers.
+    const joiners: Account[] = [];
+    for (let n = 1; n <= 7; n++) {
+      const joiner = await api.account(`self-link-many-${n}`);
+      const joined = await join(api, joiner, orgId, token, n);
+      expectOk(joined);
+      expect(joined.body).toEqual({ organizationId: orgId, organizationName: "Silva family", status: 1, automatic: false });
+      joiners.push(joiner);
+    }
+
+    // Each waits for the family's key, listed as a link join, and the owner
+    // confirms them with one tap.
+    for (const [n, joiner] of joiners.entries()) {
+      const entry = await waitingEntry(api, owner, joiner.email);
+      expect(entry).toMatchObject({ autoConfirm: false, familyLink: { joinProof: proof(n + 1) } });
+      expectOk(
+        await api.call(owner, "POST", `/api/organizations/${orgId}/users/${entry.memberId}/confirm`, {
+          key: encString(`org-key-for-${joiner.email}`),
+        }),
+      );
+    }
+    const members = await api.members(owner, orgId);
+    expect(members.length).toBe(8);
+    expect(members.every((m) => m.status === 2)).toBe(true);
+    const view = await api.call(owner, "GET", linkPath(orgId));
+    expect(view.body.joins.length).toBe(7);
+  });
 });

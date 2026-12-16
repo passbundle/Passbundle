@@ -1,6 +1,6 @@
 <!--
 title: Pricing
-description: PassBundle is free for every password and every device. Premium and Families add extras for a few dollars a year, and businesses and MSPs pay per person, with every feature included.
+description: Free for every password on every device. Premium and Families cost a few dollars a year, and businesses and MSPs pay per person, with every feature.
 layout: wide
 -->
 <section class="hero solo">
@@ -133,6 +133,21 @@ layout: wide
       </ul>
     </div>
   </div>
+</section>
+
+<section id="price-lock" aria-labelledby="price-lock-title">
+  <div class="split-head">
+    <h2 id="price-lock-title">Price lock and no contracts</h2>
+    <div class="split-side">
+      <p class="lead">Start a paid plan or a trial by {{offers.firstYearEnds}}, the end of our first year, and your price never goes up while you stay.</p>
+    </div>
+  </div>
+  <ul class="lines">
+    <li><strong>No contracts</strong><span>Business plans and MSP seat pools are billed by the day after each month, so you can leave whenever you like.</span></li>
+    <li><strong>Trials with no card</strong><span>MSPs get {{offers.mspTrialDays}} days to try it with their clients, and businesses {{prices.trialDays}} days.</span></li>
+    <li><strong>Export any time</strong><span>Your vault, or a whole organization's, comes with you in a format other password managers import. And because the server is open source, if PassBundle ever went away, you could run it yourself, with your own data.</span></li>
+  </ul>
+  <p class="plans-note">Refer someone who pays us, and we pay you {{offers.referralShare}} of what they pay, for as long as they pay. See <a href="/partners/">Partners</a>.</p>
 </section>
 
 <section id="compare">
@@ -297,7 +312,7 @@ layout: wide
     </details>
     <details>
       <summary>Do I need a card for the trial?</summary>
-      <p>No. When paid plans start at launch, Business and MSP trials last {{prices.trialDays}} days without a card. Add one before the trial ends to keep going.</p>
+      <p>No. When paid plans start at launch, a business's trial lasts {{prices.trialDays}} days and an MSP's {{offers.mspTrialDays}} days, without a card. Add one before the trial ends to keep going.</p>
     </details>
     <details>
       <summary>What happens if I stop paying?</summary>
@@ -307,6 +322,18 @@ layout: wide
     <details>
       <summary>Are prices in US dollars?</summary>
       <p>Yes, before any sales tax where it applies.</p>
+    </details>
+    <details>
+      <summary>Will my price go up?</summary>
+      <p>Not if you start a paid plan or a trial by {{offers.firstYearEnds}}, the end of our first year. Your price never goes up while you stay.</p>
+    </details>
+    <details>
+      <summary>You're a new company. What if PassBundle goes away?</summary>
+      <p>There's no contract to get out of, and you can export your vault at any time. And because the server is open source, if PassBundle ever went away, you could run it yourself, with your own data.</p>
+    </details>
+    <details>
+      <summary>Do you pay for referrals?</summary>
+      <p>Yes. Whoever refers a customer gets {{offers.referralShare}} of what that customer pays us, for as long as they pay. See <a href="/partners/">Partners</a>.</p>
     </details>
   </div>
 </section>
