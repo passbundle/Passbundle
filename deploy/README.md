@@ -100,6 +100,16 @@ The settings are the server's environment variables, as in Vaultwarden. The ones
 | `SITE_FIXES_NEED_APPROVAL` | Whether a shared site fix fills for everyone only once you approve it on the admin page's Sites list, as well as once three people with verified email addresses shared it. |
 | `ATTACHMENTS_FOLDER`, `SENDS_FOLDER` | Where file attachments and Send files go. A folder in `/data` by default, or object storage: `s3://bucket/attachments?endpoint=https://...&region=auto&default_storage_class=STANDARD`, with `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. They're encrypted by the apps before upload, like everything else. |
 
+### The server's secret
+
+On its first start the server makes `server_secret.key`, 32 random bytes as one line of base64, beside `rsa_key.pem` in the data folder (`SERVER_SECRET_FILENAME` puts it elsewhere). The key it signs sign-ins with, and every key that seals what organizations give it (event destinations' secrets, single sign-on client secrets, install command tokens), comes from that file (DESIGN.md, "The server's secret"). It's never in the database.
+
+- **Back it up** with the data folder, apart from the database's backups: someone with both could read those secrets. Servers that share a database share this file, as they share `rsa_key.pem`'s folder.
+- **Don't edit it.** A file the server can't read as one stops it at start, saying which file; the server never makes a new one over it. Put back the one it was using.
+- **Losing or replacing it** signs everyone out, and admins then enter their event destinations' secrets and single sign-on client secrets again and make their install commands again.
+
+**Upgrading from a release before it** (December 15, 2026), the same happens once, because those keys came from the RSA key: everyone signs in again; each organization's admins enter their event destinations' secrets again (a destination whose secrets can't be read turns itself off, and its owners and admins get an email) and their single sign-on client secret (sign-ins with it are refused until then); and admins make install commands again (one made before still joins people, but its command can't be shown). There are no users to move: nothing is converted.
+
 ## The admin page
 
 `ADMIN_TOKEN` turns on the server's admin page at `/admin`, which can delete accounts and organizations and change settings. Someone who gets the token can do all of that, so leave it unset in production: set it, use the page, and unset it again (restart the container both times). Use an Argon2 hash (`passbundle-server hash`), never the token itself.
