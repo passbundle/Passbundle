@@ -308,7 +308,7 @@ function openServer(key, aad, sealed) {
 
 // What each entry's halves make.
 const HELPER_SALT = utf8("passbundle recovery helper v1");
-const APPROVAL_SALT = utf8("passbundle helper approval v1");
+const APPROVAL_SALT = utf8("passbundle helper approval key v1");
 const idPair = (entryId, userId) => Buffer.concat([utf8(entryId), zero, utf8(userId)]);
 const recoveryKey = (helperHalf, serverHalf, entryId, userId) =>
   hkdf(Buffer.concat([helperHalf, serverHalf]), HELPER_SALT, idPair(entryId, userId), 64);
@@ -714,20 +714,33 @@ const lists = [
   makeList("Ben's list after confirming Cleo, Dev, and Ana", 3, userKeys.ben, bytes(0xc8, 16), entries),
   makeList("Ben's list after Dev stopped helping", 4, userKeys.ben, bytes(0xca, 16), [cleoEntry, anaEntry]),
   makeList("Ben's list after his key change", 5, userKeys.benAfterKeyChange, bytes(0xc9, 16), [afterKeyChange, anaEntry]),
+  makeList("Ben's list after Dev stopped, sealed again at his key change", 4, userKeys.benAfterKeyChange, bytes(0xcb, 16), [cleoEntry, anaEntry]),
+  makeList("A list at counter 4 that names Dev again", 4, userKeys.ben, bytes(0xcc, 16), entries),
 ];
-// What the person's devices refuse: a list older than one they've seen,
-// read from the sealed list itself (an older list under the same user key
-// included), and entries a server might offer that the list doesn't hold.
+// What the person's devices refuse, read from the sealed list itself: a
+// list older than one they've seen (one under the same user key included),
+// no list once they've seen one, and a list at the counter they remember
+// whose content differs from the one they saw there (M8). The web vault's
+// re-seal at a key change keeps the counter and the content, so it passes.
+// Also entries a server might offer that the list doesn't hold.
 const listRefusals = [
-  { name: "the list from before Dev stopped, under the same key, after seeing counter 4", list: lists[0].name, remembered: 4, refusedAt: "older" },
-  { name: "the list after Dev stopped, after seeing it", list: lists[1].name, remembered: 4, refusedAt: null },
-  { name: "the list after the key change, on a device that saw counter 3", list: lists[2].name, remembered: 3, refusedAt: null },
-  { name: "the list after Dev stopped, after seeing the key change's", list: lists[1].name, remembered: 5, refusedAt: "older" },
-  { name: "no list, after seeing counter 4", list: null, remembered: 4, refusedAt: "no list" },
+  { name: "the list from before Dev stopped, under the same key, after seeing counter 4", list: lists[0].name, remembered: 4, rememberedList: lists[1].name, refusedAt: "older" },
+  { name: "the list after Dev stopped, after seeing it", list: lists[1].name, remembered: 4, rememberedList: lists[1].name, refusedAt: null },
+  { name: "the list after the key change, on a device that saw counter 3", list: lists[2].name, remembered: 3, rememberedList: lists[0].name, refusedAt: null },
+  { name: "the list after Dev stopped, after seeing the key change's", list: lists[1].name, remembered: 5, rememberedList: lists[2].name, refusedAt: "older" },
+  { name: "no list, after seeing counter 4", list: null, remembered: 4, rememberedList: lists[1].name, refusedAt: "no list" },
+  { name: "the web vault's re-seal at the key change, after seeing counter 4", list: lists[3].name, remembered: 4, rememberedList: lists[1].name, refusedAt: null },
+  { name: "a list at counter 4 that names Dev again, after seeing counter 4 without him", list: lists[4].name, remembered: 4, rememberedList: lists[1].name, refusedAt: "other content" },
 ];
 for (const x of listRefusals) {
   const l = lists.find((y) => y.name === x.list);
-  const want = !l ? (x.remembered > 0 ? "no list" : null) : l.counter < x.remembered ? "older" : null;
+  const seen = lists.find((y) => y.name === x.rememberedList);
+  if (seen.counter !== x.remembered) throw new Error(`${x.name}: the remembered list's counter`);
+  const plain = l && openType2(l.sealed, H(l.userKey)).toString("hex");
+  let want = null;
+  if (!l) want = x.remembered > 0 ? "no list" : null;
+  else if (l.counter < x.remembered) want = "older";
+  else if (l.counter === x.remembered && plain !== seen.plaintext) want = "other content";
   if (want !== x.refusedAt) throw new Error(`${x.name}: ${want}`);
 }
 const listEntryRefusals = [

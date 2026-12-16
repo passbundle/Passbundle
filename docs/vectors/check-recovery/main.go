@@ -327,10 +327,16 @@ type signingKey struct {
 }
 
 type newValues struct {
-	RequestID          string `json:"requestId"`
-	MasterPasswordHash string `json:"masterPasswordHash"`
-	Key                string `json:"key"`
-	Kdf                string `json:"kdf"`
+	RequestID             string `json:"requestId"`
+	MasterPasswordHash    string `json:"masterPasswordHash"`
+	Key                   string `json:"key"`
+	Kdf                   string `json:"kdf"`
+	RecoveryCodeProofHash string `json:"recoveryCodeProofHash"`
+	RecoveryCodeWrap      string `json:"recoveryCodeWrap"`
+	HelperHalfWrap        string `json:"helperHalfWrap"`
+	ServerHalf            string `json:"serverHalf"`
+	ApprovalKey           string `json:"approvalKey"`
+	KeyWrap               string `json:"keyWrap"`
 }
 
 type signedChallenge struct {
@@ -636,8 +642,15 @@ func checkCode(dir, wordList string) {
 		same(k.Name+" signing key's public key", pub, mustB64(k.Name+"'s public key", k.PublicKey))
 		publicKeys[k.Name] = pub
 	}
+	// The values' hash: the label, then each value as sent, each followed by
+	// a zero byte, empty where the request sends none.
 	valuesHash := func(n newValues) []byte {
-		return sum([]byte(d.ValuesLabel+"\x00"+n.RequestID+"\x00"+n.MasterPasswordHash+"\x00"+n.Key+"\x00"+n.Kdf+"\x00"))
+		out := []byte(d.ValuesLabel + "\x00")
+		fields := []string{n.RequestID, n.MasterPasswordHash, n.Key, n.Kdf, n.RecoveryCodeProofHash, n.RecoveryCodeWrap, n.HelperHalfWrap, n.ServerHalf, n.ApprovalKey, n.KeyWrap}
+		for _, f := range fields {
+			out = append(out, f+"\x00"...)
+		}
+		return sum(out)
 	}
 	proofMessage := func(purpose, userID string, challenge, hash []byte) []byte {
 		out := append([]byte(d.ProofLabel+"\x00"+purpose+"\x00"+userID+"\x00"), challenge...)
@@ -1140,10 +1153,11 @@ type helperList struct {
 }
 
 type listRefusal struct {
-	Name       string  `json:"name"`
-	List       string  `json:"list"`
-	Remembered uint64  `json:"remembered"`
-	RefusedAt  *string `json:"refusedAt"`
+	Name           string  `json:"name"`
+	List           string  `json:"list"`
+	Remembered     uint64  `json:"remembered"`
+	RememberedList string  `json:"rememberedList"`
+	RefusedAt      *string `json:"refusedAt"`
 }
 
 type listEntryRefusal struct {
@@ -1576,7 +1590,7 @@ func checkHelpers(dir string) {
 		same(fmt.Sprintf("purpose %d's info", p.Purpose), info(p.Purpose), unhex(p.Info))
 	}
 	d := v.Derivation
-	if d.HelperSalt != "passbundle recovery helper v1" || d.ApprovalSalt != "passbundle helper approval v1" ||
+	if d.HelperSalt != "passbundle recovery helper v1" || d.ApprovalSalt != "passbundle helper approval key v1" ||
 		d.NumberLabel != "passbundle helper number v1" || d.ConfirmLabel != "passbundle helper confirm v1" ||
 		d.SealLabel != "passbundle recovery helper halves v1" || d.ListLabel != "passbundle helper list v1" ||
 		d.HelperPinLabel != "passbundle helped pin v1" || d.Digits != 6 || d.Rounds != 3 {
@@ -1938,8 +1952,13 @@ func checkHelpers(dir string) {
 			fail("%s: its counter", l.Name)
 		}
 	}
-	// A device that has seen a list refuses an older one, and refuses none.
+	// A device that has seen a list refuses an older one, none at all, and
+	// one at the counter it remembers whose content isn't what it saw there.
 	for _, x := range v.ListRefusals {
+		seen, ok := lists[x.RememberedList]
+		if !ok || counterOf[x.RememberedList] != x.Remembered {
+			fail("%s: the list it remembers", x.Name)
+		}
 		want := ""
 		if x.List == "" {
 			if x.Remembered > 0 {
@@ -1952,6 +1971,8 @@ func checkHelpers(dir string) {
 			}
 			if counter < x.Remembered {
 				want = "older"
+			} else if counter == x.Remembered && !bytes.Equal(lists[x.List], seen) {
+				want = "other content"
 			}
 		}
 		got := ""
