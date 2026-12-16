@@ -8,7 +8,9 @@
 // Pages can use:
 //   {{prices.premium}}, {{links.vault}}: values from site.json. An empty link
 //     isn't live yet and becomes /download/ (check.mjs lists the empty ones,
-//     and which of them --launch refuses).
+//     and which of them --launch refuses). Any other empty value isn't
+//     decided yet, and shows as a highlighted placeholder, which check.mjs
+//     --launch refuses; it can't go inside a tag's attribute.
 //     {{links.extensionZip|links.extension}} is the first of them that isn't
 //     empty.
 //   <x-if link="vault">...</x-if>: what's inside, only once that link is
@@ -17,7 +19,12 @@
 //     filled in and until the second is. That's the hosted vault open for
 //     signing in before new accounts are, which is where pages say that new
 //     accounts aren't open yet; <x-if link="signup"> is where they send
-//     people to sign up. One can't go inside another.
+//     people to sign up. <x-if not link="invites" until="signup">: only
+//     while both are empty. One can't go inside another.
+//     links.invites counts only while links.vault is empty: that's the site
+//     before the hosted server exists, with Request an invite (/invite/)
+//     where Sign in and Create an account will be. Once links.vault is
+//     filled in, pages read as if links.invites were empty.
 //   <x-shot name="msp-console" alt="..." frame="desktop"></x-shot>: a
 //     screenshot from static/shots, with its dark version in dark mode. Add
 //     `eager` for one that's on screen when the page opens, and `class` to
@@ -35,11 +42,22 @@
 //   <x-part name="tour"></x-part>: parts/tour.html, a piece of a page kept
 //     in its own file (its leading comment says how to use it). `first-only` hides
 //     every .tour-part but the first until static/tour.js runs.
+//
+// A page's header can also have "only: invites": the page is built only
+// while links.invites counts (above). Otherwise its address redirects to
+// Download's Web card, so a link to it from before still lands somewhere.
+//
+// Every page gets its title and description for search engines and link
+// previews (Open Graph and Twitter cards, with social.png from card.mjs),
+// and its canonical address on https://passbundle.com. The homepage also
+// has the structured data for the company and the app (JSON-LD, which the
+// browser never runs, so the CSP doesn't apply to it).
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { LOGO, SOCIAL, logo, socialCard } from "./card.mjs";
 import { ICONS } from "./icons.mjs";
 import { THEME_BUTTON, THEME_MENU_BUTTON, THEME_SCRIPT, themeable } from "./theme.mjs";
 
@@ -155,34 +173,60 @@ function art(tag, file) {
     .replace(/^<svg /, `<svg class="art${cls ? ` ${cls}` : ""}" aria-hidden="true" focusable="false" `);
 }
 
-function value(keys, file) {
-  for (const key of keys.split("|")) {
-    const v = key.split(".").reduce((o, k) => (o == null ? undefined : o[k]), site);
-    if (v === undefined) throw new Error(`${file}: no {{${key}}} in site.json`);
-    if (!key.startsWith("links.") || v !== "") return v;
-  }
-  return "/download/";
-}
-
 // Sign-up is on the hosted vault, so its link means nothing without the
 // vault's, and the pages count on that: <x-if link="signup"> stands for both.
 if (site.links.signup !== "" && site.links.vault === "") {
   throw new Error("site.json: links.signup is filled in and links.vault isn't. Fill in links.vault too, or empty links.signup.");
 }
+if (typeof site.legalName !== "string" || site.legalName === "") throw new Error("site.json: legalName, the company's legal name, is missing");
+// Before the hosted server exists, links.invites is where Request an invite
+// leads: an email to us for now (mailto:), or a page of ours later. It counts
+// only while links.vault is empty; after that, Sign in and sign-up follow
+// links.vault and links.signup as before, whatever it says.
+if (typeof site.links.invites !== "string") throw new Error("site.json: links.invites is missing (empty is fine)");
+if (site.links.invites !== "" && !/^(mailto:[^@?\s]+@[^?\s]+|https:\/\/\S+)$/.test(site.links.invites.split("?")[0])) {
+  throw new Error("site.json: links.invites has to be a mailto: address or an https:// link");
+}
+const invites = site.links.vault === "" && site.links.invites !== "";
+const values = { ...site, links: { ...site.links, invites: invites ? site.links.invites : "" } };
+// The date the first year ends, for the price lock, written out as the
+// pages say it: "December 31, 2027". Empty until it's decided, which shows
+// as a highlighted placeholder that check.mjs --launch refuses.
+const MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December";
+if (typeof site.offers?.firstYearEnds !== "string") throw new Error("site.json: offers.firstYearEnds is missing (empty is fine)");
+if (site.offers.firstYearEnds !== "" && !new RegExp(`^(${MONTHS}) ([1-9]|[12]\\d|3[01]), 20\\d\\d$`).test(site.offers.firstYearEnds)) {
+  throw new Error('site.json: offers.firstYearEnds has to be a date like "December 31, 2027"');
+}
+
+/**
+ * {{key}}: the value from site.json. An empty link isn't live yet and
+ * becomes /download/; any other empty value isn't decided yet and becomes a
+ * highlighted placeholder naming it, which can't go inside an attribute.
+ */
+function value(keys, file, html, at) {
+  for (const key of keys.split("|")) {
+    const v = key.split(".").reduce((o, k) => (o == null ? undefined : o[k]), values);
+    if (typeof v !== "string") throw new Error(`${file}: no {{${key}}} in site.json`);
+    if (v !== "") return v;
+    if (key.startsWith("links.")) continue;
+    if (html.lastIndexOf("<", at) > html.lastIndexOf(">", at)) throw new Error(`${file}: {{${key}}} is empty in site.json, and a placeholder can't go inside a tag`);
+    return `<mark class="todo">To come: ${key} in site.json</mark>`;
+  }
+  return "/download/";
+}
 
 /**
  * <x-if link="vault">: its contents once that link is filled in; with `not`,
- * until then; with until="signup", once it's filled in and until that one is.
+ * until then. With until="signup" as well, only while that one is empty.
  */
 function when(tag, inner, file) {
   const a = attrs(tag);
   const filled = (key) => {
-    if (typeof site.links[key] !== "string") throw new Error(`${file}: <x-if> needs a link from site.json, like link="vault"`);
-    return site.links[key] !== "";
+    if (typeof values.links[key] !== "string") throw new Error(`${file}: <x-if> needs a link from site.json, like link="vault"`);
+    return values.links[key] !== "";
   };
-  if ("not" in a && "until" in a) throw new Error(`${file}: <x-if> takes not or until, not both`);
   if (inner.includes("<x-if")) throw new Error(`${file}: an <x-if> can't go inside another`);
-  if ("until" in a) return filled(a.link) && !filled(a.until) ? inner : "";
+  if ("until" in a && filled(a.until)) return "";
   return filled(a.link) === !("not" in a) ? inner : "";
 }
 
@@ -208,7 +252,7 @@ function expand(html, file) {
     .replace(/<x-art\b([^>]*)><\/x-art>/g, (_, t) => art(t, file))
     .replace(/<x-tile\b([^>]*)><\/x-tile>/g, (_, t) => tile(t, file))
     .replace(/<x-mark\b([^>]*)><\/x-mark>/g, (_, t) => mark(t))
-    .replace(/\{\{\s*([\w.|]+)\s*\}\}/g, (_, k) => value(k, file));
+    .replace(/\{\{\s*([\w.|]+)\s*\}\}/g, (_, k, at, html) => value(k, file, html, at));
 }
 
 // Six links: see it, what it does, who it's for, and what it costs. Demo is
@@ -223,22 +267,59 @@ const NAV = [
   ["/pricing/", "Pricing"],
 ];
 
+// What search engines and link previews show beside a page's title and
+// description: the logo's tile (card.mjs), and on the homepage, who makes
+// PassBundle and what it is. The legal name is site.json's.
+const SOCIAL_ALT = "PassBundle's logo: a white lock on an emerald tile";
+const jsonLd = (data) => `\n<script type="application/ld+json">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>`;
+const organization = {
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  "@id": `${ORIGIN}/#organization`,
+  name: "PassBundle",
+  legalName: site.legalName,
+  description: `${site.legalName}, doing business as PassBundle.`,
+  url: `${ORIGIN}/`,
+  logo: `${ORIGIN}/${LOGO.file}`,
+  sameAs: ["https://github.com/passbundle"],
+};
+const application = (description) => ({
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "PassBundle",
+  url: `${ORIGIN}/`,
+  description,
+  applicationCategory: "SecurityApplication",
+  operatingSystem: "Windows, macOS, Linux, Android",
+  downloadUrl: `${ORIGIN}/download/`,
+  license: ["https://www.gnu.org/licenses/gpl-3.0.html", "https://www.gnu.org/licenses/agpl-3.0.html"],
+  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+  publisher: { "@id": `${ORIGIN}/#organization` },
+});
+
 function layout({ meta, body, file }, route) {
-  const title = route === "/" ? meta.title : `${meta.title} · PassBundle`;
+  // route is null for the 404 page, which has no address of its own.
+  const title = route === "/" || meta.title.includes("PassBundle") ? meta.title : `${meta.title} · PassBundle`;
   const kind = meta.layout === "wide" ? "wide" : "doc";
-  const current = (href) => (route.startsWith(href) ? ' aria-current="page"' : "");
+  const current = (href) => (route?.startsWith(href) ? ' aria-current="page"' : "");
   const links = NAV.map(([href, label]) => `<a href="${href}"${current(href)}>${label}</a>`).join("\n        ");
   // "Sign in" goes to the hosted web vault (links.vault). Until that's
-  // filled in, it goes to Download's Web card, which says when sign-in opens.
-  const signIn = site.links.vault || "/download/#web";
+  // filled in, it goes to Download's Web card, which says when sign-in
+  // opens, or, before the hosted server exists, it's Request an invite.
+  const [signInHref, signInWords] = invites
+    ? ["/invite/", "Request an invite"]
+    : [site.links.vault || "/download/#web", "Sign in"];
   // Our own scripts only, by name, from static/: "script: tour" is /tour.js.
   if (meta.script && !/^[a-z-]+$/.test(meta.script)) throw new Error(`${file}: script must be a name like demo`);
   if (meta.script && !fs.existsSync(path.join(staticDir, `${meta.script}.js`))) throw new Error(`${file}: no static/${meta.script}.js`);
   const script = meta.script ? `\n<script src="/${meta.script}.js" defer></script>` : "";
   // "index: no" keeps one page out of search engines whatever site.json's
-  // "indexed" says, and out of the sitemap.
+  // "indexed" says, and out of the sitemap. So does being the 404 page, which
+  // has no address of its own either.
   if (meta.index && meta.index !== "no") throw new Error(`${file}: index can only be "no"`);
-  const unlisted = meta.index === "no" ? `\n<meta name="robots" content="noindex">` : "";
+  const unlisted = meta.index === "no" || route === null ? `\n<meta name="robots" content="noindex">` : "";
+  const address = route === null ? "" : `\n<link rel="canonical" href="${ORIGIN}${route}">\n<meta property="og:url" content="${ORIGIN}${route}">`;
+  const structured = route === "/" ? jsonLd(organization) + jsonLd(application(meta.description)) : "";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -252,8 +333,18 @@ function layout({ meta, body, file }, route) {
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="/fonts/google-sans-flex-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/styles.css">
-<link rel="canonical" href="${ORIGIN}${route}">${script}
+<link rel="stylesheet" href="/styles.css">${address}
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PassBundle">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="${escape(meta.title)}">
+<meta property="og:description" content="${escape(meta.description)}">
+<meta property="og:image" content="${ORIGIN}/${SOCIAL.file}">
+<meta property="og:image:width" content="${SOCIAL.width}">
+<meta property="og:image:height" content="${SOCIAL.height}">
+<meta property="og:image:alt" content="${escape(SOCIAL_ALT)}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image:alt" content="${escape(SOCIAL_ALT)}">${structured}${script}
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -266,14 +357,14 @@ function layout({ meta, body, file }, route) {
     </nav>
     ${THEME_BUTTON}
     <div class="header-actions">
-      <a class="login" href="${signIn}">Sign in</a>
+      <a class="login" href="${signInHref}">${signInWords}</a>
       <a class="button primary small" href="/download/">Download</a>
     </div>
     <details class="menu">
       <summary><span class="menu-word">Menu</span><svg class="menu-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3 5h14M3 10h14M3 15h14"/></svg></summary>
       <nav aria-label="Menu">
         ${links}
-        <a href="${signIn}">Sign in</a>
+        <a href="${signInHref}">${signInWords}</a>
         ${THEME_MENU_BUTTON}
         <a class="button primary" href="/download/">Download</a>
       </nav>
@@ -312,12 +403,13 @@ ${kind === "doc" ? `<div class="paper">\n${expand(body.trim(), file)}\n</div>` :
     <nav aria-label="Company">
       <h2>Company</h2>
       <a href="/contact/">Contact</a>
+      <a href="/partners/">Partners</a>
       <a href="/privacy/">Privacy</a>
       <a href="/terms/">Terms</a>
     </nav>
   </div>
   <div class="bar legal">
-    <p>© ${YEAR} PassBundle. Built on the open-source Bitwarden clients and Vaultwarden. PassBundle isn't affiliated with Bitwarden, Inc. Bitwarden is a trademark of Bitwarden, Inc.</p>
+    <p>© ${YEAR} ${escape(site.legalName)}, doing business as PassBundle. Built on the open-source Bitwarden clients and Vaultwarden. PassBundle isn't affiliated with Bitwarden, Inc. Bitwarden is a trademark of Bitwarden, Inc.</p>
   </div>
 </footer>
 </body>
@@ -364,20 +456,37 @@ if (!site.indexed) {
   headers = headers.replace("\n/*\n", "\n/*\n  X-Robots-Tag: noindex\n");
 }
 fs.writeFileSync(headersFile, headers);
-for (const made of ["robots.txt", "sitemap.xml"]) {
-  if (fs.existsSync(path.join(dist, made))) throw new Error(`static/${made}: the build writes this file, from "indexed" in site.json`);
+for (const made of ["robots.txt", "sitemap.xml", SOCIAL.file, LOGO.file]) {
+  if (fs.existsSync(path.join(dist, made))) throw new Error(`static/${made}: the build writes this file`);
 }
+// The pictures for link previews and the homepage's structured data.
+fs.writeFileSync(path.join(dist, SOCIAL.file), socialCard(MARK));
+fs.writeFileSync(path.join(dist, LOGO.file), logo(MARK));
 const routes = [];
+const redirects = [];
 let pages = 0;
 for (const rel of fs.readdirSync(pagesDir).filter((f) => f.endsWith(".html"))) {
   const route = routeOf(rel);
   const page = parse(path.join(pagesDir, rel));
-  const html = layout(page, route ?? "/404");
+  // "only: invites": built only while links.invites counts. Otherwise its
+  // address goes to Download's Web card, which says how to sign in then.
+  if (page.meta.only && page.meta.only !== "invites") throw new Error(`${page.file}: only can only be "invites"`);
+  if (page.meta.only === "invites" && !invites) {
+    const from = route.replace(/\/$/, "");
+    redirects.push(`${from} /download/#web 302`, `${from}/ /download/#web 302`);
+    continue;
+  }
+  const html = layout(page, route);
   const out = route == null ? path.join(dist, "404.html") : path.join(dist, route, "index.html");
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, html);
   if (route != null && page.meta.index !== "no") routes.push(route);
   pages++;
+}
+if (redirects.length > 0) {
+  const redirectsFile = path.join(dist, "_redirects");
+  const note = "# Pages that are built only before the hosted server exists (build.mjs, \"only: invites\").";
+  fs.appendFileSync(redirectsFile, `${note}\n${redirects.join("\n")}\n`);
 }
 // robots.txt lets crawlers in either way. While the site isn't indexed they
 // have to fetch a page to see its noindex header: turned away here, they'd

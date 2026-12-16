@@ -1,6 +1,12 @@
 {
-  "_": "Prices and links the pages use as {{name}}. An empty link isn't live yet: pages fall back to /download/ (Sign in, to its Web card). `check.mjs --launch` refuses to pass while links.vault or links.extensionZip is empty; links.signup, links.extensionFirefoxZip, and the store listings (chrome, edge, firefox) can stay empty. While \"indexed\" is false, the built site tells search engines not to index it; true lets them, with a sitemap. site/README.md, \"Going live\", has the steps.",
-  "indexed": false,
+  "_": "Prices, offers, and links the pages use as {{name}}. An empty link isn't live yet: pages fall back to /download/ (Sign in, to its Web card). Any other empty value isn't decided yet and shows as a highlighted placeholder. `check.mjs --launch` refuses to pass while there's a placeholder, while links.extensionZip is empty, or while links.vault is empty, unless links.invites is filled in: before the hosted server exists, Request an invite stands where Sign in and Create an account will be, and leads to /invite/, which links there. Once links.vault is filled in, links.invites isn't used. links.signup, links.extensionFirefoxZip, and the store listings (chrome, edge, firefox) can stay empty. offers.firstYearEnds is the date the price lock's first year ends, written like \"December 31, 2027\". While \"indexed\" is false, the built site tells search engines not to index it; true lets them, with a sitemap. legalName is the company's, for the footer and the homepage's structured data; the privacy policy and terms say it in their own words. site/README.md, \"Going live\", has the steps.",
+  "indexed": true,
+  "legalName": "DFCE Holdings LLC",
+  "offers": {
+    "firstYearEnds": "December 31, 2027",
+    "mspTrialDays": "60",
+    "referralShare": "20%"
+  },
   "prices": {
     "premium": "$15",
     "families": "$36",
@@ -18,6 +24,7 @@
   "links": {
     "vault": "",
     "signup": "",
+    "invites": "mailto:hello@passbundle.com?subject=An%20invite%20to%20PassBundle",
     "chrome": "",
     "edge": "",
     "firefox": "",

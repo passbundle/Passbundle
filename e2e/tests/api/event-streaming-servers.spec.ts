@@ -17,7 +17,7 @@
 // (its SQLite file, or a PostgreSQL database of its own in the PostgreSQL
 // job) and may send to 127.0.0.1 (server.mjs, KK_EVENT_STREAMING). The
 // second server shares the main test server's database (its SQLite file, or
-// PostgreSQL in the PostgreSQL job) and RSA key (KK_SHARES_DATABASE_OF).
+// PostgreSQL in the PostgreSQL job), RSA key, and secret (KK_SHARES_DATABASE_OF).
 import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
 import https from "node:https";
