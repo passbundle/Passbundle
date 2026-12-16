@@ -153,6 +153,13 @@ export const attachmentUploadsServerPort = process.env.KK_ATTACHMENT_UPLOADS_SER
 // and start again, with its secret's file as it was and changed
 // (tests/api/server-secret.spec.ts).
 export const serverSecretServerPort = process.env.KK_SERVER_SECRET_SERVER_PORT ?? "8220";
+// Perks, referral codes and the price lock (DESIGN.md, "Perks, referral codes
+// and the price lock"): a server that enforces plans, with the billing
+// stand-in as its provider on ports of its own, which the API tests start
+// themselves (tests/api/perks.spec.ts).
+export const perksServerPort = process.env.KK_PERKS_SERVER_PORT ?? "8240";
+export const perksStandinPort = process.env.KK_PERKS_STANDIN_PORT ?? "8241";
+export const perksStandinPagesPort = process.env.KK_PERKS_STANDIN_PAGES_PORT ?? "8242";
 // The site rules tests (tests/site-rules.spec.ts): a feed of their own, over
 // plain HTTP on 127.0.0.1, signed with the test vectors' key, and two servers
 // of their own that mirror it as an operator's feed (SITE_RULES_FEED): one
