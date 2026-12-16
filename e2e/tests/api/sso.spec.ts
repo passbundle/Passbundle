@@ -174,7 +174,7 @@ test("owners and admins set it up; the secret never comes back; the tenant must 
   // The database keeps it sealed, never as typed (on SQLite, where the test can look).
   const db = await serverDatabase();
   if (db) {
-    expect(db("SELECT COUNT(*) FROM keykeeper_sso WHERE org_uuid = ? AND client_secret LIKE 'v1.%'", orgId)).toBe(1);
+    expect(db("SELECT COUNT(*) FROM keykeeper_sso WHERE org_uuid = ? AND client_secret LIKE 'v2.%'", orgId)).toBe(1);
     expect(db("SELECT COUNT(*) FROM keykeeper_sso WHERE instr(client_secret, ?) > 0", tenant.clientSecret)).toBe(0);
   }
 

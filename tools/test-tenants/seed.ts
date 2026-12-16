@@ -439,7 +439,18 @@ export class Seeder {
             { ...common, preset: business ? "business" : undefined, adminsCollectionName: adminsName },
             `Adding the client ${spec.name}`,
           )
-        : await this.api.call(creator.session, "POST", "/api/organizations", { ...common, planType: 0 }, `Making ${spec.name}`);
+        : spec.kind === "family"
+          ? // Made as a family, as New organization's "A family or a group"
+            // makes one, so it has the invite link on any server (DESIGN.md,
+            // "A family's invite link").
+            await this.api.call(
+              creator.session,
+              "POST",
+              "/api/keykeeper/organizations",
+              { ...common, preset: "family" },
+              `Making ${spec.name}`,
+            )
+          : await this.api.call(creator.session, "POST", "/api/organizations", { ...common, planType: 0 }, `Making ${spec.name}`);
     this.state.orgs[spec.key] = { id: made.id, name: spec.name, deleteAs: spec.deleteAs };
     this.save();
     const folders = new Map<string, string>();

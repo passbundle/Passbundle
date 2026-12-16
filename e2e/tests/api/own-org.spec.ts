@@ -238,7 +238,7 @@ test("making an organization follows upstream's rules", async ({ request }) => {
 
   for (const [name, preset, message] of [
     ["", "business", /1 to 100 characters/],
-    ["Odd Co", "enterprise", /Preset must be business or none/],
+    ["Odd Co", "enterprise", /Preset must be business, family, or none/],
   ] as const) {
     const bad = await create(api, owner, name, preset as "business");
     expect(bad.status).toBe(400);
