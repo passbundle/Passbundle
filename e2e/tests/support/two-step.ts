@@ -5,7 +5,7 @@
 // their next sign-in only sets one up. These helpers give an account made in
 // the web vault an authenticator app, as such a person would, and answer the
 // web vault's and the extension's two-step login with its codes.
-import { pbkdf2Sync, randomUUID } from "node:crypto";
+import { argon2Sync, createHash, pbkdf2Sync, randomUUID } from "node:crypto";
 
 import { type APIRequestContext, expect, type Page } from "@playwright/test";
 
@@ -18,9 +18,12 @@ const authenticators = new Map<string, { key: string; lastStep: number }>();
 const stepOf = (ms: number) => Math.floor(ms / 30_000);
 
 /**
- * The master password's hash as the apps send it: the master key (PBKDF2-SHA256
- * of the password, salted with the email, 600,000 rounds, the web vault's
- * default), then one more round salted with the password.
+ * The master password's hash as the apps send it: the master key from the
+ * account's own KDF settings (its prelogin), then one more round of
+ * PBKDF2-SHA256 salted with the password. The master key is PBKDF2-SHA256 of
+ * the password salted with the email, or Argon2id salted with the email's
+ * SHA-256, which the web vault makes new accounts with (64 MiB, 6 passes, 4
+ * lanes: DESIGN.md, "Password KDFs").
  */
 export async function masterPasswordHash(
   request: APIRequestContext,
@@ -28,9 +31,20 @@ export async function masterPasswordHash(
 ): Promise<string> {
   const email = user.email.trim().toLowerCase();
   const prelogin = await request.post("/identity/accounts/prelogin", { data: { email } });
+  expect(prelogin.status(), await prelogin.text()).toBe(200);
   const kdf = await prelogin.json();
-  expect(kdf.kdf, "the web vault's default KDF, PBKDF2").toBe(0);
-  const masterKey = pbkdf2Sync(user.password, email, kdf.kdfIterations, 32, "sha256");
+  expect([0, 1], "PBKDF2 or Argon2id").toContain(kdf.kdf);
+  const masterKey =
+    kdf.kdf === 0
+      ? pbkdf2Sync(user.password, email, kdf.kdfIterations, 32, "sha256")
+      : argon2Sync("argon2id", {
+          message: Buffer.from(user.password, "utf8"),
+          nonce: createHash("sha256").update(email, "utf8").digest(),
+          parallelism: kdf.kdfParallelism,
+          tagLength: 32,
+          memory: kdf.kdfMemory * 1024,
+          passes: kdf.kdfIterations,
+        });
   return pbkdf2Sync(masterKey, user.password, 1, 32, "sha256").toString("base64");
 }
 
