@@ -7,8 +7,9 @@
 // OS's random bytes, typed back in a forgiving form; HKDF-SHA256 of the words
 // gives a proof the server keeps only as its SHA-256 and a 64-byte key that
 // wraps the user key as a type 2 string the server keeps and can't open.
-// Also the user key proof (a hash the server keeps so a device can show it
-// holds the account's user key without sending it), and the two-step
+// Also the user key verifier (sealed by the server with its secret) and the
+// challenge-response that shows a device holds the account's user key
+// without sending it or anything that can be replayed, and the two-step
 // recovery code kept as a hash.
 //
 // Plain Node only, independently of the core and the web clients, so both
@@ -58,17 +59,28 @@ function wordsFrom(randomness) {
   return { takes, words: out };
 }
 
-// What a person typed, read back: anything outside ASCII is refused
-// ("character"); ASCII letters are lowercased; every run of ASCII
-// characters that aren't letters or "-" separates words (spaces, line
-// breaks, digits, punctuation, so a sheet's numbers can be typed too); then
-// each word must be on the list ("word", with its position from 1), and
-// there must be exactly 12 ("count"). The canonical form is the 12 words
-// joined by single spaces.
+// What a person typed, read back, in this order:
+// 1. Any character outside ASCII (U+0000 to U+007F) is refused
+//    ("character"): a non-breaking space, an accented letter, a curly quote.
+// 2. A two-step recovery code is recognized ("two-step code"): with every
+//    space (U+0020), tab (U+0009), line feed (U+000A), carriage return
+//    (U+000D), and hyphen taken out, exactly 32 characters, each A to Z, a
+//    to z, or 2 to 7.
+// 3. ASCII letters A to Z are lowercased. Words are runs of a to z and
+//    hyphens (four of the list's words have a hyphen of their own, such as
+//    "drop-down"); every other ASCII character (U+0000 to U+002C, U+002E to
+//    U+0060 but the capitals, U+007B to U+007F: spaces, tabs, line breaks,
+//    digits, punctuation) separates words, so a sheet's numbers can be typed
+//    too.
+// 4. Each word must be on the list ("word", with its position from 1), and
+//    there must be exactly 12 ("count").
+// The canonical form is the 12 words joined by single spaces.
+const isTwoStepCode = (typed) => /^[A-Za-z2-7]{32}$/.test(typed.replace(/[ \t\n\r-]/g, ""));
 function readTyped(typed) {
   for (const ch of typed) {
     if (ch.codePointAt(0) > 0x7f) return { refusedAt: "character" };
   }
+  if (isTwoStepCode(typed)) return { refusedAt: "two-step code" };
   const tokens = typed
     .toLowerCase()
     .split(/[^a-z-]+/)
@@ -201,6 +213,10 @@ const typedCases = [
   { name: "an accented letter", typed: benFirst.replace(/e/, "é") },
   { name: "a non-breaking space between two words", typed: benWords.join(" ") },
   { name: "a two-step recovery code instead", typed: "JBSW Y3DP EHPK 3PXP KRSX G2LO MVZX G43U" },
+  { name: "a two-step recovery code in lowercase with hyphens", typed: "jbsw-y3dp-ehpk-3pxp-krsx-g2lo-mvzx-g43u" },
+  { name: "a two-step recovery code with a non-breaking space", typed: "JBSW\u00a0Y3DP EHPK 3PXP KRSX G2LO MVZX G43U" },
+  { name: "31 characters of a two-step code", typed: "JBSW Y3DP EHPK 3PXP KRSX G2LO MVZX G43" },
+  { name: "a tab and a carriage return between words", typed: benWords.join("\t").replace("\t", "\r\n") },
   { name: "empty", typed: "" },
   { name: "a word with a hyphen of its own", typed: ["drop-down", ...benWords.slice(1)].join(" ") },
   { name: "a hyphen alone between two words", typed: `${benWords[0]} - ${benWords.slice(1).join(" ")}` },
@@ -209,7 +225,7 @@ const expectCanonical = (name, canonical) => {
   const c = typedCases.find((x) => x.name === name);
   if (c.canonical !== canonical) throw new Error(`${name}: ${JSON.stringify(c)}`);
 };
-for (const n of ["as shown", "in capitals", "with the sheet's numbers", "two spaces, tabs, and line breaks", "commas between them"]) {
+for (const n of ["as shown", "in capitals", "with the sheet's numbers", "two spaces, tabs, and line breaks", "commas between them", "a tab and a carriage return between words"]) {
   expectCanonical(n, benFirst);
 }
 const expectRefused = (name, at) => {
@@ -222,7 +238,10 @@ expectRefused("a word not on the list (a typo in the fifth)", "word");
 expectRefused("two words run together", "word");
 expectRefused("an accented letter", "character");
 expectRefused("a non-breaking space between two words", "character");
-expectRefused("a two-step recovery code instead", "word");
+expectRefused("a two-step recovery code instead", "two-step code");
+expectRefused("a two-step recovery code in lowercase with hyphens", "two-step code");
+expectRefused("a two-step recovery code with a non-breaking space", "character");
+expectRefused("31 characters of a two-step code", "word");
 expectRefused("empty", "count");
 expectRefused("a hyphen alone between two words", "word");
 if (!typedCases.find((x) => x.name === "a word with a hyphen of its own").canonical) {
@@ -263,30 +282,83 @@ const forms = {
   ],
 };
 
-// The user key proof: HKDF-SHA256 of the user key, the salt naming it and
-// the account's id as info, 32 bytes. Sent to show a device holds the user
-// key; the server keeps its SHA-256.
-const userKeyProofs = [people.ben, people.ana].map((p) => {
-  const proof = hkdf(p.userKey, USER_KEY_PROOF_SALT, utf8(p.id), 32);
-  return { name: p === people.ben ? "Ben's" : "Ana's", userId: p.id, userKey: hex(p.userKey), proof: b64(proof), proofHash: b64(sha256(proof)) };
-});
-const benProofOtherId = hkdf(people.ben.userKey, USER_KEY_PROOF_SALT, utf8(people.ana.id), 32);
-const userKeyProofRefusals = [
-  { name: "Ben's user key under Ana's id", proof: b64(benProofOtherId), against: "Ben's" },
-  { name: "Ben's user key under his id in capitals", proof: b64(hkdf(people.ben.userKey, USER_KEY_PROOF_SALT, utf8(people.ben.id.toUpperCase()), 32)), against: "Ben's" },
-  { name: "Ana's proof", proof: userKeyProofs[1].proof, against: "Ben's" },
-  { name: "Ben's recovery code proof", proof: codes[0].proof, against: "Ben's" },
-];
-for (const r of userKeyProofRefusals) {
-  const target = userKeyProofs.find((p) => p.name === r.against);
-  if (b64(sha256(Buffer.from(r.proof, "base64"))) === target.proofHash) throw new Error(`${r.name} matched`);
+// The user key verifier: HKDF-SHA256 of the user key, the salt naming it,
+// the account's id as info, 32 bytes. The device sends it once (sign-up, a
+// key change); the server seals it with a key from its own secret (piece 6's
+// form: HKDF-SHA256 of the secret, an empty salt, the label as info; AES-256-
+// GCM; "v2." and the base64 of the nonce, ciphertext, and tag; bound to the
+// account), and never keeps it in the clear. To show it holds the user key, a
+// device answers a fresh 32-byte challenge from the server with
+// HMAC-SHA256(verifier, label, purpose, account id, challenge), the first
+// three each followed by a zero byte. The server opens the verifier and
+// compares in constant time; a challenge is used once.
+const VERIFIER_LABEL = "passbundle user key verifiers v1";
+const serverSecret = Buffer.from(Array.from({ length: 32 }, (_, i) => (0x5a + 7 * i) & 0xff));
+const verifierSealKey = hkdf(serverSecret, Buffer.alloc(0), utf8(VERIFIER_LABEL), 32);
+const verifierAad = (userId) => utf8(`user key verifier\u0000user ${userId}`);
+function sealGcm(key, nonce, aad, plaintext) {
+  const c = crypto.createCipheriv("aes-256-gcm", key, nonce);
+  c.setAAD(aad);
+  return `v2.${b64(Buffer.concat([nonce, c.update(plaintext), c.final(), c.getAuthTag()]))}`;
 }
+function openGcm(key, aad, sealed) {
+  if (!sealed.startsWith("v2.")) return null;
+  const raw = Buffer.from(sealed.slice(3), "base64");
+  try {
+    const d = crypto.createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+    d.setAAD(aad);
+    d.setAuthTag(raw.subarray(raw.length - 16));
+    return Buffer.concat([d.update(raw.subarray(12, raw.length - 16)), d.final()]);
+  } catch {
+    return null;
+  }
+}
+const verifierOf = (userKey, userId) => hkdf(userKey, USER_KEY_PROOF_SALT, utf8(userId), 32);
+const response = (verifier, purpose, userId, challenge) =>
+  hmac(verifier, Buffer.concat([USER_KEY_PROOF_SALT, Buffer.from([0]), utf8(purpose), Buffer.from([0]), utf8(userId), Buffer.from([0]), challenge]));
+const userKeyVerifiers = [
+  { name: "Ben's", person: people.ben, nonce: bytes(0xf0, 12) },
+  { name: "Ana's", person: people.ana, nonce: bytes(0xf1, 12) },
+].map((v) => {
+  const verifier = verifierOf(v.person.userKey, v.person.id);
+  const sealed = sealGcm(verifierSealKey, v.nonce, verifierAad(v.person.id), verifier);
+  if (!openGcm(verifierSealKey, verifierAad(v.person.id), sealed).equals(verifier)) throw new Error("the sealed verifier");
+  return { name: v.name, userId: v.person.id, userKey: hex(v.person.userKey), verifier: b64(verifier), nonce: hex(v.nonce), aad: hex(verifierAad(v.person.id)), sealed };
+});
+const benVerifier = Buffer.from(userKeyVerifiers[0].verifier, "base64");
+const challenges = [
+  { name: "finishing a recovery", purpose: "finish", challenge: bytes(0x01, 32) },
+  { name: "a new master password without the old one", purpose: "without-current", challenge: bytes(0x41, 32) },
+].map((c) => ({ name: c.name, verifier: "Ben's", userId: people.ben.id, purpose: c.purpose, challenge: b64(c.challenge), response: b64(response(benVerifier, c.purpose, people.ben.id, c.challenge)) }));
+const anaVerifier = Buffer.from(userKeyVerifiers[1].verifier, "base64");
+const responseRefusals = [
+  { name: "the finish response replayed for a new challenge", response: challenges[0].response, purpose: "finish", challenge: b64(bytes(0x02, 32)) },
+  { name: "the finish response used for the other purpose", response: challenges[0].response, purpose: "without-current", challenge: challenges[0].challenge },
+  { name: "made with Ana's verifier", response: b64(response(anaVerifier, "finish", people.ben.id, bytes(0x01, 32))), purpose: "finish", challenge: challenges[0].challenge },
+  { name: "made with Ben's user key under Ana's id", response: b64(response(verifierOf(people.ben.userKey, people.ana.id), "finish", people.ben.id, bytes(0x01, 32))), purpose: "finish", challenge: challenges[0].challenge },
+  { name: "the verifier itself sent as the response", response: userKeyVerifiers[0].verifier, purpose: "finish", challenge: challenges[0].challenge },
+  { name: "made with a user key the device made up", response: b64(response(verifierOf(bytes(0x99, 64), people.ben.id), "finish", people.ben.id, bytes(0x01, 32))), purpose: "finish", challenge: challenges[0].challenge },
+].map((r) => {
+  if (b64(response(benVerifier, r.purpose, people.ben.id, Buffer.from(r.challenge, "base64"))) === r.response) throw new Error(`${r.name} matches`);
+  return { ...r, verifier: "Ben's", userId: people.ben.id };
+});
+const verifierSealRefusals = [
+  { name: "Ben's sealed verifier read as Ana's", sealed: userKeyVerifiers[0].sealed, userId: people.ana.id, secret: "this server's" },
+  { name: "under another server's secret", sealed: userKeyVerifiers[0].sealed, userId: people.ben.id, secret: "another" },
+].map((r) => {
+  const key = r.secret === "another" ? hkdf(Buffer.alloc(32, 0x11), Buffer.alloc(0), utf8(VERIFIER_LABEL), 32) : verifierSealKey;
+  if (openGcm(key, verifierAad(r.userId), r.sealed)) throw new Error(`${r.name} opens`);
+  return r;
+});
 
 // The two-step recovery code (upstream's: 20 random bytes in RFC 4648 base32,
 // 32 characters), now kept as "h1." and the base64 of SHA-256 of a label, a
-// zero byte, and the code in its canonical form: spaces and hyphens taken
-// out, letters lowercased.
-const twoStepCanonical = (typed) => typed.replace(/[\s-]+/g, "").toLowerCase();
+// zero byte, and the code in its canonical form: every space (U+0020), tab
+// (U+0009), line feed (U+000A), carriage return (U+000D), and hyphen taken
+// out, letters lowercased; anything else that isn't 32 characters of a to z
+// and 2 to 7 then is refused before it's sent ("form").
+const twoStepCanonical = (typed) => typed.replace(/[ \t\n\r-]/g, "").toLowerCase();
+const twoStepForm = (canonical) => /^[a-z2-7]{32}$/.test(canonical);
 const twoStepHash = (canonical) => `h1.${b64(sha256(Buffer.concat([TWO_STEP_LABEL, Buffer.from([0]), utf8(canonical)])))}`;
 const twoStepCode = "JBSWY3DPEHPK3PXPKRSXG2LOMVZXG43U";
 const twoStep = [
@@ -296,15 +368,25 @@ const twoStep = [
   { name: "with a line break", typed: `${twoStepCode.slice(0, 16)}\n${twoStepCode.slice(16)}` },
 ].map((t) => {
   const canonical = twoStepCanonical(t.typed);
+  if (!twoStepForm(canonical)) throw new Error(`${t.name}: not a two-step code`);
   return { ...t, canonical, stored: twoStepHash(canonical) };
 });
 if (new Set(twoStep.map((t) => t.stored)).size !== 1) throw new Error("every typed form of one code is one hash");
 const twoStepOther = { name: "another code", typed: "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U", stored: twoStepHash(twoStepCanonical("MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U")) };
 if (twoStepOther.stored === twoStep[0].stored) throw new Error("two codes, one hash");
+const twoStepRefused = [
+  { name: "a non-breaking space in it", typed: twoStepCode.slice(0, 16) + "\u00a0" + twoStepCode.slice(16) },
+  { name: "31 characters", typed: twoStepCode.slice(0, 31) },
+  { name: "a 1 (not base32)", typed: `1${twoStepCode.slice(1)}` },
+  { name: "a form feed between the halves", typed: `${twoStepCode.slice(0, 16)}\f${twoStepCode.slice(16)}` },
+].map((t) => {
+  if (twoStepForm(twoStepCanonical(t.typed))) throw new Error(`${t.name} passes`);
+  return { ...t, refusedAt: "form" };
+});
 
 const out = {
   description:
-    "The account recovery code, version 1 (DESIGN.md, Getting back into a personal account): 12 words of EFF's long list from random bytes, typed forms read back or refused, HKDF-SHA256 of the words to a proof (kept by the server as its SHA-256) and a 64-byte key that wraps the user key as a type 2 string; the user key proof; and the two-step recovery code kept as a hash. Made by make-recovery-code-v1.mjs.",
+    "The account recovery code, version 1 (DESIGN.md, Getting back into a personal account): 12 words of EFF's long list from random bytes, typed forms read back or refused, HKDF-SHA256 of the words to a proof (kept by the server as its SHA-256) and a 64-byte key that wraps the user key as a type 2 string; the user key verifier, sealed, with challenges and responses; and the two-step recovery code kept as a hash. Made by make-recovery-code-v1.mjs.",
   version: 1,
   wordList: { name: "EFF's long list", words: 7776, perCode: COUNT, limit: LIMIT },
   derivation: {
@@ -314,6 +396,7 @@ const out = {
     wrapInfo: WRAP_INFO.toString("utf8"),
     wrapKeyBytes: 64,
     userKeyProofSalt: USER_KEY_PROOF_SALT.toString("utf8"),
+    verifierLabel: VERIFIER_LABEL,
     twoStepLabel: TWO_STEP_LABEL.toString("utf8"),
   },
   generation: generations,
@@ -321,8 +404,11 @@ const out = {
   codes,
   wrongKeys,
   forms,
-  userKeyProofs,
-  userKeyProofRefusals,
-  twoStep: { codes: twoStep, other: twoStepOther },
+  server: { secret: b64(serverSecret), verifierKey: hex(verifierSealKey) },
+  userKeyVerifiers,
+  challenges,
+  responseRefusals,
+  verifierSealRefusals,
+  twoStep: { codes: twoStep, other: twoStepOther, refused: twoStepRefused },
 };
 process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);

@@ -3,25 +3,28 @@
 //   node docs/vectors/make-recovery-helpers-v1.mjs > docs/vectors/recovery-helpers-v1.json
 //
 // Recovery helpers (DESIGN.md, "Getting back into a personal account",
-// "Recovery helpers"): a 64-byte recovery key for each helper, made from two
-// halves; the helper's half wrapped to the helper's hybrid key (purpose 7,
-// "recovery helper"); the server's half sealed with the server's own secret;
-// the user key wrapped under the key both halves make; the helper's half
-// handed to the asking device's request key at approval (purpose 8,
-// "recovery hand-off"); the two-digit number both devices work out, from a
-// commitment, so the number the helper hears is for the request on their
-// screen; the device's record of whose key it checked; and a family's tag on
-// an owner's key.
+// "Recovery helpers"): for each helper entry, a helper's half and a server's
+// half (64 bytes each); the helper's half wrapped to the helper's own helper
+// key (a hybrid key, purpose 7, "recovery helper"); the server's half and the
+// approval key sealed with the helpers' seal key; the user key wrapped under
+// the key both halves make; the person's pin of the helper and the helper's
+// pin of the person. Then the two bound comparisons, each a six-digit number
+// from a commitment and both devices' nonces: confirming a helper, and a
+// helper approving a request; the approval's MAC; the helper's half handed to
+// the request's key (purpose 8, "recovery hand-off"); the user key recovered
+// from them and checked against the person's key hash; a key change; a
+// helper replacing their helper key; the order rules each device keeps; what
+// must be refused; and the forms the server takes.
 //
 // The hybrid wrap is "Quantum-safe encryption"'s (MLKEM1024-P384, HKDF-SHA384,
 // AES-256-GCM, in HPKE's base mode), made as make-hybrid-wrap-v1.mjs makes it:
 // Node can't encapsulate to an ML-KEM key from fixed randomness, so every
 // hybrid key and every KEM output here is an official vector's
 // (official/concrete-hybrid-kems-04-b3.json, which arrives with piece 1), each
-// checked with Node first. Ben, Cleo, Dev, and Ana are hybrid-wrap-v1.json's
-// people, with the same ids and keys. Plain Node only; Go's standard library
-// (check-recovery/) checks every value again. Everything here is made up for
-// these vectors and protects nothing.
+// checked with Node first. Ben, Cleo, Dev, and Ana have hybrid-wrap-v1.json's
+// ids. Plain Node only; Go's standard library (check-recovery/) checks every
+// value again. Everything here is made up for these vectors and protects
+// nothing.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -123,40 +126,6 @@ function b3Part(n) {
 }
 const publicKeyOf = (part) => Buffer.concat([Buffer.from([FORMAT]), u16(KEM), part.kemPublicKey]);
 
-// Who and what, with fixed ids. Ben, Cleo, Dev, Ana, and Eve are
-// hybrid-wrap-v1.json's people (the same ids, and the same official vectors
-// for their keys); the rest are new here.
-const ids = {
-  ben: "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
-  cleo: "c1f4b7e0-3a6d-4c9f-8e2b-5d8a1c4f7e09",
-  dev: "d5a8c1f4-7e0b-4d3a-b6c9-2f5e8b1d4a76",
-  ana: "4d8f5c2a-6b1e-4f3a-9c7d-2e5b8a1f0c3d",
-  family: "5e8b1d4a-7c0f-4a3e-b6d9-2f5c8e1b4a70",
-  otherFamily: "be417da0-3c6f-4a9e-8cd5-8f1c4e7b0ad6",
-  cleoEntry: "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
-  devEntry: "7a0d3f6c-9e2b-4c5a-a8f1-4b7e0a3d6c92",
-  anaEntry: "8b1e4a7d-0f3c-4d6b-b9a2-5c8f1b4e7da3",
-  request: "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4",
-  otherRequest: "ad306c9f-2b5e-4f8d-9bc4-7e0b3d6a9fc5",
-};
-const userKeys = { ben: bytes(0x20, 64) };
-const familyKey = bytes(0x15, 64);
-const keySpecs = [
-  { name: "cleo", kind: "account", id: ids.cleo, part: b3Part(4) },
-  { name: "dev", kind: "account", id: ids.dev, part: b3Part(1) },
-  { name: "ana", kind: "account", id: ids.ana, part: b3Part(2) },
-  { name: "eve", kind: "account", id: "f2b5e8c1-4a7d-4b0e-8c3f-6a9d2e5b8f14", part: b3Part(10) },
-  { name: "request", kind: "recovery request", id: ids.request, part: b3Part(6) },
-  { name: "other request", kind: "recovery request", id: ids.otherRequest, part: b3Part(7) },
-];
-const keys = keySpecs.map((k) => {
-  const pub = publicKeyOf(k.part);
-  return { name: k.name, kind: k.kind, id: k.id, seed: hex(k.part.seed), from: k.part.from, publicKey: b64(pub), sha256: hex(sha256(pub)) };
-});
-const keyNamed = (name) => keys.find((k) => k.name === name);
-const partNamed = (name) => keySpecs.find((k) => k.name === name).part;
-const pubOf = (name) => Buffer.from(keyNamed(name).publicKey, "base64");
-
 // The hybrid wrap: seal with a KEM part, and open as DESIGN.md's order says.
 const headerFor = (purpose, recipientHash) =>
   Buffer.concat([Buffer.from([FORMAT]), u16(KEM), u16(KDF), u16(AEAD), Buffer.from([purpose]), recipientHash]);
@@ -237,21 +206,83 @@ function openType2(text, key) {
   return Buffer.concat([d.update(data), d.final()]);
 }
 
-// The recovery key for one helper: HKDF-SHA256 of the helper's half then the
-// server's half (64 bytes each), the salt naming it, the entry's id and the
-// person's id as info, 64 bytes (32 to encrypt, 32 to authenticate).
-const HELPER_SALT = utf8("passbundle recovery helper v1");
-const recoveryKey = (helperHalf, serverHalf, entryId, userId) =>
-  hkdf(Buffer.concat([helperHalf, serverHalf]), HELPER_SALT, Buffer.concat([utf8(entryId), zero, utf8(userId)]), 64);
 
-// The server's half, sealed with a key from the server's own secret (piece
-// 6's form: HKDF-SHA256 of the secret, an empty salt, the label as info, 32
-// bytes; AES-256-GCM; "v2." and the base64 of the nonce, the ciphertext, and
-// the tag), bound to its entry and its person.
-const SERVER_LABEL = "passbundle recovery helper halves v1";
-const serverSecret = Buffer.from(Array.from({ length: 32 }, (_, i) => (0x5a + 7 * i) & 0xff));
-const serverKey = hkdf(serverSecret, Buffer.alloc(0), utf8(SERVER_LABEL), 32);
-const serverAad = (entryId, userId) => utf8(`recovery helper half\u0000entry ${entryId}\u0000user ${userId}`);
+// Who and what, with fixed ids. Ben, Cleo, Dev, Ana, and Eve have
+// hybrid-wrap-v1.json's ids; their hybrid keys here are other official
+// vectors' (each person's helper key is its own pair, not the account's).
+const ids = {
+  ben: "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+  cleo: "c1f4b7e0-3a6d-4c9f-8e2b-5d8a1c4f7e09",
+  dev: "d5a8c1f4-7e0b-4d3a-b6c9-2f5e8b1d4a76",
+  ana: "4d8f5c2a-6b1e-4f3a-9c7d-2e5b8a1f0c3d",
+  eve: "f2b5e8c1-4a7d-4b0e-8c3f-6a9d2e5b8f14",
+  carl: "1e4b7d0a-3c6f-4e9b-b2d5-8a1c4f7e0b3d",
+  family: "5e8b1d4a-7c0f-4a3e-b6d9-2f5c8e1b4a70",
+  cleoEntry: "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
+  devEntry: "7a0d3f6c-9e2b-4c5a-a8f1-4b7e0a3d6c92",
+  anaEntry: "8b1e4a7d-0f3c-4d6b-b9a2-5c8f1b4e7da3",
+  carlEntry: "2f5c8e1b-4d7a-4f0c-83e6-9b2d5a8c1f4e",
+  request: "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4",
+  otherRequest: "ad306c9f-2b5e-4f8d-9bc4-7e0b3d6a9fc5",
+};
+const emails = {
+  ben: "ben@example.test",
+  cleo: "cleo@example.test",
+  dev: "dev@example.test",
+  ana: "ana@example.test",
+  carl: "carl@example.test",
+};
+const userKeys = {
+  ben: bytes(0x20, 64),
+  benAfterKeyChange: bytes(0x24, 64),
+  cleo: bytes(0x70, 64),
+  dev: bytes(0x60, 64),
+  ana: bytes(0x30, 64),
+};
+const keySpecs = [
+  { name: "ben account", kind: "account", owner: "ben", id: ids.ben, part: b3Part(9) },
+  { name: "carl account", kind: "account", owner: "carl", id: ids.carl, part: b3Part(8) },
+  { name: "cleo helper", kind: "helper key", owner: "cleo", id: ids.cleo, part: b3Part(4) },
+  { name: "cleo new helper", kind: "helper key", owner: "cleo", id: ids.cleo, part: b3Part(3) },
+  { name: "dev helper", kind: "helper key", owner: "dev", id: ids.dev, part: b3Part(1) },
+  { name: "ana helper", kind: "helper key", owner: "ana", id: ids.ana, part: b3Part(2) },
+  { name: "eve", kind: "a key the server made", owner: null, id: ids.eve, part: b3Part(10) },
+  { name: "request", kind: "recovery request", owner: null, id: ids.request, part: b3Part(6) },
+  { name: "other request", kind: "recovery request", owner: null, id: ids.otherRequest, part: b3Part(7) },
+];
+const privateForm = (seed) => Buffer.concat([Buffer.from([FORMAT]), u16(KEM), seed]);
+const keys = keySpecs.map((k, i) => {
+  const pub = publicKeyOf(k.part);
+  const out = { name: k.name, kind: k.kind, id: k.id, seed: hex(k.part.seed), from: k.part.from, publicKey: b64(pub), sha256: hex(sha256(pub)) };
+  if (k.owner && userKeys[k.owner]) {
+    out.privateFormKey = hex(userKeys[k.owner]);
+    out.privateFormType2 = type2(userKeys[k.owner], bytes(0xa0 + i, 16), privateForm(k.part.seed));
+  }
+  return out;
+});
+const keyNamed = (name) => {
+  const k = keys.find((x) => x.name === name);
+  if (!k) throw new Error(`no key ${name}`);
+  return k;
+};
+const partNamed = (name) => keySpecs.find((k) => k.name === name).part;
+const pubOf = (name) => Buffer.from(keyNamed(name).publicKey, "base64");
+const keyHash = (name) => sha256(pubOf(name));
+const benKeyHash = keyHash("ben account");
+// Ben's account private form under his user key after his key change: the
+// same seed, under the new user key.
+const benPrivateFormAfter = type2(userKeys.benAfterKeyChange, bytes(0xaf, 16), privateForm(partNamed("ben account").seed));
+
+// The helpers' seal key: a secret of its own, kept outside the data folder,
+// in piece 6's file form; HKDF-SHA256 of it with an empty salt and the label
+// as info, 32 bytes. Sealed values: AES-256-GCM, "v2." and the base64 of the
+// nonce, the ciphertext, and the tag, bound to what they are by their
+// associated data.
+const SEAL_LABEL = "passbundle recovery helper halves v1";
+const sealSecret = Buffer.from(Array.from({ length: 32 }, (_, i) => (0x21 + 5 * i) & 0xff));
+const sealKey = hkdf(sealSecret, Buffer.alloc(0), utf8(SEAL_LABEL), 32);
+const halfAad = (entryId, userId) => utf8(`recovery helper half\u0000entry ${entryId}\u0000user ${userId}`);
+const approvalKeyAad = (entryId, userId) => utf8(`recovery helper approval key\u0000entry ${entryId}\u0000user ${userId}`);
 function sealServer(key, nonce, aad, plaintext) {
   const c = crypto.createCipheriv("aes-256-gcm", key, nonce);
   c.setAAD(aad);
@@ -271,40 +302,94 @@ function openServer(key, aad, sealed) {
   }
 }
 
-// The person's own record of whose key they checked: a type 2 string under
-// their user key of a label, the entry's id, the helper's id, and the SHA-256
-// of the helper's hybrid public key, joined with zero bytes.
-const pinPlaintext = (entryId, helperId, helperKeyHash) =>
-  Buffer.concat([utf8("passbundle helper pin v1"), zero, utf8(entryId), zero, utf8(helperId), zero, helperKeyHash]);
+// What each entry's halves make.
+const HELPER_SALT = utf8("passbundle recovery helper v1");
+const APPROVAL_SALT = utf8("passbundle helper approval v1");
+const idPair = (entryId, userId) => Buffer.concat([utf8(entryId), zero, utf8(userId)]);
+const recoveryKey = (helperHalf, serverHalf, entryId, userId) =>
+  hkdf(Buffer.concat([helperHalf, serverHalf]), HELPER_SALT, idPair(entryId, userId), 64);
+const approvalKey = (helperHalf, entryId, userId) => hkdf(helperHalf, APPROVAL_SALT, idPair(entryId, userId), 32);
 
-// The helper entries.
-const entrySpecs = [
-  { name: "Cleo, named by Ben", id: ids.cleoEntry, kind: "named", helper: "cleo", helperHalf: bytes(0x41, 64), serverHalf: bytes(0x81, 64), nonce: bytes(0xe0, 12), ivs: [bytes(0xa0, 16), bytes(0xb0, 16)] },
-  { name: "Dev, named by Ben", id: ids.devEntry, kind: "named", helper: "dev", helperHalf: bytes(0x51, 64), serverHalf: bytes(0x91, 64), nonce: bytes(0xe1, 12), ivs: [bytes(0xa1, 16), bytes(0xb1, 16)] },
-  { name: "Ana, an owner of Ben's family", id: ids.anaEntry, kind: "family", organization: ids.family, helper: "ana", helperHalf: bytes(0x61, 64), serverHalf: bytes(0xa1, 64), nonce: bytes(0xe2, 12), ivs: [bytes(0xa2, 16), bytes(0xb2, 16)] },
-];
-const entries = entrySpecs.map((e) => {
-  const helperId = keyNamed(e.helper).id;
-  const context = [e.id, ids.ben, helperId];
-  const w = seal({ recipient: e.helper, purpose: 7, context, key: e.helperHalf });
-  const opened = open(w.text, e.helper, 7, context);
+// The pins. The person's pin of a helper: a type 2 string under the person's
+// user key of a label, the entry's id, the helper's id and email, and the
+// SHA-256 of the helper's helper key. The helper's pin of the person: under
+// the helper's user key, a label, the entry's id, the person's id and email,
+// and the SHA-256 of the person's account hybrid key. Fields joined with a
+// zero byte; emails in lowercase.
+const personPinText = (entryId, helperId, helperEmail, helperKeyHash) =>
+  Buffer.concat([utf8("passbundle helper pin v1"), zero, utf8(entryId), zero, utf8(helperId), zero, utf8(helperEmail), zero, helperKeyHash]);
+const helperPinText = (entryId, personId, personEmail, personKeyHash) =>
+  Buffer.concat([utf8("passbundle helped pin v1"), zero, utf8(entryId), zero, utf8(personId), zero, utf8(personEmail), zero, personKeyHash]);
+
+// The bound comparisons. Whoever's key is checked (the "shower") commits to
+// it and a 32-byte nonce first; the other device (the "typer") stores the
+// commitment, then sends a nonce of its own; the shower opens its nonce only
+// after it holds the typer's; both work out six digits from everything, and
+// the typer's person types what the shower's screen says.
+const NUMBER_LABEL = utf8("passbundle helper number v1");
+const CONFIRM_LABEL = utf8("passbundle helper confirm v1");
+const sixDigits = (h) => String(h.readBigUInt64BE(0) % 1000000n).padStart(6, "0");
+// Approving a request: the asking device shows, the helper's device types.
+const approvalCommitment = (requestId, round, requestKeyHash, askerNonce) =>
+  sha256(Buffer.concat([NUMBER_LABEL, zero, utf8("commit"), zero, utf8(requestId), zero, Buffer.from([round]), requestKeyHash, askerNonce]));
+const approvalHash = (v) =>
+  sha256(
+    Buffer.concat([
+      NUMBER_LABEL, zero, utf8("number"), zero, utf8(v.requestId), zero, utf8(v.entryId), zero, utf8(v.personId), zero, utf8(v.helperId), zero,
+      Buffer.from([v.round]), H(v.requestKeySha256), H(v.personKeySha256), Buffer.from(v.askerNonce, "base64"), Buffer.from(v.helperNonce, "base64"),
+    ]),
+  );
+// Confirming a helper: the helper's device shows, the person's device types.
+const confirmCommitment = (entryId, round, helperKeyHash, helperNonce) =>
+  sha256(Buffer.concat([CONFIRM_LABEL, zero, utf8("commit"), zero, utf8(entryId), zero, Buffer.from([round]), helperKeyHash, helperNonce]));
+const confirmHash = (v) =>
+  sha256(
+    Buffer.concat([
+      CONFIRM_LABEL, zero, utf8("number"), zero, utf8(v.entryId), zero, utf8(v.personId), zero, utf8(v.personEmail), zero, utf8(v.helperId), zero,
+      utf8(v.helperEmail), zero, Buffer.from([v.round]), H(v.helperKeySha256), H(v.personKeySha256), Buffer.from(v.helperNonce, "base64"),
+      Buffer.from(v.personNonce, "base64"),
+    ]),
+  );
+// An approval's MAC, under the approval key, over the request, the entry,
+// the round, and the number's hash.
+const APPROVAL_LABEL = utf8("passbundle helper approval v1");
+const approvalMac = (key, requestId, entryId, round, numberHash) =>
+  hmac256(key, Buffer.concat([APPROVAL_LABEL, zero, utf8(requestId), zero, utf8(entryId), zero, Buffer.from([round]), numberHash]));
+
+// The entries: Cleo and Dev, named by Ben; Ana, an owner of Ben's family.
+const helperKeyOf = { cleo: "cleo helper", dev: "dev helper", ana: "ana helper" };
+function makeEntry(e) {
+  const helperKey = e.helperKey ?? helperKeyOf[e.helper];
+  const helperId = ids[e.helper];
+  const personKeyHash = hex(benKeyHash);
+  const context = [e.id, ids.ben, helperId, personKeyHash];
+  const w = seal({ recipient: helperKey, purpose: 7, context, key: e.helperHalf });
+  const opened = open(w.text, helperKey, 7, context);
   if (!opened.key || !opened.key.equals(e.helperHalf)) throw new Error(`${e.name}: the helper's half doesn't open`);
   const k = recoveryKey(e.helperHalf, e.serverHalf, e.id, ids.ben);
-  const keyWrap = type2(k, e.ivs[0], userKeys.ben);
-  if (!openType2(keyWrap, k).equals(userKeys.ben)) throw new Error(`${e.name}: the key wrap doesn't open`);
-  const sealedServerHalf = sealServer(serverKey, e.nonce, serverAad(e.id, ids.ben), e.serverHalf);
-  if (!openServer(serverKey, serverAad(e.id, ids.ben), sealedServerHalf).equals(e.serverHalf)) throw new Error("the server's half");
-  const helperKeyHash = sha256(pubOf(e.helper));
-  const pin = type2(userKeys.ben, e.ivs[1], pinPlaintext(e.id, helperId, helperKeyHash));
+  const keyWrap = type2(k, e.iv, e.userKey);
+  if (!openType2(keyWrap, k).equals(e.userKey)) throw new Error(`${e.name}: the key wrap doesn't open`);
+  const ak = approvalKey(e.helperHalf, e.id, ids.ben);
+  const sealedHalf = sealServer(sealKey, e.nonce, halfAad(e.id, ids.ben), e.serverHalf);
+  const sealedApprovalKey = sealServer(sealKey, bytes(e.nonce[0] + 0x10, 12), approvalKeyAad(e.id, ids.ben), ak);
+  if (!openServer(sealKey, halfAad(e.id, ids.ben), sealedHalf).equals(e.serverHalf)) throw new Error("the sealed half");
+  const pp = personPinText(e.id, helperId, emails[e.helper], keyHash(helperKey));
+  const hp = helperPinText(e.id, ids.ben, emails.ben, benKeyHash);
   return {
     name: e.name,
     id: e.id,
     kind: e.kind,
     organization: e.organization ?? null,
-    userId: ids.ben,
-    userKey: hex(userKeys.ben),
+    personId: ids.ben,
+    personEmail: emails.ben,
+    personKeySha256: personKeyHash,
+    userKey: hex(e.userKey),
     helper: e.helper,
     helperId,
+    helperEmail: emails[e.helper],
+    helperKey,
+    helperKeySha256: hex(keyHash(helperKey)),
+    helperUserKey: hex(userKeys[e.helper]),
     helperHalf: hex(e.helperHalf),
     helperHalfWrap: {
       purpose: 7,
@@ -316,88 +401,141 @@ const entries = entrySpecs.map((e) => {
       wrap: w.text,
     },
     serverHalf: hex(e.serverHalf),
-    serverHalfSealed: { nonce: hex(e.nonce), aad: hex(serverAad(e.id, ids.ben)), sealed: sealedServerHalf },
+    serverHalfSealed: { nonce: hex(e.nonce), aad: hex(halfAad(e.id, ids.ben)), sealed: sealedHalf },
+    approvalKey: hex(ak),
+    approvalKeySealed: { nonce: hex(bytes(e.nonce[0] + 0x10, 12)), aad: hex(approvalKeyAad(e.id, ids.ben)), sealed: sealedApprovalKey },
     recoveryKey: hex(k),
-    keyWrapIv: hex(e.ivs[0]),
+    keyWrapIv: hex(e.iv),
     keyWrap,
-    pin: { iv: hex(e.ivs[1]), plaintext: hex(pinPlaintext(e.id, helperId, helperKeyHash)), sealed: pin },
+    personPin: { iv: hex(e.pinIvs[0]), plaintext: hex(pp), sealed: type2(e.userKey, e.pinIvs[0], pp) },
+    helperPin: { iv: hex(e.pinIvs[1]), plaintext: hex(hp), sealed: type2(userKeys[e.helper], e.pinIvs[1], hp) },
   };
-});
+}
+const entrySpecs = [
+  { name: "Cleo, named by Ben", id: ids.cleoEntry, kind: "named", helper: "cleo", userKey: userKeys.ben, helperHalf: bytes(0x41, 64), serverHalf: bytes(0x81, 64), nonce: bytes(0xe0, 12), iv: bytes(0xb0, 16), pinIvs: [bytes(0xc0, 16), bytes(0xd0, 16)] },
+  { name: "Dev, named by Ben", id: ids.devEntry, kind: "named", helper: "dev", userKey: userKeys.ben, helperHalf: bytes(0x51, 64), serverHalf: bytes(0x91, 64), nonce: bytes(0xe1, 12), iv: bytes(0xb1, 16), pinIvs: [bytes(0xc1, 16), bytes(0xd1, 16)] },
+  { name: "Ana, an owner of Ben's family", id: ids.anaEntry, kind: "family", organization: ids.family, helper: "ana", userKey: userKeys.ben, helperHalf: bytes(0x61, 64), serverHalf: bytes(0xa1, 64), nonce: bytes(0xe2, 12), iv: bytes(0xb2, 16), pinIvs: [bytes(0xc2, 16), bytes(0xd2, 16)] },
+];
+const entries = entrySpecs.map(makeEntry);
 const entryNamed = (name) => entries.find((e) => e.name === name);
 const cleoEntry = entryNamed("Cleo, named by Ben");
+const devEntry = entryNamed("Dev, named by Ben");
 
-// The number. The asking device commits to its request key and a nonce of
-// its own; the helper's device answers with a nonce of its own; the asking
-// device then shows its nonce, and both work out the number from all of it.
-const NUMBER_LABEL = utf8("passbundle helper number v1");
-const commitment = (requestId, round, requestKeyHash, askerNonce) =>
-  sha256(Buffer.concat([NUMBER_LABEL, zero, utf8("commit"), zero, utf8(requestId), zero, Buffer.from([round]), requestKeyHash, askerNonce]));
-function number(requestId, helperId, round, requestKeyHash, askerNonce, helperNonce) {
-  const h = sha256(
-    Buffer.concat([NUMBER_LABEL, zero, utf8("number"), zero, utf8(requestId), zero, utf8(helperId), zero, Buffer.from([round]), requestKeyHash, askerNonce, helperNonce]),
-  );
-  return { hash: h, number: String(10n + (h.readBigUInt64BE(0) % 90n)) };
-}
-const numberSpecs = [
-  { name: "Ben asks, Cleo opens it (round 1)", request: ids.request, requestKey: "request", helper: "cleo", round: 1, askerNonce: bytes(0x11, 32), helperNonce: bytes(0x33, 32) },
-  { name: "Ben asks again in the same request after a wrong number (round 2)", request: ids.request, requestKey: "request", helper: "cleo", round: 2, askerNonce: bytes(0x12, 32), helperNonce: bytes(0x34, 32) },
-  { name: "Ben's other request, Dev opens it", request: ids.otherRequest, requestKey: "other request", helper: "dev", round: 1, askerNonce: bytes(0x13, 32), helperNonce: bytes(0x35, 32) },
+// Confirming Cleo as Ben's helper: Cleo's device shows the number.
+const confirmBase = {
+  entryId: ids.cleoEntry,
+  personId: ids.ben,
+  personEmail: emails.ben,
+  personKeySha256: hex(benKeyHash),
+  helperId: ids.cleo,
+  helperEmail: emails.cleo,
+  helperKeySha256: hex(keyHash("cleo helper")),
+  round: 1,
+  helperNonce: b64(bytes(0x15, 32)),
+  personNonce: b64(bytes(0x25, 32)),
+};
+const withConfirm = (v) => {
+  const h = confirmHash(v);
+  return { ...v, commitment: b64(confirmCommitment(v.entryId, v.round, H(v.helperKeySha256), Buffer.from(v.helperNonce, "base64"))), hash: hex(h), number: sixDigits(h) };
+};
+const confirms = [
+  { name: "Ben confirms Cleo", ...withConfirm(confirmBase) },
+  { name: "Ben checks Cleo's new helper key", ...withConfirm({ ...confirmBase, helperKeySha256: hex(keyHash("cleo new helper")), helperNonce: b64(bytes(0x16, 32)), personNonce: b64(bytes(0x26, 32)) }) },
 ];
-const numbers = numberSpecs.map((s) => {
-  const keyHash = sha256(pubOf(s.requestKey));
-  const c = commitment(s.request, s.round, keyHash, s.askerNonce);
-  const n = number(s.request, keyNamed(s.helper).id, s.round, keyHash, s.askerNonce, s.helperNonce);
-  return {
-    name: s.name,
-    requestId: s.request,
-    requestKey: s.requestKey,
-    requestKeySha256: hex(keyHash),
-    helper: s.helper,
-    helperId: keyNamed(s.helper).id,
-    round: s.round,
-    askerNonce: b64(s.askerNonce),
-    commitment: b64(c),
-    helperNonce: b64(s.helperNonce),
-    hash: hex(n.hash),
-    number: n.number,
-  };
+const confirmDiffers = [
+  { name: "a helper key the server swapped in (Eve's)", field: "helperKeySha256", value: hex(keyHash("eve")) },
+  { name: "the person's key as the server told Cleo's device (Carl's)", field: "personKeySha256", value: hex(keyHash("carl account")) },
+  { name: "another person's email", field: "personEmail", value: emails.carl },
+  { name: "another helper's email", field: "helperEmail", value: emails.dev },
+  { name: "another entry", field: "entryId", value: ids.devEntry },
+  { name: "another person", field: "personId", value: ids.carl },
+  { name: "another helper nonce", field: "helperNonce", value: b64(bytes(0x17, 32)) },
+  { name: "another person nonce", field: "personNonce", value: b64(bytes(0x27, 32)) },
+  { name: "round 2", field: "round", value: 2 },
+].map((d) => {
+  const v = { ...confirmBase, [d.field]: d.value };
+  const n = sixDigits(confirmHash(v));
+  if (n === confirms[0].number) throw new Error(`${d.name}: the same number`);
+  return { ...d, number: n };
 });
-const n1 = numbers[0];
-// What the helper's device refuses, or where its number differs, each from
-// the first: a commitment that doesn't match what's shown, and numbers made
-// from anything else. "A key the server swapped in" is Eve's key with the
-// same nonces: its number differs from the one on Ben's screen, so Cleo's
-// device refuses when Cleo types what Ben reads.
-const nk = H(n1.requestKeySha256);
-const nA = Buffer.from(n1.askerNonce, "base64");
-const nH = Buffer.from(n1.helperNonce, "base64");
-const numberRefusals = [
-  { name: "another nonce shown than the one committed to", why: "commitment", commitment: n1.commitment, requestId: ids.request, round: 1, requestKeySha256: n1.requestKeySha256, askerNonce: b64(bytes(0x14, 32)) },
-  { name: "another request key than the one committed to", why: "commitment", commitment: n1.commitment, requestId: ids.request, round: 1, requestKeySha256: hex(sha256(pubOf("eve"))), askerNonce: n1.askerNonce },
-  { name: "the commitment for round 1 shown in round 2", why: "commitment", commitment: n1.commitment, requestId: ids.request, round: 2, requestKeySha256: n1.requestKeySha256, askerNonce: n1.askerNonce },
-  { name: "the commitment for another request", why: "commitment", commitment: n1.commitment, requestId: ids.otherRequest, round: 1, requestKeySha256: n1.requestKeySha256, askerNonce: n1.askerNonce },
+
+// Ben asks, and Cleo's device approves: the asking device shows the number.
+const approvalBase = {
+  requestId: ids.request,
+  requestKey: "request",
+  requestKeySha256: hex(keyHash("request")),
+  entryId: ids.cleoEntry,
+  personId: ids.ben,
+  personKeySha256: hex(benKeyHash),
+  helperId: ids.cleo,
+  round: 1,
+  askerNonce: b64(bytes(0x11, 32)),
+  helperNonce: b64(bytes(0x33, 32)),
+};
+const withApproval = (v, entry) => {
+  const h = approvalHash(v);
+  const mac = approvalMac(H(entry.approvalKey), v.requestId, v.entryId, v.round, h);
+  return {
+    ...v,
+    commitment: b64(approvalCommitment(v.requestId, v.round, H(v.requestKeySha256), Buffer.from(v.askerNonce, "base64"))),
+    hash: hex(h),
+    number: sixDigits(h),
+    approvalMac: b64(mac),
+  };
+};
+const approvals = [
+  { name: "Ben asks, Cleo approves (round 1)", ...withApproval(approvalBase, cleoEntry) },
+  { name: "Ben asks again in round 2 after round 1 timed out", ...withApproval({ ...approvalBase, round: 2, askerNonce: b64(bytes(0x12, 32)), helperNonce: b64(bytes(0x34, 32)) }, cleoEntry) },
+  { name: "Ben's other request, Dev approves", ...withApproval({ ...approvalBase, requestId: ids.otherRequest, requestKey: "other request", requestKeySha256: hex(keyHash("other request")), entryId: ids.devEntry, helperId: ids.dev, askerNonce: b64(bytes(0x13, 32)), helperNonce: b64(bytes(0x35, 32)) }, devEntry) },
+];
+const a1 = approvals[0];
+// Each changes one input from the first; its number differs. "A request
+// key the server swapped in" is how a hacked server would take the helper's
+// half: the number on Ben's screen isn't the one Cleo's device works out.
+const approvalDiffers = [
+  { name: "a request key the server swapped in (Eve's)", field: "requestKeySha256", value: hex(keyHash("eve")) },
+  { name: "another entry (Carl's, relabeled as Ben's)", field: "entryId", value: ids.carlEntry },
+  { name: "another person", field: "personId", value: ids.carl },
+  { name: "another person's key", field: "personKeySha256", value: hex(keyHash("carl account")) },
+  { name: "another helper", field: "helperId", value: ids.dev },
+  { name: "another request", field: "requestId", value: ids.otherRequest },
+  { name: "another asker nonce", field: "askerNonce", value: b64(bytes(0x14, 32)) },
+  { name: "another helper nonce", field: "helperNonce", value: b64(bytes(0x36, 32)) },
+  { name: "round 2", field: "round", value: 2 },
+].map((d) => {
+  const v = { ...approvalBase, [d.field]: d.value };
+  const n = sixDigits(approvalHash(v));
+  if (n === a1.number) throw new Error(`${d.name}: the same number`);
+  return { ...d, number: n };
+});
+// Commitments that mustn't check, each against the first approval's.
+const commitmentRefusals = [
+  { name: "another nonce shown than the one committed to", requestId: ids.request, round: 1, requestKeySha256: a1.requestKeySha256, askerNonce: b64(bytes(0x14, 32)) },
+  { name: "another request key than the one committed to", requestId: ids.request, round: 1, requestKeySha256: hex(keyHash("eve")), askerNonce: a1.askerNonce },
+  { name: "round 1's commitment shown in round 2", requestId: ids.request, round: 2, requestKeySha256: a1.requestKeySha256, askerNonce: a1.askerNonce },
+  { name: "the commitment for another request", requestId: ids.otherRequest, round: 1, requestKeySha256: a1.requestKeySha256, askerNonce: a1.askerNonce },
 ].map((r) => {
-  if (b64(commitment(r.requestId, r.round, H(r.requestKeySha256), Buffer.from(r.askerNonce, "base64"))) === r.commitment) {
+  if (b64(approvalCommitment(r.requestId, r.round, H(r.requestKeySha256), Buffer.from(r.askerNonce, "base64"))) === a1.commitment) {
     throw new Error(`${r.name}: the commitment matches`);
   }
+  return { ...r, commitment: a1.commitment };
+});
+// Approval MACs the server must refuse.
+const macRefusals = [
+  { name: "round 1's MAC for round 2", mac: a1.approvalMac, requestId: ids.request, entryId: ids.cleoEntry, round: 2, hash: approvals[1].hash, approvalKey: cleoEntry.approvalKey },
+  { name: "the MAC for another request", mac: a1.approvalMac, requestId: ids.otherRequest, entryId: ids.cleoEntry, round: 1, hash: a1.hash, approvalKey: cleoEntry.approvalKey },
+  { name: "Cleo's MAC checked under Dev's entry", mac: a1.approvalMac, requestId: ids.request, entryId: ids.devEntry, round: 1, hash: a1.hash, approvalKey: devEntry.approvalKey },
+  { name: "a MAC made without the helper's half (a stolen session's guess)", mac: b64(hmac256(bytes(0x99, 32), Buffer.from("x"))), requestId: ids.request, entryId: ids.cleoEntry, round: 1, hash: a1.hash, approvalKey: cleoEntry.approvalKey },
+  { name: "the MAC under the server's half instead", mac: b64(approvalMac(approvalKey(H(cleoEntry.serverHalf), ids.cleoEntry, ids.ben), ids.request, ids.cleoEntry, 1, H(a1.hash))), requestId: ids.request, entryId: ids.cleoEntry, round: 1, hash: a1.hash, approvalKey: cleoEntry.approvalKey },
+].map((r) => {
+  if (b64(approvalMac(H(r.approvalKey), r.requestId, r.entryId, r.round, H(r.hash))) === r.mac) throw new Error(`${r.name} matches`);
   return r;
 });
-const numberDiffers = [
-  { name: "a key the server swapped in (Eve's)", requestId: ids.request, helperId: ids.cleo, round: 1, requestKeySha256: hex(sha256(pubOf("eve"))), askerNonce: n1.askerNonce, helperNonce: n1.helperNonce },
-  { name: "another helper (Dev) with the same nonces", requestId: ids.request, helperId: ids.dev, round: 1, requestKeySha256: n1.requestKeySha256, askerNonce: n1.askerNonce, helperNonce: n1.helperNonce },
-  { name: "another helper nonce", requestId: ids.request, helperId: ids.cleo, round: 1, requestKeySha256: n1.requestKeySha256, askerNonce: n1.askerNonce, helperNonce: b64(bytes(0x36, 32)) },
-  { name: "round 2 with round 1's nonces", requestId: ids.request, helperId: ids.cleo, round: 2, requestKeySha256: n1.requestKeySha256, askerNonce: n1.askerNonce, helperNonce: n1.helperNonce },
-].map((d) => {
-  const n = number(d.requestId, d.helperId, d.round, H(d.requestKeySha256), Buffer.from(d.askerNonce, "base64"), Buffer.from(d.helperNonce, "base64"));
-  if (n.number === n1.number) throw new Error(`${d.name}: the same number; pick other inputs`);
-  return { ...d, number: n.number };
-});
-if (!/^[1-9][0-9]$/.test(n1.number) || nk.length !== 32 || nA.length !== 32 || nH.length !== 32) throw new Error("the number's form");
 
-// The hand-off: Cleo's device, once Cleo typed the right number, opens its
-// half and wraps it to the request's key (purpose 8).
-const handOffContext = [ids.request, ids.ben, ids.cleo];
-const handOffWrap = seal({ recipient: "request", purpose: 8, context: handOffContext, key: Buffer.from(cleoEntry.helperHalf, "hex") });
+// The hand-off: Cleo's device opens its half and wraps it to the request's
+// key (purpose 8), bound to the request, the entry, Ben, Cleo, and Ben's key.
+const handOffContext = [ids.request, ids.cleoEntry, ids.ben, ids.cleo, hex(benKeyHash)];
+const handOffWrap = seal({ recipient: "request", purpose: 8, context: handOffContext, key: H(cleoEntry.helperHalf) });
 const handOff = {
   name: "Cleo's half for Ben's request",
   entry: cleoEntry.name,
@@ -412,14 +550,15 @@ const handOff = {
   wrap: handOffWrap.text,
 };
 
-// The asking device, after the wait: the hand-off, the server's half, and
-// the key wrap give the user key; its proof matches the account's.
+// The asking device after the wait: the hand-off, the server's half, and the
+// key wrap give the user key, which must open an account private form whose
+// public key has the hash the number bound.
 const handOffOpened = open(handOff.wrap, "request", 8, handOffContext);
 if (!handOffOpened.key || !handOffOpened.key.equals(H(cleoEntry.helperHalf))) throw new Error("the hand-off doesn't open");
 const k = recoveryKey(handOffOpened.key, H(cleoEntry.serverHalf), cleoEntry.id, ids.ben);
 const recovered = openType2(cleoEntry.keyWrap, k);
 if (!recovered.equals(userKeys.ben)) throw new Error("the user key");
-const userKeyProof = hkdf(userKeys.ben, utf8("passbundle user key proof v1"), utf8(ids.ben), 32);
+const benPrivateForm = keyNamed("ben account").privateFormType2;
 const recovery = {
   name: "Ben's request, approved by Cleo",
   requestId: ids.request,
@@ -427,98 +566,345 @@ const recovery = {
   serverHalf: cleoEntry.serverHalf,
   keyWrap: cleoEntry.keyWrap,
   entryId: cleoEntry.id,
-  userId: ids.ben,
+  personId: ids.ben,
   recoveryKey: hex(k),
   userKey: hex(recovered),
-  userKeyProofHash: b64(sha256(userKeyProof)),
+  accountPrivateForm: benPrivateForm,
+  boundPersonKeySha256: hex(benKeyHash),
 };
-// Neither half opens anything alone, nor with the other's place swapped.
-const halvesAlone = [
-  { name: "the helper's half twice", helperHalf: cleoEntry.helperHalf, serverHalf: cleoEntry.helperHalf },
-  { name: "the server's half twice", helperHalf: cleoEntry.serverHalf, serverHalf: cleoEntry.serverHalf },
-  { name: "the halves swapped", helperHalf: cleoEntry.serverHalf, serverHalf: cleoEntry.helperHalf },
-  { name: "Dev's server half with Cleo's helper half", helperHalf: cleoEntry.helperHalf, serverHalf: entryNamed("Dev, named by Ben").serverHalf },
-  { name: "the right halves under Dev's entry id", helperHalf: cleoEntry.helperHalf, serverHalf: cleoEntry.serverHalf, entryId: ids.devEntry },
+// A server that made up the account's keys: a user key of its own opening a
+// private form of its own (Eve's seed), whose hash isn't the one bound.
+const fakeUserKey = bytes(0x99, 64);
+const fakeRecovery = {
+  name: "keys a hacked server made up",
+  userKey: hex(fakeUserKey),
+  accountPrivateForm: type2(fakeUserKey, bytes(0xae, 16), privateForm(partNamed("eve").seed)),
+  boundPersonKeySha256: hex(benKeyHash),
+  refusedAt: "key hash",
+};
+
+// The key wrap refused under keys from the wrong halves or the wrong ids.
+const halvesRefused = [
+  { name: "the halves in the wrong order", helperHalf: cleoEntry.serverHalf, serverHalf: cleoEntry.helperHalf, entryId: ids.cleoEntry, personId: ids.ben },
+  { name: "Dev's server half with Cleo's helper half", helperHalf: cleoEntry.helperHalf, serverHalf: devEntry.serverHalf, entryId: ids.cleoEntry, personId: ids.ben },
+  { name: "the right halves under Dev's entry id", helperHalf: cleoEntry.helperHalf, serverHalf: cleoEntry.serverHalf, entryId: ids.devEntry, personId: ids.ben },
+  { name: "the right halves for another person", helperHalf: cleoEntry.helperHalf, serverHalf: cleoEntry.serverHalf, entryId: ids.cleoEntry, personId: ids.carl },
 ].map((r) => {
-  const key = recoveryKey(H(r.helperHalf), H(r.serverHalf), r.entryId ?? cleoEntry.id, ids.ben);
-  if (openType2(cleoEntry.keyWrap, key)) throw new Error(`${r.name} opens`);
-  return { ...r, entryId: r.entryId ?? cleoEntry.id, keyWrap: cleoEntry.keyWrap, refusedAt: "mac" };
+  if (openType2(cleoEntry.keyWrap, recoveryKey(H(r.helperHalf), H(r.serverHalf), r.entryId, r.personId))) throw new Error(`${r.name} opens`);
+  return { ...r, keyWrap: cleoEntry.keyWrap, refusedAt: "mac" };
 });
 
-// The server's half, refused when anything it's bound to changes.
-const devEntry = entryNamed("Dev, named by Ben");
+// Sealed values refused when anything they're bound to changes.
 const changedSealed = (() => {
   const raw = Buffer.from(cleoEntry.serverHalfSealed.sealed.slice(3), "base64");
   raw[20] ^= 0x01;
   return `v2.${b64(raw)}`;
 })();
-const otherSecretKey = hkdf(Buffer.alloc(32, 0x11), Buffer.alloc(0), utf8(SERVER_LABEL), 32);
-const serverHalfRefusals = [
-  { name: "Cleo's entry's half read as Dev's entry", sealed: cleoEntry.serverHalfSealed.sealed, entryId: ids.devEntry, userId: ids.ben, secret: "the server's" },
-  { name: "read for another person", sealed: cleoEntry.serverHalfSealed.sealed, entryId: ids.cleoEntry, userId: ids.ana, secret: "the server's" },
-  { name: "a changed byte", sealed: changedSealed, entryId: ids.cleoEntry, userId: ids.ben, secret: "the server's" },
-  { name: "the v1 prefix", sealed: `v1.${cleoEntry.serverHalfSealed.sealed.slice(3)}`, entryId: ids.cleoEntry, userId: ids.ben, secret: "the server's" },
-  { name: "another server's secret", sealed: cleoEntry.serverHalfSealed.sealed, entryId: ids.cleoEntry, userId: ids.ben, secret: "another" },
+const sealRefusals = [
+  { name: "Cleo's entry's half read as Dev's entry", sealed: cleoEntry.serverHalfSealed.sealed, kind: "half", entryId: ids.devEntry, userId: ids.ben, secret: "this server's" },
+  { name: "read for another person", sealed: cleoEntry.serverHalfSealed.sealed, kind: "half", entryId: ids.cleoEntry, userId: ids.carl, secret: "this server's" },
+  { name: "a changed byte", sealed: changedSealed, kind: "half", entryId: ids.cleoEntry, userId: ids.ben, secret: "this server's" },
+  { name: "the v1 prefix", sealed: `v1.${cleoEntry.serverHalfSealed.sealed.slice(3)}`, kind: "half", entryId: ids.cleoEntry, userId: ids.ben, secret: "this server's" },
+  { name: "another seal key", sealed: cleoEntry.serverHalfSealed.sealed, kind: "half", entryId: ids.cleoEntry, userId: ids.ben, secret: "another" },
+  { name: "the approval key read as a half", sealed: cleoEntry.approvalKeySealed.sealed, kind: "half", entryId: ids.cleoEntry, userId: ids.ben, secret: "this server's" },
+  { name: "the half read as an approval key", sealed: cleoEntry.serverHalfSealed.sealed, kind: "approval key", entryId: ids.cleoEntry, userId: ids.ben, secret: "this server's" },
 ].map((r) => {
-  const key = r.secret === "another" ? otherSecretKey : serverKey;
-  if (openServer(key, serverAad(r.entryId, r.userId), r.sealed)) throw new Error(`${r.name} opens`);
+  const key = r.secret === "another" ? hkdf(Buffer.alloc(32, 0x11), Buffer.alloc(0), utf8(SEAL_LABEL), 32) : sealKey;
+  const aad = r.kind === "half" ? halfAad(r.entryId, r.userId) : approvalKeyAad(r.entryId, r.userId);
+  if (openServer(key, aad, r.sealed)) throw new Error(`${r.name} opens`);
   return r;
 });
-if (devEntry.serverHalfSealed.sealed === cleoEntry.serverHalfSealed.sealed) throw new Error("two entries, one sealed half");
 
-// A family vouches for its owners' keys: a tag only someone holding the
-// family's key can make, over the owner's id and the SHA-256 of their hybrid
-// public key. Each owner's own device makes theirs; a member's device checks
-// it with the family's key before it wraps a half to that owner.
-const FAMILY_SALT = utf8("passbundle family helpers v1");
-const familyTagKey = (orgKey, orgId) => hkdf(orgKey, FAMILY_SALT, utf8(orgId), 32);
-const familyTag = (orgKey, orgId, ownerId, ownerKeyHash) =>
-  `v1.${b64url(hmac256(familyTagKey(orgKey, orgId), Buffer.concat([utf8("owner"), zero, utf8(orgId), zero, utf8(ownerId), zero, ownerKeyHash])))}`;
-const anaTag = familyTag(familyKey, ids.family, ids.ana, sha256(pubOf("ana")));
-const familyTags = {
-  organizationId: ids.family,
-  organizationKey: hex(familyKey),
-  tagKey: hex(familyTagKey(familyKey, ids.family)),
-  tags: [{ name: "Ana, an owner", ownerId: ids.ana, ownerKey: "ana", ownerKeySha256: hex(sha256(pubOf("ana"))), tag: anaTag }],
-  refusals: [
-    { name: "Ana's tag on Eve's key", tag: anaTag, ownerId: ids.ana, ownerKeySha256: hex(sha256(pubOf("eve"))), organizationId: ids.family, organizationKey: hex(familyKey) },
-    { name: "Ana's tag for Cleo", tag: anaTag, ownerId: ids.cleo, ownerKeySha256: hex(sha256(pubOf("ana"))), organizationId: ids.family, organizationKey: hex(familyKey) },
-    { name: "Ana's tag in another family", tag: anaTag, ownerId: ids.ana, ownerKeySha256: hex(sha256(pubOf("ana"))), organizationId: ids.otherFamily, organizationKey: hex(familyKey) },
-    { name: "a tag made with another family's key", tag: familyTag(bytes(0x16, 64), ids.family, ids.ana, sha256(pubOf("ana"))), ownerId: ids.ana, ownerKeySha256: hex(sha256(pubOf("ana"))), organizationId: ids.family, organizationKey: hex(familyKey) },
-    { name: "no prefix", tag: anaTag.slice(3), ownerId: ids.ana, ownerKeySha256: hex(sha256(pubOf("ana"))), organizationId: ids.family, organizationKey: hex(familyKey) },
-  ],
-};
-for (const r of familyTags.refusals) {
-  if (r.tag === familyTag(H(r.organizationKey), r.organizationId, r.ownerId, H(r.ownerKeySha256))) throw new Error(`${r.name} matches`);
+// Pins that mustn't match what the server says now.
+const pinRefusals = [
+  { name: "Ben's pin of Cleo, against a helper key the server swapped in", pin: "person", entry: cleoEntry.name, entryId: ids.cleoEntry, otherId: ids.cleo, email: emails.cleo, keySha256: hex(keyHash("eve")) },
+  { name: "Ben's pin of Cleo, against another email", pin: "person", entry: cleoEntry.name, entryId: ids.cleoEntry, otherId: ids.cleo, email: emails.dev, keySha256: cleoEntry.helperKeySha256 },
+  { name: "Ben's pin of Cleo, read as Dev's entry", pin: "person", entry: cleoEntry.name, entryId: ids.devEntry, otherId: ids.cleo, email: emails.cleo, keySha256: cleoEntry.helperKeySha256 },
+  { name: "Ben's pin of Cleo, against another helper", pin: "person", entry: cleoEntry.name, entryId: ids.cleoEntry, otherId: ids.dev, email: emails.cleo, keySha256: cleoEntry.helperKeySha256 },
+  { name: "Cleo's pin of Ben, against Carl's key", pin: "helper", entry: cleoEntry.name, entryId: ids.cleoEntry, otherId: ids.ben, email: emails.ben, keySha256: hex(keyHash("carl account")) },
+  { name: "Cleo's pin of Ben, relabeled as Carl", pin: "helper", entry: cleoEntry.name, entryId: ids.cleoEntry, otherId: ids.carl, email: emails.carl, keySha256: hex(benKeyHash) },
+  { name: "Cleo's pin of Ben, read as Carl's entry", pin: "helper", entry: cleoEntry.name, entryId: ids.carlEntry, otherId: ids.ben, email: emails.ben, keySha256: hex(benKeyHash) },
+  { name: "Cleo's pin of Ben, against another email", pin: "helper", entry: cleoEntry.name, entryId: ids.cleoEntry, otherId: ids.ben, email: emails.carl, keySha256: hex(benKeyHash) },
+];
+for (const r of pinRefusals) {
+  const e = entryNamed(r.entry);
+  const want = r.pin === "person" ? personPinText(r.entryId, r.otherId, r.email, H(r.keySha256)) : helperPinText(r.entryId, r.otherId, r.email, H(r.keySha256));
+  const got = r.pin === "person" ? e.personPin.plaintext : e.helperPin.plaintext;
+  if (hex(want) === got) throw new Error(`${r.name} matches`);
 }
 
-// Wraps opening must refuse, as hybrid-wrap-v1.json names where: the stages
-// piece 1 pins already aren't repeated; these are the new purposes'.
+// Ben's key change: new halves for Cleo, wrapped to her pinned helper key,
+// a key wrap of his new user key, and a new pin under it; the old values
+// open none of it.
+const afterKeyChange = makeEntry({ ...entrySpecs[0], name: "Cleo, after Ben's key change", userKey: userKeys.benAfterKeyChange, helperHalf: bytes(0x45, 64), serverHalf: bytes(0x85, 64), nonce: bytes(0xe3, 12), iv: bytes(0xb3, 16), pinIvs: [bytes(0xc3, 16), bytes(0xd3, 16)] });
+const keyChangeRefusals = [
+  { name: "the old halves on the new key wrap", helperHalf: cleoEntry.helperHalf, serverHalf: cleoEntry.serverHalf, keyWrap: afterKeyChange.keyWrap },
+  { name: "the new halves on the old key wrap", helperHalf: afterKeyChange.helperHalf, serverHalf: afterKeyChange.serverHalf, keyWrap: cleoEntry.keyWrap },
+].map((r) => {
+  if (openType2(r.keyWrap, recoveryKey(H(r.helperHalf), H(r.serverHalf), ids.cleoEntry, ids.ben))) throw new Error(`${r.name} opens`);
+  return { ...r, entryId: ids.cleoEntry, personId: ids.ben, refusedAt: "mac" };
+});
+const keyChange = {
+  newUserKey: hex(userKeys.benAfterKeyChange),
+  accountPrivateForm: benPrivateFormAfter,
+  entry: afterKeyChange,
+  refusals: keyChangeRefusals,
+};
+// Cleo replaces her helper key: once Ben checked the new one (the second
+// confirm above), his device makes new halves for it.
+const afterReplace = makeEntry({ ...entrySpecs[0], name: "Cleo, after she replaced her helper key", helperKey: "cleo new helper", helperHalf: bytes(0x47, 64), serverHalf: bytes(0x87, 64), nonce: bytes(0xe4, 12), iv: bytes(0xb4, 16), pinIvs: [bytes(0xc4, 16), bytes(0xd4, 16)] });
+
+// The order each device keeps. The typer (the helper's device when
+// approving, the person's when confirming) stores the commitment before it
+// makes its nonce, takes one commitment per round, only the next round, and
+// no round above 3, opens only the current round's reveal, and ends
+// everything at a wrong number. The shower (the asking device, or the
+// helper's when confirming) shows its nonce only once it holds the typer's,
+// once a round, and takes one typer nonce a round.
+function runTyper(c) {
+  const st = { last: 0, stored: {}, revealed: {}, typed: {}, ended: false };
+  return c.events.map((ev) => {
+    let result;
+    if (st.ended) result = "ended";
+    else if (ev.type === "commit") {
+      if (st.stored[ev.round]) result = "second commitment";
+      else if (ev.round > 3) result = "above 3";
+      else if (ev.round !== st.last + 1) result = "not next";
+      else {
+        st.stored[ev.round] = { keySha256: ev.keySha256, commitment: ev.commitment };
+        st.last = ev.round;
+        result = "ok";
+      }
+    } else if (ev.type === "reveal") {
+      const s = st.stored[ev.round];
+      if (ev.round !== st.last || !s) result = "not current";
+      else if (st.revealed[ev.round]) result = "already revealed";
+      else {
+        const nonce = Buffer.from(ev.nonce, "base64");
+        const want = c.protocol === "approval" ? approvalCommitment(c.id, ev.round, H(s.keySha256), nonce) : confirmCommitment(c.id, ev.round, H(s.keySha256), nonce);
+        if (b64(want) !== s.commitment) {
+          st.ended = true;
+          result = "commitment";
+        } else {
+          st.revealed[ev.round] = true;
+          result = "ok";
+        }
+      }
+    } else if (ev.type === "typed") {
+      if (ev.round !== st.last || !st.revealed[ev.round]) result = "not current";
+      else if (st.typed[ev.round]) result = "already typed";
+      else {
+        st.typed[ev.round] = true;
+        if (ev.match) result = "ok";
+        else {
+          st.ended = true;
+          result = "mismatch";
+        }
+      }
+    } else throw new Error(`no event ${ev.type}`);
+    if (result !== ev.expect) throw new Error(`${c.name}: ${JSON.stringify(ev)} gave ${result}`);
+    return ev;
+  });
+}
+function runShower(c) {
+  const st = { last: 0, nonces: {}, revealed: {} };
+  return c.events.map((ev) => {
+    let result;
+    if (ev.type === "commit") {
+      if (ev.round > 3) result = "above 3";
+      else if (ev.round !== st.last + 1) result = "not next";
+      else {
+        st.last = ev.round;
+        result = "ok";
+      }
+    } else if (ev.type === "typerNonce") {
+      if (ev.round !== st.last) result = "not current";
+      else if (st.nonces[ev.round] && st.nonces[ev.round] !== ev.nonce) result = "second nonce";
+      else {
+        st.nonces[ev.round] = ev.nonce;
+        result = "ok";
+      }
+    } else if (ev.type === "reveal") {
+      if (ev.round !== st.last) result = "not current";
+      else if (!st.nonces[ev.round]) result = "no nonce";
+      else if (st.revealed[ev.round]) result = "already revealed";
+      else {
+        st.revealed[ev.round] = true;
+        result = "ok";
+      }
+    } else throw new Error(`no event ${ev.type}`);
+    if (result !== ev.expect) throw new Error(`${c.name}: ${JSON.stringify(ev)} gave ${result}`);
+    return ev;
+  });
+}
+const rk = a1.requestKeySha256;
+const commitFor = (round, nonce) => b64(approvalCommitment(ids.request, round, H(rk), nonce));
+const n = (x) => b64(bytes(x, 32));
+const typerCases = [
+  {
+    name: "three rounds, each revealed and its number typed in turn",
+    events: [
+      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
+      { type: "reveal", round: 1, nonce: n(0x11), expect: "ok" },
+      { type: "commit", round: 2, keySha256: rk, commitment: commitFor(2, bytes(0x12, 32)), expect: "ok" },
+      { type: "reveal", round: 2, nonce: n(0x12), expect: "ok" },
+      { type: "commit", round: 3, keySha256: rk, commitment: commitFor(3, bytes(0x13, 32)), expect: "ok" },
+      { type: "reveal", round: 3, nonce: n(0x13), expect: "ok" },
+      { type: "typed", round: 3, match: true, expect: "ok" },
+    ],
+  },
+  {
+    name: "a second commitment for round 1, after the nonce was made",
+    events: [
+      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
+      { type: "commit", round: 1, keySha256: hex(keyHash("eve")), commitment: b64(approvalCommitment(ids.request, 1, keyHash("eve"), bytes(0x18, 32))), expect: "second commitment" },
+      { type: "reveal", round: 1, nonce: n(0x18), expect: "commitment" },
+    ],
+  },
+  {
+    name: "round 2 before round 1",
+    events: [{ type: "commit", round: 2, keySha256: rk, commitment: commitFor(2, bytes(0x12, 32)), expect: "not next" }],
+  },
+  {
+    name: "a fourth round",
+    events: [
+      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
+      { type: "commit", round: 2, keySha256: rk, commitment: commitFor(2, bytes(0x12, 32)), expect: "ok" },
+      { type: "commit", round: 3, keySha256: rk, commitment: commitFor(3, bytes(0x13, 32)), expect: "ok" },
+      { type: "commit", round: 4, keySha256: rk, commitment: commitFor(4, bytes(0x14, 32)), expect: "above 3" },
+    ],
+  },
+  {
+    name: "a round skipped",
+    events: [
+      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
+      { type: "commit", round: 3, keySha256: rk, commitment: commitFor(3, bytes(0x13, 32)), expect: "not next" },
+    ],
+  },
+  {
+    name: "a reveal that doesn't match its commitment ends the request",
+    events: [
+      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
+      { type: "reveal", round: 1, nonce: n(0x19), expect: "commitment" },
+      { type: "reveal", round: 1, nonce: n(0x11), expect: "ended" },
+    ],
+  },
+  {
+    name: "a reveal for an earlier round",
+    events: [
+      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
+      { type: "commit", round: 2, keySha256: rk, commitment: commitFor(2, bytes(0x12, 32)), expect: "ok" },
+      { type: "reveal", round: 1, nonce: n(0x11), expect: "not current" },
+    ],
+  },
+  {
+    name: "a number typed before the reveal",
+    events: [
+      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
+      { type: "typed", round: 1, match: true, expect: "not current" },
+    ],
+  },
+  {
+    name: "a wrong number ends the request",
+    events: [
+      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
+      { type: "reveal", round: 1, nonce: n(0x11), expect: "ok" },
+      { type: "typed", round: 1, match: false, expect: "mismatch" },
+      { type: "commit", round: 2, keySha256: rk, commitment: commitFor(2, bytes(0x12, 32)), expect: "ended" },
+      { type: "typed", round: 1, match: true, expect: "ended" },
+    ],
+  },
+  {
+    name: "two numbers typed in one round",
+    events: [
+      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
+      { type: "reveal", round: 1, nonce: n(0x11), expect: "ok" },
+      { type: "typed", round: 1, match: true, expect: "ok" },
+      { type: "typed", round: 1, match: true, expect: "already typed" },
+    ],
+  },
+].map((c) => ({ ...c, role: "typer", protocol: "approval", id: ids.request, events: runTyper({ ...c, protocol: "approval", id: ids.request }) }));
+const confirmCase = {
+  name: "confirming: the person's device as the typer",
+  role: "typer",
+  protocol: "confirm",
+  id: ids.cleoEntry,
+  events: [
+    { type: "commit", round: 1, keySha256: confirmBase.helperKeySha256, commitment: confirms[0].commitment, expect: "ok" },
+    { type: "reveal", round: 1, nonce: confirmBase.helperNonce, expect: "ok" },
+    { type: "typed", round: 1, match: true, expect: "ok" },
+  ],
+};
+confirmCase.events = runTyper(confirmCase);
+const showerCases = [
+  {
+    name: "reveal only after holding the typer's nonce",
+    events: [
+      { type: "commit", round: 1, expect: "ok" },
+      { type: "reveal", round: 1, expect: "no nonce" },
+      { type: "typerNonce", round: 1, nonce: n(0x33), expect: "ok" },
+      { type: "reveal", round: 1, expect: "ok" },
+      { type: "reveal", round: 1, expect: "already revealed" },
+    ],
+  },
+  {
+    name: "a second typer nonce in one round",
+    events: [
+      { type: "commit", round: 1, expect: "ok" },
+      { type: "typerNonce", round: 1, nonce: n(0x33), expect: "ok" },
+      { type: "typerNonce", round: 1, nonce: n(0x33), expect: "ok" },
+      { type: "typerNonce", round: 1, nonce: n(0x37), expect: "second nonce" },
+      { type: "reveal", round: 1, expect: "ok" },
+      { type: "typerNonce", round: 1, nonce: n(0x38), expect: "second nonce" },
+    ],
+  },
+  {
+    name: "rounds one at a time, at most three",
+    events: [
+      { type: "commit", round: 2, expect: "not next" },
+      { type: "commit", round: 1, expect: "ok" },
+      { type: "typerNonce", round: 2, nonce: n(0x33), expect: "not current" },
+      { type: "commit", round: 2, expect: "ok" },
+      { type: "commit", round: 3, expect: "ok" },
+      { type: "commit", round: 4, expect: "above 3" },
+    ],
+  },
+].map((c) => ({ ...c, role: "shower", events: runShower(c) }));
+const order = [...typerCases, confirmCase, ...showerCases];
+
+// Wraps opening must refuse, named as hybrid-wrap-v1.json names where; the
+// stages piece 1 pins already aren't repeated.
 const cleoWrap = cleoEntry.helperHalfWrap.wrap;
 const cleoCtx = cleoEntry.helperHalfWrap.context;
-const legacyForCleo = seal({ recipient: "cleo", purpose: 3, context: ["2c5f8b1e-4a7d-4c0f-93e6-9d2a5c8f1b4a", ids.ben, ids.cleo], key: userKeys.ben });
+const legacyForCleo = seal({ recipient: "cleo helper", purpose: 3, context: ["2c5f8b1e-4a7d-4c0f-93e6-9d2a5c8f1b4a", ids.ben, ids.cleo], key: userKeys.ben });
 const relabeled = (() => {
   const raw = Buffer.from(legacyForCleo.text.slice(4), "base64");
   raw[7] = 7;
   return `pq1.${b64(raw)}`;
 })();
-const sealedAs8 = seal({ recipient: "cleo", purpose: 7, sealPurpose: 8, context: cleoCtx, key: H(cleoEntry.helperHalf) });
+const sealedAs8 = seal({ recipient: "cleo helper", purpose: 7, sealPurpose: 8, context: cleoCtx, key: H(cleoEntry.helperHalf) });
+const withField = (ctx, i, v) => ctx.map((x, j) => (j === i ? v : x));
 const refusals = [
-  { name: "Cleo's half read as a hand-off", wrap: cleoWrap, reader: "cleo", purpose: 8, context: cleoCtx, refusedAt: "purpose" },
+  { name: "Cleo's half read as a hand-off", wrap: cleoWrap, reader: "cleo helper", purpose: 8, context: cleoCtx, refusedAt: "purpose" },
   { name: "the hand-off read as a helper's half", wrap: handOff.wrap, reader: "request", purpose: 7, context: handOffContext, refusedAt: "purpose" },
-  { name: "a legacy contact's wrap where a helper's half belongs", wrap: legacyForCleo.text, reader: "cleo", purpose: 7, context: cleoCtx, refusedAt: "purpose" },
-  { name: "Cleo's half read as a legacy contact's wrap", wrap: cleoWrap, reader: "cleo", purpose: 3, context: cleoCtx, refusedAt: "purpose" },
-  { name: "Cleo's half read by Dev", wrap: cleoWrap, reader: "dev", purpose: 7, context: [ids.cleoEntry, ids.ben, ids.dev], refusedAt: "recipient" },
-  { name: "the hand-off read by the other request's key", wrap: handOff.wrap, reader: "other request", purpose: 8, context: [ids.otherRequest, ids.ben, ids.cleo], refusedAt: "recipient" },
-  { name: "a legacy contact's wrap with its purpose byte changed to 7", wrap: relabeled, reader: "cleo", purpose: 7, context: cleoCtx, refusedAt: "open" },
-  { name: "sealed as a hand-off, its header says helper's half", wrap: sealedAs8.text, reader: "cleo", purpose: 7, context: cleoCtx, refusedAt: "open" },
-  { name: "Cleo's half for another entry", wrap: cleoWrap, reader: "cleo", purpose: 7, context: [ids.devEntry, ids.ben, ids.cleo], refusedAt: "open" },
-  { name: "Cleo's half for another person", wrap: cleoWrap, reader: "cleo", purpose: 7, context: [ids.cleoEntry, ids.ana, ids.cleo], refusedAt: "open" },
-  { name: "Cleo's half with the ids swapped", wrap: cleoWrap, reader: "cleo", purpose: 7, context: [ids.cleoEntry, ids.cleo, ids.ben], refusedAt: "open" },
-  { name: "Cleo's half without the helper's id", wrap: cleoWrap, reader: "cleo", purpose: 7, context: [ids.cleoEntry, ids.ben], refusedAt: "open" },
-  { name: "the hand-off for another request", wrap: handOff.wrap, reader: "request", purpose: 8, context: [ids.otherRequest, ids.ben, ids.cleo], refusedAt: "open" },
-  { name: "the hand-off from another helper", wrap: handOff.wrap, reader: "request", purpose: 8, context: [ids.request, ids.ben, ids.dev], refusedAt: "open" },
-  { name: "the hand-off with the request id in capitals", wrap: handOff.wrap, reader: "request", purpose: 8, context: [ids.request.toUpperCase(), ids.ben, ids.cleo], refusedAt: "open" },
+  { name: "a legacy contact's wrap where a helper's half belongs", wrap: legacyForCleo.text, reader: "cleo helper", purpose: 7, context: cleoCtx, refusedAt: "purpose" },
+  { name: "Cleo's half read as a legacy contact's wrap", wrap: cleoWrap, reader: "cleo helper", purpose: 3, context: cleoCtx, refusedAt: "purpose" },
+  { name: "Cleo's half read by Dev's helper key", wrap: cleoWrap, reader: "dev helper", purpose: 7, context: withField(cleoCtx, 2, ids.dev), refusedAt: "recipient" },
+  { name: "Cleo's half read by her new helper key", wrap: cleoWrap, reader: "cleo new helper", purpose: 7, context: cleoCtx, refusedAt: "recipient" },
+  { name: "the hand-off read by the other request's key", wrap: handOff.wrap, reader: "other request", purpose: 8, context: withField(handOffContext, 0, ids.otherRequest), refusedAt: "recipient" },
+  { name: "a legacy contact's wrap with its purpose byte changed to 7", wrap: relabeled, reader: "cleo helper", purpose: 7, context: cleoCtx, refusedAt: "open" },
+  { name: "sealed as a hand-off, its header says helper's half", wrap: sealedAs8.text, reader: "cleo helper", purpose: 7, context: cleoCtx, refusedAt: "open" },
+  { name: "Cleo's half for another entry", wrap: cleoWrap, reader: "cleo helper", purpose: 7, context: withField(cleoCtx, 0, ids.devEntry), refusedAt: "open" },
+  { name: "Cleo's half for another person", wrap: cleoWrap, reader: "cleo helper", purpose: 7, context: withField(cleoCtx, 1, ids.carl), refusedAt: "open" },
+  { name: "Cleo's half for another person's key", wrap: cleoWrap, reader: "cleo helper", purpose: 7, context: withField(cleoCtx, 3, hex(keyHash("carl account"))), refusedAt: "open" },
+  { name: "Cleo's half with the ids swapped", wrap: cleoWrap, reader: "cleo helper", purpose: 7, context: [ids.cleoEntry, ids.cleo, ids.ben, hex(benKeyHash)], refusedAt: "open" },
+  { name: "Cleo's half without the person's key hash", wrap: cleoWrap, reader: "cleo helper", purpose: 7, context: cleoCtx.slice(0, 3), refusedAt: "open" },
+  { name: "the hand-off for another request", wrap: handOff.wrap, reader: "request", purpose: 8, context: withField(handOffContext, 0, ids.otherRequest), refusedAt: "open" },
+  { name: "the hand-off for another entry", wrap: handOff.wrap, reader: "request", purpose: 8, context: withField(handOffContext, 1, ids.carlEntry), refusedAt: "open" },
+  { name: "the hand-off for another person", wrap: handOff.wrap, reader: "request", purpose: 8, context: withField(handOffContext, 2, ids.carl), refusedAt: "open" },
+  { name: "the hand-off from another helper", wrap: handOff.wrap, reader: "request", purpose: 8, context: withField(handOffContext, 3, ids.dev), refusedAt: "open" },
+  { name: "the hand-off for another person's key", wrap: handOff.wrap, reader: "request", purpose: 8, context: withField(handOffContext, 4, hex(keyHash("carl account"))), refusedAt: "open" },
+  { name: "the hand-off with the request id in capitals", wrap: handOff.wrap, reader: "request", purpose: 8, context: withField(handOffContext, 0, ids.request.toUpperCase()), refusedAt: "open" },
 ].map((r) => {
   const got = open(r.wrap, r.reader, r.purpose, r.context);
   if (got.refusedAt !== r.refusedAt) throw new Error(`${r.name}: refused at ${got.refusedAt}, not ${r.refusedAt}`);
@@ -527,9 +913,9 @@ const refusals = [
 
 // The forms the server takes before it stores one (it opens neither): a
 // helper's half is a wrap of purpose 7 whose recipient hash names the
-// helper's current hybrid public key; a hand-off is a wrap of purpose 8 whose
-// recipient hash names the request's key. Commitments and nonces are
-// standard base64 of 32 bytes; a request's key is a hybrid public key.
+// helper's current helper key; a hand-off is a wrap of purpose 8 whose
+// recipient hash names the request's key. Nonces, commitments, and approval
+// MACs are standard base64 of 32 bytes.
 const formOf = (text, purpose, recipient) => {
   if (!text.startsWith("pq1.")) return false;
   const raw = strictB64(text.slice(4));
@@ -538,11 +924,12 @@ const formOf = (text, purpose, recipient) => {
 };
 const forms = {
   helperHalves: [
-    { name: "Cleo's", value: cleoWrap, helper: "cleo", valid: true },
-    { name: "Cleo's, against Dev's key", value: cleoWrap, helper: "dev", valid: false },
-    { name: "a legacy contact's wrap to Cleo", value: legacyForCleo.text, helper: "cleo", valid: false },
-    { name: "a hand-off", value: handOff.wrap, helper: "cleo", valid: false },
-    { name: "a type 4 string", value: "4.AAAA", helper: "cleo", valid: false },
+    { name: "Cleo's", value: cleoWrap, helperKey: "cleo helper", valid: true },
+    { name: "Cleo's, against Dev's helper key", value: cleoWrap, helperKey: "dev helper", valid: false },
+    { name: "Cleo's old one, against her new helper key", value: cleoWrap, helperKey: "cleo new helper", valid: false },
+    { name: "a legacy contact's wrap to Cleo's helper key", value: legacyForCleo.text, helperKey: "cleo helper", valid: false },
+    { name: "a hand-off", value: handOff.wrap, helperKey: "cleo helper", valid: false },
+    { name: "a type 4 string", value: "4.AAAA", helperKey: "cleo helper", valid: false },
   ],
   handOffs: [
     { name: "Cleo's for Ben's request", value: handOff.wrap, request: "request", valid: true },
@@ -550,42 +937,53 @@ const forms = {
     { name: "a helper's half", value: cleoWrap, request: "request", valid: false },
     { name: "empty", value: "", request: "request", valid: false },
   ],
-  nonces: [
-    { name: "a nonce", value: n1.askerNonce, valid: true },
-    { name: "a commitment", value: n1.commitment, valid: true },
+  thirtyTwoBytes: [
+    { name: "a nonce", value: a1.askerNonce, valid: true },
+    { name: "a commitment", value: a1.commitment, valid: true },
+    { name: "an approval MAC", value: a1.approvalMac, valid: true },
     { name: "31 bytes", value: b64(bytes(0x11, 31)), valid: false },
     { name: "base64url", value: b64url(bytes(0xfb, 32)), valid: false },
     { name: "empty", value: "", valid: false },
   ],
 };
-for (const f of forms.helperHalves) if (formOf(f.value, 7, f.helper) !== f.valid) throw new Error(`form ${f.name}`);
+for (const f of forms.helperHalves) if (formOf(f.value, 7, f.helperKey) !== f.valid) throw new Error(`form ${f.name}`);
 for (const f of forms.handOffs) if (formOf(f.value, 8, f.request) !== f.valid) throw new Error(`form ${f.name}`);
-for (const f of forms.nonces) if (((strictB64(f.value) ?? Buffer.alloc(0)).length === 32) !== f.valid) throw new Error(`form ${f.name}`);
+for (const f of forms.thirtyTwoBytes) if (((strictB64(f.value) ?? Buffer.alloc(0)).length === 32) !== f.valid) throw new Error(`form ${f.name}`);
 
 const out = {
   description:
-    "Recovery helpers, version 1 (DESIGN.md, Getting back into a personal account): for each helper, the helper's half wrapped to their hybrid key (purpose 7), the server's half sealed with the server's secret, and the user key wrapped under HKDF-SHA256 of both halves; the number both devices work out from a commitment; the helper's half handed to the request's key (purpose 8); the user key recovered from them; the person's record of whose key they checked; a family's tag on an owner's key; wraps opening must refuse; and the forms the server takes. Hybrid keys and KEM outputs from official/concrete-hybrid-kems-04-b3.json. Made by make-recovery-helpers-v1.mjs.",
+    "Recovery helpers, version 1 (DESIGN.md, Getting back into a personal account): each entry's halves, the helper's half wrapped to the helper's helper key (purpose 7), the server's half and approval key sealed with the helpers' seal key, the key wrap, and both pins; the bound comparisons for confirming a helper and approving a request (six digits from a commitment and both nonces), with numbers that differ when one input changes and commitments that mustn't check; approval MACs; the hand-off (purpose 8); the user key recovered and checked against the bound key hash; a key change; a replaced helper key; each device's order rules; what must be refused; and the forms the server takes. Hybrid keys and KEM outputs from official/concrete-hybrid-kems-04-b3.json. Made by make-recovery-helpers-v1.mjs.",
   suite: { format: FORMAT, kem: KEM, kdf: KDF, aead: AEAD, wrapBytes: WRAP_LEN, prefix: "pq1." },
   purposes: [7, 8].map((p) => ({ purpose: p, name: PURPOSES[p], info: hex(infoFor(p)) })),
   derivation: {
     helperSalt: HELPER_SALT.toString("utf8"),
+    approvalSalt: APPROVAL_SALT.toString("utf8"),
     numberLabel: NUMBER_LABEL.toString("utf8"),
-    serverLabel: SERVER_LABEL,
-    familySalt: FAMILY_SALT.toString("utf8"),
-    pinLabel: "passbundle helper pin v1",
-    userKeyProofSalt: "passbundle user key proof v1",
+    confirmLabel: CONFIRM_LABEL.toString("utf8"),
+    sealLabel: SEAL_LABEL,
+    personPinLabel: "passbundle helper pin v1",
+    helperPinLabel: "passbundle helped pin v1",
+    digits: 6,
+    rounds: 3,
   },
-  server: { secret: b64(serverSecret), key: hex(serverKey) },
+  seal: { secret: b64(sealSecret), key: hex(sealKey) },
   keys,
   entries,
-  numbers,
-  numberRefusals,
-  numberDiffers,
+  confirms,
+  confirmDiffers,
+  approvals,
+  approvalDiffers,
+  commitmentRefusals,
+  macRefusals,
   handOff,
   recovery,
-  halvesAlone,
-  serverHalfRefusals,
-  familyTags,
+  fakeRecovery,
+  halvesRefused,
+  sealRefusals,
+  pinRefusals,
+  keyChange,
+  replacedHelperKey: afterReplace,
+  order,
   refusals,
   forms,
 };

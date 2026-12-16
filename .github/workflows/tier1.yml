@@ -1228,7 +1228,7 @@ jobs:
           ref: ${{ needs.refs.outputs.apps }}
           path: passbundle-apps
           sparse-checkout: |
-            core/src/words
+            core/src
             core/tests/vectors
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1236,7 +1236,9 @@ jobs:
           repository: passbundle/passbundle-server
           ref: ${{ needs.refs.outputs.server }}
           path: passbundle-server
-          sparse-checkout: src/keykeeper_recovery/vectors
+          sparse-checkout: |
+            src/keykeeper_recovery
+            src/db/models
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1279,9 +1281,10 @@ jobs:
       # (src/keykeeper_recovery/vectors), the web clients'
       # (libs/key-management/src/keykeeper/recovery, and the master password
       # rules' examples in libs/common/src/key-management/keykeeper), and the
-      # core's (core/tests/vectors). A branch from before its copies has
-      # nothing to compare, and the master password rules' examples come
-      # with their own pull request ("Build order").
+      # core's (core/tests/vectors). A branch whose code for a file isn't
+      # there yet (its marker file) has nothing to compare; one whose code is
+      # there must have the copy, or the run fails. The master password
+      # rules' examples come with their own pull request ("Build order").
       - name: Each repo's copies are the meta repo's
         run: |
           compare() {
@@ -1289,18 +1292,25 @@ jobs:
               echo "No $1 on this meta branch yet."
               return 0
             fi
-            if [ ! -e "$2" ]; then
-              echo "No copy at $2 on that branch yet."
+            if [ ! -e "$3" ]; then
+              echo "No $3 on that branch yet, so no copy of $1 is needed there."
               return 0
+            fi
+            if [ ! -e "$2" ]; then
+              echo "$3 is there, but its copy of $1 ($2) isn't."
+              return 1
             fi
             cmp "$1" "$2"
           }
           v=docs/vectors
-          compare $v/recovery-code-v1.json passbundle-server/src/keykeeper_recovery/vectors/recovery-code-v1.json
-          compare $v/recovery-helpers-v1.json passbundle-server/src/keykeeper_recovery/vectors/recovery-helpers-v1.json
-          compare $v/recovery-code-v1.json passbundle-clients/libs/key-management/src/keykeeper/recovery/recovery-code-v1.vectors.json
-          compare $v/recovery-helpers-v1.json passbundle-clients/libs/key-management/src/keykeeper/recovery/recovery-helpers-v1.vectors.json
-          compare $v/master-password-rules-v1.json passbundle-clients/libs/common/src/key-management/keykeeper/master-password-rules-v1.vectors.json
-          compare $v/recovery-code-v1.json passbundle-apps/core/tests/vectors/recovery-code-v1.json
-          compare $v/recovery-helpers-v1.json passbundle-apps/core/tests/vectors/recovery-helpers-v1.json
-          compare $v/master-password-rules-v1.json passbundle-apps/core/tests/vectors/master-password-rules-v1.json
+          server=passbundle-server
+          clients=passbundle-clients
+          apps=passbundle-apps
+          compare $v/recovery-code-v1.json $server/src/keykeeper_recovery/vectors/recovery-code-v1.json $server/src/db/models/keykeeper_recovery.rs
+          compare $v/recovery-helpers-v1.json $server/src/keykeeper_recovery/vectors/recovery-helpers-v1.json $server/src/db/models/keykeeper_recovery.rs
+          compare $v/recovery-code-v1.json $clients/libs/key-management/src/keykeeper/recovery/recovery-code-v1.vectors.json $clients/libs/key-management/src/keykeeper/recovery/recovery-code.ts
+          compare $v/recovery-helpers-v1.json $clients/libs/key-management/src/keykeeper/recovery/recovery-helpers-v1.vectors.json $clients/libs/key-management/src/keykeeper/recovery/recovery-helpers.ts
+          compare $v/master-password-rules-v1.json $clients/libs/common/src/key-management/keykeeper/master-password-rules-v1.vectors.json $clients/libs/common/src/key-management/keykeeper/master-password-rules.ts
+          compare $v/recovery-code-v1.json $apps/core/tests/vectors/recovery-code-v1.json $apps/core/src/recovery_code.rs
+          compare $v/recovery-helpers-v1.json $apps/core/tests/vectors/recovery-helpers-v1.json $apps/core/src/recovery_helpers.rs
+          compare $v/master-password-rules-v1.json $apps/core/tests/vectors/master-password-rules-v1.json $apps/core/src/password_rules.rs

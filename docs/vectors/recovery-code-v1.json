@@ -1,5 +1,5 @@
 {
-  "description": "The account recovery code, version 1 (DESIGN.md, Getting back into a personal account): 12 words of EFF's long list from random bytes, typed forms read back or refused, HKDF-SHA256 of the words to a proof (kept by the server as its SHA-256) and a 64-byte key that wraps the user key as a type 2 string; the user key proof; and the two-step recovery code kept as a hash. Made by make-recovery-code-v1.mjs.",
+  "description": "The account recovery code, version 1 (DESIGN.md, Getting back into a personal account): 12 words of EFF's long list from random bytes, typed forms read back or refused, HKDF-SHA256 of the words to a proof (kept by the server as its SHA-256) and a 64-byte key that wraps the user key as a type 2 string; the user key verifier, sealed, with challenges and responses; and the two-step recovery code kept as a hash. Made by make-recovery-code-v1.mjs.",
   "version": 1,
   "wordList": {
     "name": "EFF's long list",
@@ -14,6 +14,7 @@
     "wrapInfo": "wrap",
     "wrapKeyBytes": 64,
     "userKeyProofSalt": "passbundle user key proof v1",
+    "verifierLabel": "passbundle user key verifiers v1",
     "twoStepLabel": "passbundle two-step recovery code v1"
   },
   "generation": [
@@ -334,8 +335,28 @@
     {
       "name": "a two-step recovery code instead",
       "typed": "JBSW Y3DP EHPK 3PXP KRSX G2LO MVZX G43U",
+      "refusedAt": "two-step code"
+    },
+    {
+      "name": "a two-step recovery code in lowercase with hyphens",
+      "typed": "jbsw-y3dp-ehpk-3pxp-krsx-g2lo-mvzx-g43u",
+      "refusedAt": "two-step code"
+    },
+    {
+      "name": "a two-step recovery code with a non-breaking space",
+      "typed": "JBSW Y3DP EHPK 3PXP KRSX G2LO MVZX G43U",
+      "refusedAt": "character"
+    },
+    {
+      "name": "31 characters of a two-step code",
+      "typed": "JBSW Y3DP EHPK 3PXP KRSX G2LO MVZX G43",
       "refusedAt": "word",
       "position": 1
+    },
+    {
+      "name": "a tab and a carriage return between words",
+      "typed": "viable\r\nounce\tbullion\tfeast\tplacate\tprofessor\tsnowdrift\tnimbly\tmagma\tcaliber\ttriangle\tcathouse",
+      "canonical": "viable ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse"
     },
     {
       "name": "empty",
@@ -485,42 +506,110 @@
       }
     ]
   },
-  "userKeyProofs": [
+  "server": {
+    "secret": "WmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM=",
+    "verifierKey": "40a5a568868da24a0c7ea5e4ba1b8af56bcd478b77bde8e94abb887990f648c3"
+  },
+  "userKeyVerifiers": [
     {
       "name": "Ben's",
       "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
       "userKey": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
-      "proof": "iopWRjbGyg5QJlbHJLTe4HjB7iwvoUD6W5XZ9tTyHyM=",
-      "proofHash": "v2hXQKX7uEjYjt61OCiUGxNOle9iA8U9uD00OkaU9wI="
+      "verifier": "iopWRjbGyg5QJlbHJLTe4HjB7iwvoUD6W5XZ9tTyHyM=",
+      "nonce": "f0f1f2f3f4f5f6f7f8f9fafb",
+      "aad": "75736572206b657920766572696669657200757365722062336536613964322d356338662d346531622d613464372d306632633665396233613538",
+      "sealed": "v2.8PHy8/T19vf4+fr7jfbX7plo136aaJJF1wfzu/oZnt8EjjoShfSGnaXEjXi1jOhfaTIYrfzTi3hgw+0b"
     },
     {
       "name": "Ana's",
       "userId": "4d8f5c2a-6b1e-4f3a-9c7d-2e5b8a1f0c3d",
       "userKey": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
-      "proof": "DZhvyMhvaYa6r6JqIK92EaNrTOG13d+A2xP160sR1Bg=",
-      "proofHash": "/pyVqbDhYwk+WMJ9lmDQbgiN2i3xPiYTcNOkEgnS6nw="
+      "verifier": "DZhvyMhvaYa6r6JqIK92EaNrTOG13d+A2xP160sR1Bg=",
+      "nonce": "f1f2f3f4f5f6f7f8f9fafbfc",
+      "aad": "75736572206b657920766572696669657200757365722034643866356332612d366231652d346633612d396337642d326535623861316630633364",
+      "sealed": "v2.8fLz9PX29/j5+vv8NG2jiSwSDqYohMcYSQMs7OhSRzcwOKZ8JJkYfuTtD6am5sGD0Id7Sg55PP29gtSr"
     }
   ],
-  "userKeyProofRefusals": [
+  "challenges": [
     {
-      "name": "Ben's user key under Ana's id",
-      "proof": "QYaO0ijLfoMNxh13Cr1iYCT6/lmFtlow9E5fEZi2pKA=",
-      "against": "Ben's"
+      "name": "finishing a recovery",
+      "verifier": "Ben's",
+      "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+      "purpose": "finish",
+      "challenge": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+      "response": "3Jmjc2/acX8Nv4U2sFj4LtU3uNXRxwsIFM2KmT6H53g="
     },
     {
-      "name": "Ben's user key under his id in capitals",
-      "proof": "KaLqWUuDxYQS5z450kWtZkqJ2jr9GehM7qzLVt/qbM8=",
-      "against": "Ben's"
+      "name": "a new master password without the old one",
+      "verifier": "Ben's",
+      "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+      "purpose": "without-current",
+      "challenge": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A=",
+      "response": "a9hB26Ypk4SRGrVdC+jrZ92GoqdaumFjOX2gm8TofL0="
+    }
+  ],
+  "responseRefusals": [
+    {
+      "name": "the finish response replayed for a new challenge",
+      "response": "3Jmjc2/acX8Nv4U2sFj4LtU3uNXRxwsIFM2KmT6H53g=",
+      "purpose": "finish",
+      "challenge": "AgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICE=",
+      "verifier": "Ben's",
+      "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58"
     },
     {
-      "name": "Ana's proof",
-      "proof": "DZhvyMhvaYa6r6JqIK92EaNrTOG13d+A2xP160sR1Bg=",
-      "against": "Ben's"
+      "name": "the finish response used for the other purpose",
+      "response": "3Jmjc2/acX8Nv4U2sFj4LtU3uNXRxwsIFM2KmT6H53g=",
+      "purpose": "without-current",
+      "challenge": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+      "verifier": "Ben's",
+      "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58"
     },
     {
-      "name": "Ben's recovery code proof",
-      "proof": "Xs/k7FWwm903nrPVMXBVc4pjWrZvrCBkKl6BgeDk7kQ=",
-      "against": "Ben's"
+      "name": "made with Ana's verifier",
+      "response": "sjA5HHG1ONapuYGZvHoVS4ToA+m48XukIbBnVWaTpLg=",
+      "purpose": "finish",
+      "challenge": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+      "verifier": "Ben's",
+      "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58"
+    },
+    {
+      "name": "made with Ben's user key under Ana's id",
+      "response": "/lKW/MI7iwCYSAblhbBCwaNXRFCwRsVPpsfm6o+XHAo=",
+      "purpose": "finish",
+      "challenge": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+      "verifier": "Ben's",
+      "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58"
+    },
+    {
+      "name": "the verifier itself sent as the response",
+      "response": "iopWRjbGyg5QJlbHJLTe4HjB7iwvoUD6W5XZ9tTyHyM=",
+      "purpose": "finish",
+      "challenge": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+      "verifier": "Ben's",
+      "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58"
+    },
+    {
+      "name": "made with a user key the device made up",
+      "response": "S+MO0UzkHV4KfZUJGRJ/Iw8WeCBy8tx4CRqpptJyaqQ=",
+      "purpose": "finish",
+      "challenge": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+      "verifier": "Ben's",
+      "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58"
+    }
+  ],
+  "verifierSealRefusals": [
+    {
+      "name": "Ben's sealed verifier read as Ana's",
+      "sealed": "v2.8PHy8/T19vf4+fr7jfbX7plo136aaJJF1wfzu/oZnt8EjjoShfSGnaXEjXi1jOhfaTIYrfzTi3hgw+0b",
+      "userId": "4d8f5c2a-6b1e-4f3a-9c7d-2e5b8a1f0c3d",
+      "secret": "this server's"
+    },
+    {
+      "name": "under another server's secret",
+      "sealed": "v2.8PHy8/T19vf4+fr7jfbX7plo136aaJJF1wfzu/oZnt8EjjoShfSGnaXEjXi1jOhfaTIYrfzTi3hgw+0b",
+      "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+      "secret": "another"
     }
   ],
   "twoStep": {
@@ -554,6 +643,28 @@
       "name": "another code",
       "typed": "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U",
       "stored": "h1.xT9NIKaHEjtjk9ImbJWnO9DSm+VmXPdc4Au0YQil9Y0="
-    }
+    },
+    "refused": [
+      {
+        "name": "a non-breaking space in it",
+        "typed": "JBSWY3DPEHPK3PXP KRSXG2LOMVZXG43U",
+        "refusedAt": "form"
+      },
+      {
+        "name": "31 characters",
+        "typed": "JBSWY3DPEHPK3PXPKRSXG2LOMVZXG43",
+        "refusedAt": "form"
+      },
+      {
+        "name": "a 1 (not base32)",
+        "typed": "1BSWY3DPEHPK3PXPKRSXG2LOMVZXG43U",
+        "refusedAt": "form"
+      },
+      {
+        "name": "a form feed between the halves",
+        "typed": "JBSWY3DPEHPK3PXP\fKRSXG2LOMVZXG43U",
+        "refusedAt": "form"
+      }
+    ]
   }
 }

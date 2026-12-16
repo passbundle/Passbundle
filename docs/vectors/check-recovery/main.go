@@ -3,21 +3,22 @@
 // library (crypto/hkdf, crypto/hpke, crypto/mlkem, crypto/aes, crypto/hmac,
 // crypto/sha256), written by other people than the vector makers' Node and
 // our implementations (the core's Rust, the web clients' TypeScript, and the
-// server's Rust).
+// server's Rust). Every rule it applies is written here again from
+// DESIGN.md, not copied from the makers.
 //
 //	go run . <docs/vectors> <eff-large.txt>
 //
 // checks every value in recovery-code-v1.json (the words made from random
 // bytes, typed forms read back or refused, the proof, its hash, the key and
-// the wrap of the user key, the user key proof, and the two-step recovery
-// code's hash) and in recovery-helpers-v1.json (the hybrid keys from their
-// seeds, each helper's half opened with crypto/hpke and made again from its
-// randomness, the server's half sealed and opened, the recovery key, the
-// key wrap, the person's record of whose key they checked, the number and
-// its commitment, the hand-off, the user key recovered from them, what must
-// be refused, a family's tag, and the forms the server takes). The rules
-// for opening a wrap are written here from DESIGN.md ("Quantum-safe
-// encryption", "Formats"), as check-hybrid/ has them.
+// the wrap of the user key, the user key verifier sealed and its
+// challenge-responses, and the two-step recovery code's hash) and in
+// recovery-helpers-v1.json (the hybrid keys from their seeds, each entry's
+// helper half opened with crypto/hpke and made again from its randomness,
+// the sealed server half and approval key, the recovery key, the key wrap,
+// both pins, the two bound comparisons and their six-digit numbers, the
+// approval MACs, the hand-off, the user key recovered and checked against
+// the bound key hash, a key change, a replaced helper key, each device's
+// order rules, what must be refused, and the forms the server takes).
 package main
 
 import (
@@ -42,7 +43,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 )
 
@@ -219,6 +219,33 @@ func openType2(text string, key []byte) ([]byte, error) {
 
 // The recovery code.
 
+
+// AES-256-GCM sealed values, as the server keeps them: "v2." and the base64
+// of the 12-byte nonce, the ciphertext, and the tag.
+func sealGCM(key, nonce, ad, plaintext []byte) string {
+	g := must(cipher.NewGCM(must(aes.NewCipher(key))))
+	return "v2." + b64(append(append([]byte{}, nonce...), g.Seal(nil, nonce, plaintext, ad)...))
+}
+
+func openGCM(key, ad []byte, sealed string) ([]byte, bool) {
+	rest, found := strings.CutPrefix(sealed, "v2.")
+	raw, ok := strictBase64(rest)
+	if !found || !ok || len(raw) < 12+16 {
+		return nil, false
+	}
+	g := must(cipher.NewGCM(must(aes.NewCipher(key))))
+	out, err := g.Open(nil, raw[:12], raw[12:], ad)
+	return out, err == nil
+}
+
+// The recovery code.
+
+type form struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	Valid bool   `json:"valid"`
+}
+
 type codeFile struct {
 	Version  int `json:"version"`
 	WordList struct {
@@ -233,6 +260,7 @@ type codeFile struct {
 		WrapInfo         string `json:"wrapInfo"`
 		WrapKeyBytes     int    `json:"wrapKeyBytes"`
 		UserKeyProofSalt string `json:"userKeyProofSalt"`
+		VerifierLabel    string `json:"verifierLabel"`
 		TwoStepLabel     string `json:"twoStepLabel"`
 	} `json:"derivation"`
 	Generation []struct {
@@ -278,18 +306,41 @@ type codeFile struct {
 		Proofs []form `json:"proofs"`
 		Wraps  []form `json:"wraps"`
 	} `json:"forms"`
-	UserKeyProofs []struct {
+	Server struct {
+		Secret      string `json:"secret"`
+		VerifierKey string `json:"verifierKey"`
+	} `json:"server"`
+	UserKeyVerifiers []struct {
+		Name     string `json:"name"`
+		UserID   string `json:"userId"`
+		UserKey  string `json:"userKey"`
+		Verifier string `json:"verifier"`
+		Nonce    string `json:"nonce"`
+		Aad      string `json:"aad"`
+		Sealed   string `json:"sealed"`
+	} `json:"userKeyVerifiers"`
+	Challenges []struct {
 		Name      string `json:"name"`
+		Verifier  string `json:"verifier"`
 		UserID    string `json:"userId"`
-		UserKey   string `json:"userKey"`
-		Proof     string `json:"proof"`
-		ProofHash string `json:"proofHash"`
-	} `json:"userKeyProofs"`
-	UserKeyProofRefusals []struct {
-		Name    string `json:"name"`
-		Proof   string `json:"proof"`
-		Against string `json:"against"`
-	} `json:"userKeyProofRefusals"`
+		Purpose   string `json:"purpose"`
+		Challenge string `json:"challenge"`
+		Response  string `json:"response"`
+	} `json:"challenges"`
+	ResponseRefusals []struct {
+		Name      string `json:"name"`
+		Response  string `json:"response"`
+		Purpose   string `json:"purpose"`
+		Challenge string `json:"challenge"`
+		Verifier  string `json:"verifier"`
+		UserID    string `json:"userId"`
+	} `json:"responseRefusals"`
+	VerifierSealRefusals []struct {
+		Name   string `json:"name"`
+		Sealed string `json:"sealed"`
+		UserID string `json:"userId"`
+		Secret string `json:"secret"`
+	} `json:"verifierSealRefusals"`
 	TwoStep struct {
 		Codes []struct {
 			Name      string `json:"name"`
@@ -301,13 +352,12 @@ type codeFile struct {
 			Typed  string `json:"typed"`
 			Stored string `json:"stored"`
 		} `json:"other"`
+		Refused []struct {
+			Name      string `json:"name"`
+			Typed     string `json:"typed"`
+			RefusedAt string `json:"refusedAt"`
+		} `json:"refused"`
 	} `json:"twoStep"`
-}
-
-type form struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-	Valid bool   `json:"valid"`
 }
 
 // Words from random bytes: each 2 bytes, big-endian, below 62,208 picks the
@@ -324,22 +374,56 @@ func wordsFrom(words []string, randomness []byte, limit int) (values []int, acce
 	return
 }
 
-var nonWord = regexp.MustCompile(`[^a-z-]+`)
+// A two-step recovery code, as DESIGN.md recognizes one: with every space,
+// tab, line feed, carriage return, and hyphen taken out, exactly 32
+// characters, each A to Z, a to z, or 2 to 7.
+func isTwoStepCode(typed string) bool {
+	n := 0
+	for i := 0; i < len(typed); i++ {
+		c := typed[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '-':
+		case (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '2' && c <= '7'):
+			n++
+		default:
+			return false
+		}
+	}
+	return n == 32
+}
 
-// What a person typed, read back as DESIGN.md says: anything outside ASCII
-// is refused; letters are lowercased; runs of other ASCII characters
-// separate words; each word must be on the list, and there must be 12.
+// What a person typed, read back byte by byte as DESIGN.md says: any byte
+// above 0x7f (so any character outside ASCII) is refused; a two-step code is
+// recognized; letters are lowercased; words are runs of a to z and hyphens,
+// and every other byte separates them; each word must be on the list, and
+// there must be 12.
 func readTyped(set map[string]bool, typed string) (canonical, refusedAt string, position, count int) {
-	for _, r := range typed {
-		if r > 0x7f {
+	for i := 0; i < len(typed); i++ {
+		if typed[i] > 0x7f {
 			return "", "character", 0, 0
 		}
 	}
+	if isTwoStepCode(typed) {
+		return "", "two-step code", 0, 0
+	}
 	tokens := []string{}
-	for _, t := range nonWord.Split(strings.ToLower(typed), -1) {
-		if t != "" {
-			tokens = append(tokens, t)
+	var cur []byte
+	for i := 0; i < len(typed); i++ {
+		c := typed[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
 		}
+		if (c >= 'a' && c <= 'z') || c == '-' {
+			cur = append(cur, c)
+			continue
+		}
+		if len(cur) > 0 {
+			tokens = append(tokens, string(cur))
+			cur = nil
+		}
+	}
+	if len(cur) > 0 {
+		tokens = append(tokens, string(cur))
 	}
 	for i, t := range tokens {
 		if !set[t] {
@@ -350,6 +434,39 @@ func readTyped(set map[string]bool, typed string) (canonical, refusedAt string, 
 		return "", "count", 0, len(tokens)
 	}
 	return strings.Join(tokens, " "), "", 0, 0
+}
+
+// The two-step recovery code's canonical form: spaces, tabs, line feeds,
+// carriage returns, and hyphens out, letters lowercased; then 32 characters
+// of a to z and 2 to 7, or it's refused.
+func twoStepCanonical(typed string) string {
+	return strings.ToLower(strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '\t', '\n', '\r', '-':
+			return -1
+		}
+		return r
+	}, typed))
+}
+
+func twoStepForm(canonical string) bool {
+	if len(canonical) != 32 {
+		return false
+	}
+	for i := 0; i < len(canonical); i++ {
+		c := canonical[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '2' && c <= '7')) {
+			return false
+		}
+	}
+	return true
+}
+
+// A recovery code's wrap as the server takes it: a type 2 string of a
+// 64-byte key, so an 80-byte ciphertext.
+func wrapForm(text string) bool {
+	_, ct, _, ok := type2Parts(text)
+	return ok && len(ct) == 80
 }
 
 func checkCode(dir, wordList string) {
@@ -368,7 +485,8 @@ func checkCode(dir, wordList string) {
 	}
 	d := v.Derivation
 	if d.Salt != "passbundle recovery code v1" || d.ProofInfo != "proof" || d.ProofBytes != 32 || d.WrapInfo != "wrap" ||
-		d.WrapKeyBytes != 64 || d.UserKeyProofSalt != "passbundle user key proof v1" || d.TwoStepLabel != "passbundle two-step recovery code v1" {
+		d.WrapKeyBytes != 64 || d.UserKeyProofSalt != "passbundle user key proof v1" ||
+		d.VerifierLabel != "passbundle user key verifiers v1" || d.TwoStepLabel != "passbundle two-step recovery code v1" {
 		fail("recovery code: the derivation's labels and sizes")
 	}
 
@@ -441,222 +559,83 @@ func checkCode(dir, wordList string) {
 		checks++
 	}
 
-	proofHashes := map[string][]byte{}
-	for _, p := range v.UserKeyProofs {
-		proof := must(hkdf.Key(sha256.New, unhex(p.UserKey), []byte(d.UserKeyProofSalt), p.UserID, 32))
-		same(p.Name+" user key proof", proof, mustB64(p.Name, p.Proof))
-		same(p.Name+" user key proof's hash", sum(proof), mustB64(p.Name, p.ProofHash))
-		proofHashes[p.Name] = sum(proof)
+	// The user key verifier, sealed with the key from the server's secret,
+	// and its challenge-responses.
+	secret := mustB64("the server's secret", v.Server.Secret)
+	verifierKey := must(hkdf.Key(sha256.New, secret, nil, d.VerifierLabel, 32))
+	same("the verifiers' seal key", verifierKey, unhex(v.Server.VerifierKey))
+	verifierAad := func(userID string) []byte { return []byte("user key verifier\x00user " + userID) }
+	verifiers := map[string][]byte{}
+	for _, u := range v.UserKeyVerifiers {
+		verifier := must(hkdf.Key(sha256.New, unhex(u.UserKey), []byte(d.UserKeyProofSalt), u.UserID, 32))
+		same(u.Name+" verifier", verifier, mustB64(u.Name+"'s verifier", u.Verifier))
+		same(u.Name+" verifier's associated data", verifierAad(u.UserID), unhex(u.Aad))
+		sameText(u.Name+" verifier sealed", sealGCM(verifierKey, unhex(u.Nonce), verifierAad(u.UserID), verifier), u.Sealed)
+		opened, ok := openGCM(verifierKey, verifierAad(u.UserID), u.Sealed)
+		if !ok {
+			fail("%s: the sealed verifier doesn't open", u.Name)
+		}
+		same(u.Name+" verifier opened", opened, verifier)
+		verifiers[u.Name] = verifier
 	}
-	for _, r := range v.UserKeyProofRefusals {
-		if bytes.Equal(sum(mustB64(r.Name, r.Proof)), proofHashes[r.Against]) {
-			fail("%s: matches %s", r.Name, r.Against)
+	respond := func(verifier []byte, purpose, userID string, challenge []byte) []byte {
+		m := hmac.New(sha256.New, verifier)
+		m.Write([]byte(d.UserKeyProofSalt + "\x00" + purpose + "\x00" + userID + "\x00"))
+		m.Write(challenge)
+		return m.Sum(nil)
+	}
+	for _, c := range v.Challenges {
+		if c.Purpose != "finish" && c.Purpose != "without-current" {
+			fail("%s: purpose %q", c.Name, c.Purpose)
+		}
+		challenge := mustB64(c.Name+"'s challenge", c.Challenge)
+		if len(challenge) != 32 {
+			fail("%s: a challenge is 32 bytes", c.Name)
+		}
+		same(c.Name+": the response", respond(verifiers[c.Verifier], c.Purpose, c.UserID, challenge), mustB64(c.Name+"'s response", c.Response))
+	}
+	for _, r := range v.ResponseRefusals {
+		got := respond(verifiers[r.Verifier], r.Purpose, r.UserID, mustB64(r.Name+"'s challenge", r.Challenge))
+		if hmac.Equal(got, mustB64(r.Name+"'s response", r.Response)) {
+			fail("%s: matches", r.Name)
+		}
+		checks++
+	}
+	otherVerifierKey := must(hkdf.Key(sha256.New, bytes.Repeat([]byte{0x11}, 32), nil, d.VerifierLabel, 32))
+	for _, r := range v.VerifierSealRefusals {
+		key := verifierKey
+		if r.Secret == "another" {
+			key = otherVerifierKey
+		}
+		if _, ok := openGCM(key, verifierAad(r.UserID), r.Sealed); ok {
+			fail("%s: opened", r.Name)
 		}
 		checks++
 	}
 
-	twoStep := func(typed string) (string, string) {
-		canonical := strings.ToLower(regexp.MustCompile(`[\s-]+`).ReplaceAllString(typed, ""))
-		return canonical, "h1." + b64(sum([]byte(d.TwoStepLabel), []byte{0}, []byte(canonical)))
+	twoStepHash := func(canonical string) string {
+		return "h1." + b64(sum([]byte(d.TwoStepLabel), []byte{0}, []byte(canonical)))
 	}
 	for _, c := range v.TwoStep.Codes {
-		canonical, stored := twoStep(c.Typed)
+		canonical := twoStepCanonical(c.Typed)
+		if !twoStepForm(canonical) {
+			fail("%s: not a two-step code's form", c.Name)
+		}
 		sameText(c.Name+": canonical", canonical, c.Canonical)
-		sameText(c.Name+": stored", stored, c.Stored)
-		sameText(c.Name+": one hash for every typed form", stored, v.TwoStep.Codes[0].Stored)
+		sameText(c.Name+": stored", twoStepHash(canonical), c.Stored)
+		sameText(c.Name+": one hash for every typed form", c.Stored, v.TwoStep.Codes[0].Stored)
 	}
-	_, other := twoStep(v.TwoStep.Other.Typed)
+	other := twoStepHash(twoStepCanonical(v.TwoStep.Other.Typed))
 	sameText("another two-step code", other, v.TwoStep.Other.Stored)
 	if other == v.TwoStep.Codes[0].Stored {
 		fail("two two-step codes, one hash")
 	}
-}
-
-// A recovery code's wrap as the server takes it: a type 2 string of a
-// 64-byte key, so an 80-byte ciphertext.
-func wrapForm(text string) bool {
-	_, ct, _, ok := type2Parts(text)
-	return ok && len(ct) == 80
-}
-
-// Helpers.
-
-type kemPart struct {
-	From         string `json:"from"`
-	Randomness   string `json:"randomness"`
-	Enc          string `json:"enc"`
-	SharedSecret string `json:"sharedSecret"`
-}
-
-type hybridWrap struct {
-	Purpose int      `json:"purpose"`
-	Context []string `json:"context"`
-	Info    string   `json:"info"`
-	Aad     string   `json:"aad"`
-	Kem     kemPart  `json:"kem"`
-	Hpke    struct {
-		Key       string `json:"key"`
-		BaseNonce string `json:"baseNonce"`
-	} `json:"hpke"`
-	Wrap string `json:"wrap"`
-}
-
-type numberInputs struct {
-	Name             string `json:"name"`
-	RequestID        string `json:"requestId"`
-	RequestKey       string `json:"requestKey"`
-	RequestKeySha256 string `json:"requestKeySha256"`
-	Helper           string `json:"helper"`
-	HelperID         string `json:"helperId"`
-	Round            int    `json:"round"`
-	AskerNonce       string `json:"askerNonce"`
-	Commitment       string `json:"commitment"`
-	HelperNonce      string `json:"helperNonce"`
-	Hash             string `json:"hash"`
-	Number           string `json:"number"`
-	Why              string `json:"why"`
-}
-
-type helpersFile struct {
-	Suite struct {
-		Format    int    `json:"format"`
-		Kem       int    `json:"kem"`
-		Kdf       int    `json:"kdf"`
-		Aead      int    `json:"aead"`
-		WrapBytes int    `json:"wrapBytes"`
-		Prefix    string `json:"prefix"`
-	} `json:"suite"`
-	Purposes []struct {
-		Purpose int    `json:"purpose"`
-		Name    string `json:"name"`
-		Info    string `json:"info"`
-	} `json:"purposes"`
-	Derivation struct {
-		HelperSalt       string `json:"helperSalt"`
-		NumberLabel      string `json:"numberLabel"`
-		ServerLabel      string `json:"serverLabel"`
-		FamilySalt       string `json:"familySalt"`
-		PinLabel         string `json:"pinLabel"`
-		UserKeyProofSalt string `json:"userKeyProofSalt"`
-	} `json:"derivation"`
-	Server struct {
-		Secret string `json:"secret"`
-		Key    string `json:"key"`
-	} `json:"server"`
-	Keys []struct {
-		Name      string `json:"name"`
-		Kind      string `json:"kind"`
-		ID        string `json:"id"`
-		Seed      string `json:"seed"`
-		PublicKey string `json:"publicKey"`
-		Sha256    string `json:"sha256"`
-	} `json:"keys"`
-	Entries []struct {
-		Name             string     `json:"name"`
-		ID               string     `json:"id"`
-		Kind             string     `json:"kind"`
-		Organization     *string    `json:"organization"`
-		UserID           string     `json:"userId"`
-		UserKey          string     `json:"userKey"`
-		Helper           string     `json:"helper"`
-		HelperID         string     `json:"helperId"`
-		HelperHalf       string     `json:"helperHalf"`
-		HelperHalfWrap   hybridWrap `json:"helperHalfWrap"`
-		ServerHalf       string     `json:"serverHalf"`
-		ServerHalfSealed struct {
-			Nonce  string `json:"nonce"`
-			Aad    string `json:"aad"`
-			Sealed string `json:"sealed"`
-		} `json:"serverHalfSealed"`
-		RecoveryKey string `json:"recoveryKey"`
-		KeyWrapIV   string `json:"keyWrapIv"`
-		KeyWrap     string `json:"keyWrap"`
-		Pin         struct {
-			IV        string `json:"iv"`
-			Plaintext string `json:"plaintext"`
-			Sealed    string `json:"sealed"`
-		} `json:"pin"`
-	} `json:"entries"`
-	Numbers        []numberInputs `json:"numbers"`
-	NumberRefusals []numberInputs `json:"numberRefusals"`
-	NumberDiffers  []numberInputs `json:"numberDiffers"`
-	HandOff        struct {
-		hybridWrap
-		Name      string `json:"name"`
-		Entry     string `json:"entry"`
-		Recipient string `json:"recipient"`
-		Key       string `json:"key"`
-	} `json:"handOff"`
-	Recovery struct {
-		RequestID        string `json:"requestId"`
-		HandOff          string `json:"handOff"`
-		ServerHalf       string `json:"serverHalf"`
-		KeyWrap          string `json:"keyWrap"`
-		EntryID          string `json:"entryId"`
-		UserID           string `json:"userId"`
-		RecoveryKey      string `json:"recoveryKey"`
-		UserKey          string `json:"userKey"`
-		UserKeyProofHash string `json:"userKeyProofHash"`
-	} `json:"recovery"`
-	HalvesAlone []struct {
-		Name       string `json:"name"`
-		HelperHalf string `json:"helperHalf"`
-		ServerHalf string `json:"serverHalf"`
-		EntryID    string `json:"entryId"`
-		KeyWrap    string `json:"keyWrap"`
-		RefusedAt  string `json:"refusedAt"`
-	} `json:"halvesAlone"`
-	ServerHalfRefusals []struct {
-		Name    string `json:"name"`
-		Sealed  string `json:"sealed"`
-		EntryID string `json:"entryId"`
-		UserID  string `json:"userId"`
-		Secret  string `json:"secret"`
-	} `json:"serverHalfRefusals"`
-	FamilyTags struct {
-		OrganizationID  string `json:"organizationId"`
-		OrganizationKey string `json:"organizationKey"`
-		TagKey          string `json:"tagKey"`
-		Tags            []struct {
-			Name           string `json:"name"`
-			OwnerID        string `json:"ownerId"`
-			OwnerKey       string `json:"ownerKey"`
-			OwnerKeySha256 string `json:"ownerKeySha256"`
-			Tag            string `json:"tag"`
-		} `json:"tags"`
-		Refusals []struct {
-			Name            string `json:"name"`
-			Tag             string `json:"tag"`
-			OwnerID         string `json:"ownerId"`
-			OwnerKeySha256  string `json:"ownerKeySha256"`
-			OrganizationID  string `json:"organizationId"`
-			OrganizationKey string `json:"organizationKey"`
-		} `json:"refusals"`
-	} `json:"familyTags"`
-	Refusals []struct {
-		Name      string   `json:"name"`
-		Wrap      string   `json:"wrap"`
-		Reader    string   `json:"reader"`
-		Purpose   int      `json:"purpose"`
-		Context   []string `json:"context"`
-		RefusedAt string   `json:"refusedAt"`
-		Outcome   string   `json:"outcome"`
-	} `json:"refusals"`
-	Forms struct {
-		HelperHalves []struct {
-			Name   string `json:"name"`
-			Value  string `json:"value"`
-			Helper string `json:"helper"`
-			Valid  bool   `json:"valid"`
-		} `json:"helperHalves"`
-		HandOffs []struct {
-			Name    string `json:"name"`
-			Value   string `json:"value"`
-			Request string `json:"request"`
-			Valid   bool   `json:"valid"`
-		} `json:"handOffs"`
-		Nonces []form `json:"nonces"`
-	} `json:"forms"`
+	for _, r := range v.TwoStep.Refused {
+		if r.RefusedAt != "form" || twoStepForm(twoStepCanonical(r.Typed)) {
+			fail("%s: a two-step code's form", r.Name)
+		}
+		checks++
+	}
 }
 
 // The KEM's shared secret, composed from crypto/mlkem and crypto/ecdh
@@ -769,6 +748,262 @@ func wrapHeaderForm(text string, purpose int, recipientPublicKey []byte) bool {
 	return bytes.Equal(raw[8:headerLen], want[:])
 }
 
+
+// Helpers.
+
+type kemPart struct {
+	From         string `json:"from"`
+	Randomness   string `json:"randomness"`
+	Enc          string `json:"enc"`
+	SharedSecret string `json:"sharedSecret"`
+}
+
+type hybridWrap struct {
+	Purpose int      `json:"purpose"`
+	Context []string `json:"context"`
+	Info    string   `json:"info"`
+	Aad     string   `json:"aad"`
+	Kem     kemPart  `json:"kem"`
+	Hpke    struct {
+		Key       string `json:"key"`
+		BaseNonce string `json:"baseNonce"`
+	} `json:"hpke"`
+	Wrap string `json:"wrap"`
+}
+
+type sealedValue struct {
+	Nonce  string `json:"nonce"`
+	Aad    string `json:"aad"`
+	Sealed string `json:"sealed"`
+}
+
+type pin struct {
+	IV        string `json:"iv"`
+	Plaintext string `json:"plaintext"`
+	Sealed    string `json:"sealed"`
+}
+
+type entry struct {
+	Name              string      `json:"name"`
+	ID                string      `json:"id"`
+	Kind              string      `json:"kind"`
+	Organization      *string     `json:"organization"`
+	PersonID          string      `json:"personId"`
+	PersonEmail       string      `json:"personEmail"`
+	PersonKeySha256   string      `json:"personKeySha256"`
+	UserKey           string      `json:"userKey"`
+	Helper            string      `json:"helper"`
+	HelperID          string      `json:"helperId"`
+	HelperEmail       string      `json:"helperEmail"`
+	HelperKey         string      `json:"helperKey"`
+	HelperKeySha256   string      `json:"helperKeySha256"`
+	HelperUserKey     string      `json:"helperUserKey"`
+	HelperHalf        string      `json:"helperHalf"`
+	HelperHalfWrap    hybridWrap  `json:"helperHalfWrap"`
+	ServerHalf        string      `json:"serverHalf"`
+	ServerHalfSealed  sealedValue `json:"serverHalfSealed"`
+	ApprovalKey       string      `json:"approvalKey"`
+	ApprovalKeySealed sealedValue `json:"approvalKeySealed"`
+	RecoveryKey       string      `json:"recoveryKey"`
+	KeyWrapIV         string      `json:"keyWrapIv"`
+	KeyWrap           string      `json:"keyWrap"`
+	PersonPin         pin         `json:"personPin"`
+	HelperPin         pin         `json:"helperPin"`
+}
+
+// The inputs of a bound comparison, either kind, as the vectors write them.
+type comparison struct {
+	Name             string `json:"name"`
+	RequestID        string `json:"requestId"`
+	RequestKey       string `json:"requestKey"`
+	RequestKeySha256 string `json:"requestKeySha256"`
+	EntryID          string `json:"entryId"`
+	PersonID         string `json:"personId"`
+	PersonEmail      string `json:"personEmail"`
+	PersonKeySha256  string `json:"personKeySha256"`
+	HelperID         string `json:"helperId"`
+	HelperEmail      string `json:"helperEmail"`
+	HelperKeySha256  string `json:"helperKeySha256"`
+	Round            int    `json:"round"`
+	AskerNonce       string `json:"askerNonce"`
+	HelperNonce      string `json:"helperNonce"`
+	PersonNonce      string `json:"personNonce"`
+	Commitment       string `json:"commitment"`
+	Hash             string `json:"hash"`
+	Number           string `json:"number"`
+	ApprovalMac      string `json:"approvalMac"`
+}
+
+type differs struct {
+	Name   string `json:"name"`
+	Field  string `json:"field"`
+	Value  any    `json:"value"`
+	Number string `json:"number"`
+}
+
+type orderEvent struct {
+	Type       string `json:"type"`
+	Round      int    `json:"round"`
+	KeySha256  string `json:"keySha256"`
+	Commitment string `json:"commitment"`
+	Nonce      string `json:"nonce"`
+	Match      bool   `json:"match"`
+	Expect     string `json:"expect"`
+}
+
+type helpersFile struct {
+	Suite struct {
+		Format    int    `json:"format"`
+		Kem       int    `json:"kem"`
+		Kdf       int    `json:"kdf"`
+		Aead      int    `json:"aead"`
+		WrapBytes int    `json:"wrapBytes"`
+		Prefix    string `json:"prefix"`
+	} `json:"suite"`
+	Purposes []struct {
+		Purpose int    `json:"purpose"`
+		Name    string `json:"name"`
+		Info    string `json:"info"`
+	} `json:"purposes"`
+	Derivation struct {
+		HelperSalt     string `json:"helperSalt"`
+		ApprovalSalt   string `json:"approvalSalt"`
+		NumberLabel    string `json:"numberLabel"`
+		ConfirmLabel   string `json:"confirmLabel"`
+		SealLabel      string `json:"sealLabel"`
+		PersonPinLabel string `json:"personPinLabel"`
+		HelperPinLabel string `json:"helperPinLabel"`
+		Digits         int    `json:"digits"`
+		Rounds         int    `json:"rounds"`
+	} `json:"derivation"`
+	Seal struct {
+		Secret string `json:"secret"`
+		Key    string `json:"key"`
+	} `json:"seal"`
+	Keys []struct {
+		Name             string `json:"name"`
+		Kind             string `json:"kind"`
+		ID               string `json:"id"`
+		Seed             string `json:"seed"`
+		PublicKey        string `json:"publicKey"`
+		Sha256           string `json:"sha256"`
+		PrivateFormKey   string `json:"privateFormKey"`
+		PrivateFormType2 string `json:"privateFormType2"`
+	} `json:"keys"`
+	Entries            []entry      `json:"entries"`
+	Confirms           []comparison `json:"confirms"`
+	ConfirmDiffers     []differs    `json:"confirmDiffers"`
+	Approvals          []comparison `json:"approvals"`
+	ApprovalDiffers    []differs    `json:"approvalDiffers"`
+	CommitmentRefusals []comparison `json:"commitmentRefusals"`
+	MacRefusals        []struct {
+		Name        string `json:"name"`
+		Mac         string `json:"mac"`
+		RequestID   string `json:"requestId"`
+		EntryID     string `json:"entryId"`
+		Round       int    `json:"round"`
+		Hash        string `json:"hash"`
+		ApprovalKey string `json:"approvalKey"`
+	} `json:"macRefusals"`
+	HandOff struct {
+		hybridWrap
+		Name      string `json:"name"`
+		Entry     string `json:"entry"`
+		Recipient string `json:"recipient"`
+		Key       string `json:"key"`
+	} `json:"handOff"`
+	Recovery struct {
+		RequestID            string `json:"requestId"`
+		HandOff              string `json:"handOff"`
+		ServerHalf           string `json:"serverHalf"`
+		KeyWrap              string `json:"keyWrap"`
+		EntryID              string `json:"entryId"`
+		PersonID             string `json:"personId"`
+		RecoveryKey          string `json:"recoveryKey"`
+		UserKey              string `json:"userKey"`
+		AccountPrivateForm   string `json:"accountPrivateForm"`
+		BoundPersonKeySha256 string `json:"boundPersonKeySha256"`
+	} `json:"recovery"`
+	FakeRecovery struct {
+		UserKey              string `json:"userKey"`
+		AccountPrivateForm   string `json:"accountPrivateForm"`
+		BoundPersonKeySha256 string `json:"boundPersonKeySha256"`
+		RefusedAt            string `json:"refusedAt"`
+	} `json:"fakeRecovery"`
+	HalvesRefused []struct {
+		Name       string `json:"name"`
+		HelperHalf string `json:"helperHalf"`
+		ServerHalf string `json:"serverHalf"`
+		EntryID    string `json:"entryId"`
+		PersonID   string `json:"personId"`
+		KeyWrap    string `json:"keyWrap"`
+		RefusedAt  string `json:"refusedAt"`
+	} `json:"halvesRefused"`
+	SealRefusals []struct {
+		Name    string `json:"name"`
+		Sealed  string `json:"sealed"`
+		Kind    string `json:"kind"`
+		EntryID string `json:"entryId"`
+		UserID  string `json:"userId"`
+		Secret  string `json:"secret"`
+	} `json:"sealRefusals"`
+	PinRefusals []struct {
+		Name      string `json:"name"`
+		Pin       string `json:"pin"`
+		Entry     string `json:"entry"`
+		EntryID   string `json:"entryId"`
+		OtherID   string `json:"otherId"`
+		Email     string `json:"email"`
+		KeySha256 string `json:"keySha256"`
+	} `json:"pinRefusals"`
+	KeyChange struct {
+		NewUserKey         string `json:"newUserKey"`
+		AccountPrivateForm string `json:"accountPrivateForm"`
+		Entry              entry  `json:"entry"`
+		Refusals           []struct {
+			Name       string `json:"name"`
+			HelperHalf string `json:"helperHalf"`
+			ServerHalf string `json:"serverHalf"`
+			KeyWrap    string `json:"keyWrap"`
+			EntryID    string `json:"entryId"`
+			PersonID   string `json:"personId"`
+			RefusedAt  string `json:"refusedAt"`
+		} `json:"refusals"`
+	} `json:"keyChange"`
+	ReplacedHelperKey entry `json:"replacedHelperKey"`
+	Order             []struct {
+		Name     string       `json:"name"`
+		Role     string       `json:"role"`
+		Protocol string       `json:"protocol"`
+		ID       string       `json:"id"`
+		Events   []orderEvent `json:"events"`
+	} `json:"order"`
+	Refusals []struct {
+		Name      string   `json:"name"`
+		Wrap      string   `json:"wrap"`
+		Reader    string   `json:"reader"`
+		Purpose   int      `json:"purpose"`
+		Context   []string `json:"context"`
+		RefusedAt string   `json:"refusedAt"`
+		Outcome   string   `json:"outcome"`
+	} `json:"refusals"`
+	Forms struct {
+		HelperHalves []struct {
+			Name      string `json:"name"`
+			Value     string `json:"value"`
+			HelperKey string `json:"helperKey"`
+			Valid     bool   `json:"valid"`
+		} `json:"helperHalves"`
+		HandOffs []struct {
+			Name    string `json:"name"`
+			Value   string `json:"value"`
+			Request string `json:"request"`
+			Valid   bool   `json:"valid"`
+		} `json:"handOffs"`
+		ThirtyTwoBytes []form `json:"thirtyTwoBytes"`
+	} `json:"forms"`
+}
+
 func checkWrap(what string, w hybridWrap, me reader, key []byte) {
 	raw, ok := strictBase64(strings.TrimPrefix(w.Wrap, "pq1."))
 	if !ok || len(raw) != wrapLen || len(w.Wrap) != 2384 {
@@ -787,48 +1022,194 @@ func checkWrap(what string, w hybridWrap, me reader, key []byte) {
 	same(what, got, key)
 }
 
-// The server's half: AES-256-GCM under the key from the server's secret,
-// "v2." and the base64 of the 12-byte nonce, the ciphertext, and the tag.
-func sealServer(key, nonce, ad, plaintext []byte) string {
-	g := must(cipher.NewGCM(must(aes.NewCipher(key))))
-	return "v2." + b64(append(append([]byte{}, nonce...), g.Seal(nil, nonce, plaintext, ad)...))
+func sixDigits(hash []byte) string {
+	return fmt.Sprintf("%06d", binary.BigEndian.Uint64(hash[:8])%1000000)
 }
 
-func openServer(key, ad []byte, sealed string) ([]byte, bool) {
-	rest, found := strings.CutPrefix(sealed, "v2.")
-	raw, ok := strictBase64(rest)
-	if !found || !ok || len(raw) < 12+16 {
-		return nil, false
+// Approving a request: the commitment covers the request, the round, the
+// request key's hash, and the asking device's nonce; the number, everything
+// the helper's device holds too.
+func approvalCommitment(numberLabel string, c comparison) []byte {
+	return sum([]byte(numberLabel+"\x00commit\x00"+c.RequestID+"\x00"), []byte{byte(c.Round)},
+		unhex(c.RequestKeySha256), mustB64("asker's nonce", c.AskerNonce))
+}
+
+func approvalHash(numberLabel string, c comparison) []byte {
+	return sum([]byte(numberLabel+"\x00number\x00"+c.RequestID+"\x00"+c.EntryID+"\x00"+c.PersonID+"\x00"+c.HelperID+"\x00"),
+		[]byte{byte(c.Round)}, unhex(c.RequestKeySha256), unhex(c.PersonKeySha256),
+		mustB64("asker's nonce", c.AskerNonce), mustB64("helper's nonce", c.HelperNonce))
+}
+
+// Confirming a helper: the helper's device commits to its key; the number
+// binds both people's ids, emails, and keys.
+func confirmCommitment(confirmLabel string, c comparison) []byte {
+	return sum([]byte(confirmLabel+"\x00commit\x00"+c.EntryID+"\x00"), []byte{byte(c.Round)},
+		unhex(c.HelperKeySha256), mustB64("helper's nonce", c.HelperNonce))
+}
+
+func confirmHash(confirmLabel string, c comparison) []byte {
+	return sum([]byte(confirmLabel+"\x00number\x00"+c.EntryID+"\x00"+c.PersonID+"\x00"+c.PersonEmail+"\x00"+c.HelperID+"\x00"+c.HelperEmail+"\x00"),
+		[]byte{byte(c.Round)}, unhex(c.HelperKeySha256), unhex(c.PersonKeySha256),
+		mustB64("helper's nonce", c.HelperNonce), mustB64("person's nonce", c.PersonNonce))
+}
+
+func approvalMac(approvalKey []byte, requestID, entryID string, round int, hash []byte) []byte {
+	m := hmac.New(sha256.New, approvalKey)
+	m.Write([]byte("passbundle helper approval v1\x00" + requestID + "\x00" + entryID + "\x00"))
+	m.Write([]byte{byte(round)})
+	m.Write(hash)
+	return m.Sum(nil)
+}
+
+// with returns c with one field changed, refusing a field it doesn't know or
+// a value that's the same as before, so a case changes exactly one input.
+func with(c comparison, field string, value any) comparison {
+	text, isText := value.(string)
+	switch field {
+	case "round":
+		f, ok := value.(float64)
+		if !ok || int(f) == c.Round {
+			fail("field round: %v", value)
+		}
+		c.Round = int(f)
+		return c
+	case "requestId", "requestKeySha256", "entryId", "personId", "personEmail", "personKeySha256",
+		"helperId", "helperEmail", "helperKeySha256", "askerNonce", "helperNonce", "personNonce":
+	default:
+		fail("no field %q", field)
 	}
-	g := must(cipher.NewGCM(must(aes.NewCipher(key))))
-	out, err := g.Open(nil, raw[:12], raw[12:], ad)
-	return out, err == nil
+	if !isText {
+		fail("field %s: %v", field, value)
+	}
+	fields := map[string]*string{
+		"requestId": &c.RequestID, "requestKeySha256": &c.RequestKeySha256, "entryId": &c.EntryID,
+		"personId": &c.PersonID, "personEmail": &c.PersonEmail, "personKeySha256": &c.PersonKeySha256,
+		"helperId": &c.HelperID, "helperEmail": &c.HelperEmail, "helperKeySha256": &c.HelperKeySha256,
+		"askerNonce": &c.AskerNonce, "helperNonce": &c.HelperNonce, "personNonce": &c.PersonNonce,
+	}
+	if *fields[field] == text {
+		fail("field %s: the same value", field)
+	}
+	*fields[field] = text
+	return c
 }
 
-func serverAad(entryID, userID string) []byte {
-	return []byte("recovery helper half\x00entry " + entryID + "\x00user " + userID)
+// The typer's and the shower's order rules, written here from DESIGN.md.
+func runTyper(name, protocol, id string, events []orderEvent, numberLabel, confirmLabel string) {
+	type kept struct{ keySha256, commitment string }
+	last, ended := 0, false
+	stored := map[int]kept{}
+	revealed := map[int]bool{}
+	typed := map[int]bool{}
+	for i, ev := range events {
+		var result string
+		switch {
+		case ended:
+			result = "ended"
+		case ev.Type == "commit":
+			_, seen := stored[ev.Round]
+			switch {
+			case seen:
+				result = "second commitment"
+			case ev.Round > 3:
+				result = "above 3"
+			case ev.Round != last+1:
+				result = "not next"
+			default:
+				stored[ev.Round] = kept{ev.KeySha256, ev.Commitment}
+				last = ev.Round
+				result = "ok"
+			}
+		case ev.Type == "reveal":
+			s, seen := stored[ev.Round]
+			switch {
+			case ev.Round != last || !seen:
+				result = "not current"
+			case revealed[ev.Round]:
+				result = "already revealed"
+			default:
+				var want []byte
+				if protocol == "approval" {
+					want = approvalCommitment(numberLabel, comparison{RequestID: id, Round: ev.Round, RequestKeySha256: s.keySha256, AskerNonce: ev.Nonce})
+				} else {
+					want = confirmCommitment(confirmLabel, comparison{EntryID: id, Round: ev.Round, HelperKeySha256: s.keySha256, HelperNonce: ev.Nonce})
+				}
+				if b64(want) != s.commitment {
+					ended = true
+					result = "commitment"
+				} else {
+					revealed[ev.Round] = true
+					result = "ok"
+				}
+			}
+		case ev.Type == "typed":
+			switch {
+			case ev.Round != last || !revealed[ev.Round]:
+				result = "not current"
+			case typed[ev.Round]:
+				result = "already typed"
+			default:
+				typed[ev.Round] = true
+				if ev.Match {
+					result = "ok"
+				} else {
+					ended = true
+					result = "mismatch"
+				}
+			}
+		default:
+			fail("%s: no event %q", name, ev.Type)
+		}
+		sameText(fmt.Sprintf("%s: event %d", name, i+1), result, ev.Expect)
+	}
 }
 
-// The number: SHA-256 over a label, "number", the request's id, the
-// helper's id, the round, the request key's SHA-256, and both nonces; its
-// first 8 bytes, big-endian, by 90, plus 10.
-func number(n numberInputs, label string) (hash []byte, text string) {
-	hash = sum([]byte(label+"\x00number\x00"+n.RequestID+"\x00"+n.HelperID+"\x00"), []byte{byte(n.Round)},
-		unhex(n.RequestKeySha256), mustB64("asker's nonce", n.AskerNonce), mustB64("helper's nonce", n.HelperNonce))
-	return hash, strconv.FormatUint(10+binary.BigEndian.Uint64(hash[:8])%90, 10)
-}
-
-func commitment(n numberInputs, label string) []byte {
-	return sum([]byte(label+"\x00commit\x00"+n.RequestID+"\x00"), []byte{byte(n.Round)},
-		unhex(n.RequestKeySha256), mustB64("asker's nonce", n.AskerNonce))
-}
-
-func familyTag(orgKey []byte, salt, orgID, ownerID string, ownerKeyHash []byte) (key []byte, tag string) {
-	key = must(hkdf.Key(sha256.New, orgKey, []byte(salt), orgID, 32))
-	m := hmac.New(sha256.New, key)
-	m.Write([]byte("owner\x00" + orgID + "\x00" + ownerID + "\x00"))
-	m.Write(ownerKeyHash)
-	return key, "v1." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+func runShower(name string, events []orderEvent) {
+	last := 0
+	nonces := map[int]string{}
+	revealed := map[int]bool{}
+	for i, ev := range events {
+		var result string
+		switch ev.Type {
+		case "commit":
+			switch {
+			case ev.Round > 3:
+				result = "above 3"
+			case ev.Round != last+1:
+				result = "not next"
+			default:
+				last = ev.Round
+				result = "ok"
+			}
+		case "typerNonce":
+			held, has := nonces[ev.Round]
+			switch {
+			case ev.Round != last:
+				result = "not current"
+			case has && held != ev.Nonce:
+				result = "second nonce"
+			default:
+				nonces[ev.Round] = ev.Nonce
+				result = "ok"
+			}
+		case "reveal":
+			_, has := nonces[ev.Round]
+			switch {
+			case ev.Round != last:
+				result = "not current"
+			case !has:
+				result = "no nonce"
+			case revealed[ev.Round]:
+				result = "already revealed"
+			default:
+				revealed[ev.Round] = true
+				result = "ok"
+			}
+		default:
+			fail("%s: no event %q", name, ev.Type)
+		}
+		sameText(fmt.Sprintf("%s: event %d", name, i+1), result, ev.Expect)
+	}
 }
 
 func checkHelpers(dir string) {
@@ -848,43 +1229,68 @@ func checkHelpers(dir string) {
 		same(fmt.Sprintf("purpose %d's info", p.Purpose), info(p.Purpose), unhex(p.Info))
 	}
 	d := v.Derivation
-	if d.HelperSalt != "passbundle recovery helper v1" || d.NumberLabel != "passbundle helper number v1" ||
-		d.ServerLabel != "passbundle recovery helper halves v1" || d.FamilySalt != "passbundle family helpers v1" ||
-		d.PinLabel != "passbundle helper pin v1" || d.UserKeyProofSalt != "passbundle user key proof v1" {
-		fail("helpers: the derivation's labels")
+	if d.HelperSalt != "passbundle recovery helper v1" || d.ApprovalSalt != "passbundle helper approval v1" ||
+		d.NumberLabel != "passbundle helper number v1" || d.ConfirmLabel != "passbundle helper confirm v1" ||
+		d.SealLabel != "passbundle recovery helper halves v1" || d.PersonPinLabel != "passbundle helper pin v1" ||
+		d.HelperPinLabel != "passbundle helped pin v1" || d.Digits != 6 || d.Rounds != 3 {
+		fail("helpers: the derivation's labels, digits, and rounds")
 	}
 
 	readers := map[string]reader{}
 	publicKeys := map[string][]byte{}
+	accountKeyHash := map[string]string{}
 	for _, k := range v.Keys {
-		me := readerFromSeed(unhex(k.Seed))
+		seed := unhex(k.Seed)
+		me := readerFromSeed(seed)
 		readers[k.Name] = me
 		pub := mustB64(k.Name+"'s public key", k.PublicKey)
 		same(k.Name+"'s public key from its seed", pub, me.publicKey)
 		same(k.Name+"'s SHA-256", sum(pub), unhex(k.Sha256))
 		publicKeys[k.Name] = pub
+		if k.Kind == "account" {
+			accountKeyHash[k.ID] = k.Sha256
+		}
+		if k.PrivateFormType2 != "" {
+			same(k.Name+"'s private form", must(openType2(k.PrivateFormType2, unhex(k.PrivateFormKey))),
+				append([]byte{format, kemID >> 8, kemID & 0xff}, seed...))
+		}
 	}
 
-	secret := mustB64("the server's secret", v.Server.Secret)
-	serverKey := must(hkdf.Key(sha256.New, secret, nil, d.ServerLabel, 32))
-	same("the server's key for helpers' halves", serverKey, unhex(v.Server.Key))
-
+	sealSecret := mustB64("the seal secret", v.Seal.Secret)
+	sealKey := must(hkdf.Key(sha256.New, sealSecret, nil, d.SealLabel, 32))
+	same("the helpers' seal key", sealKey, unhex(v.Seal.Key))
+	halfAad := func(entryID, userID string) []byte {
+		return []byte("recovery helper half\x00entry " + entryID + "\x00user " + userID)
+	}
+	approvalKeyAad := func(entryID, userID string) []byte {
+		return []byte("recovery helper approval key\x00entry " + entryID + "\x00user " + userID)
+	}
 	recoveryKey := func(helperHalf, serverHalf []byte, entryID, userID string) []byte {
 		return must(hkdf.Key(sha256.New, append(append([]byte{}, helperHalf...), serverHalf...), []byte(d.HelperSalt), entryID+"\x00"+userID, 64))
 	}
-	entries := map[string]int{}
-	for i, e := range v.Entries {
-		entries[e.Name] = i
-		me, ok := readers[e.Helper]
-		if !ok || v.Keys[indexOf(v, e.Helper)].ID != e.HelperID {
-			fail("%s: no key for its helper", e.Name)
+	approvalKeyOf := func(helperHalf []byte, entryID, userID string) []byte {
+		return must(hkdf.Key(sha256.New, helperHalf, []byte(d.ApprovalSalt), entryID+"\x00"+userID, 32))
+	}
+	personPin := func(entryID, helperID, helperEmail string, helperKeyHash []byte) []byte {
+		return append([]byte(d.PersonPinLabel+"\x00"+entryID+"\x00"+helperID+"\x00"+helperEmail+"\x00"), helperKeyHash...)
+	}
+	helperPin := func(entryID, personID, personEmail string, personKeyHash []byte) []byte {
+		return append([]byte(d.HelperPinLabel+"\x00"+entryID+"\x00"+personID+"\x00"+personEmail+"\x00"), personKeyHash...)
+	}
+
+	checkEntry := func(e entry) {
+		me, ok := readers[e.HelperKey]
+		if !ok {
+			fail("%s: no helper key %q", e.Name, e.HelperKey)
 		}
+		same(e.Name+": the helper key's hash", sum(publicKeys[e.HelperKey]), unhex(e.HelperKeySha256))
+		sameText(e.Name+": the person's key hash", e.PersonKeySha256, accountKeyHash[e.PersonID])
 		if e.HelperHalfWrap.Purpose != 7 {
 			fail("%s: a helper's half is purpose 7", e.Name)
 		}
-		want := []string{e.ID, e.UserID, e.HelperID}
+		want := []string{e.ID, e.PersonID, e.HelperID, e.PersonKeySha256}
 		if strings.Join(e.HelperHalfWrap.Context, "|") != strings.Join(want, "|") {
-			fail("%s: the context is the entry, the person, and the helper", e.Name)
+			fail("%s: the context is the entry, the person, the helper, and the person's key hash", e.Name)
 		}
 		helperHalf := unhex(e.HelperHalf)
 		serverHalf := unhex(e.ServerHalf)
@@ -892,119 +1298,229 @@ func checkHelpers(dir string) {
 			fail("%s: each half is 64 bytes", e.Name)
 		}
 		checkWrap(e.Name+": the helper's half", e.HelperHalfWrap, me, helperHalf)
-		if !wrapHeaderForm(e.HelperHalfWrap.Wrap, 7, publicKeys[e.Helper]) {
+		if !wrapHeaderForm(e.HelperHalfWrap.Wrap, 7, publicKeys[e.HelperKey]) {
 			fail("%s: not in the form the server takes", e.Name)
 		}
 
-		ad := serverAad(e.ID, e.UserID)
-		same(e.Name+": the server half's associated data", ad, unhex(e.ServerHalfSealed.Aad))
-		sameText(e.Name+": the server's half sealed", sealServer(serverKey, unhex(e.ServerHalfSealed.Nonce), ad, serverHalf), e.ServerHalfSealed.Sealed)
-		opened, ok := openServer(serverKey, ad, e.ServerHalfSealed.Sealed)
+		ad := halfAad(e.ID, e.PersonID)
+		same(e.Name+": the half's associated data", ad, unhex(e.ServerHalfSealed.Aad))
+		sameText(e.Name+": the server's half sealed", sealGCM(sealKey, unhex(e.ServerHalfSealed.Nonce), ad, serverHalf), e.ServerHalfSealed.Sealed)
+		opened, ok := openGCM(sealKey, ad, e.ServerHalfSealed.Sealed)
 		if !ok {
 			fail("%s: the server's half doesn't open", e.Name)
 		}
 		same(e.Name+": the server's half", opened, serverHalf)
 
-		k := recoveryKey(helperHalf, serverHalf, e.ID, e.UserID)
+		ak := approvalKeyOf(helperHalf, e.ID, e.PersonID)
+		same(e.Name+": the approval key", ak, unhex(e.ApprovalKey))
+		akAad := approvalKeyAad(e.ID, e.PersonID)
+		same(e.Name+": the approval key's associated data", akAad, unhex(e.ApprovalKeySealed.Aad))
+		sameText(e.Name+": the approval key sealed", sealGCM(sealKey, unhex(e.ApprovalKeySealed.Nonce), akAad, ak), e.ApprovalKeySealed.Sealed)
+
+		k := recoveryKey(helperHalf, serverHalf, e.ID, e.PersonID)
 		same(e.Name+": the recovery key", k, unhex(e.RecoveryKey))
 		userKey := unhex(e.UserKey)
 		same(e.Name+": the key wrap opens to the user key", must(openType2(e.KeyWrap, k)), userKey)
 		sameText(e.Name+": the key wrap made again", makeType2(k, unhex(e.KeyWrapIV), userKey), e.KeyWrap)
 
-		pin := append([]byte(d.PinLabel+"\x00"+e.ID+"\x00"+e.HelperID+"\x00"), sum(publicKeys[e.Helper])...)
-		same(e.Name+": the pin's plaintext", pin, unhex(e.Pin.Plaintext))
-		same(e.Name+": the pin opens", must(openType2(e.Pin.Sealed, userKey)), pin)
-		sameText(e.Name+": the pin made again", makeType2(userKey, unhex(e.Pin.IV), pin), e.Pin.Sealed)
+		pp := personPin(e.ID, e.HelperID, e.HelperEmail, unhex(e.HelperKeySha256))
+		same(e.Name+": the person's pin", pp, unhex(e.PersonPin.Plaintext))
+		same(e.Name+": the person's pin opens", must(openType2(e.PersonPin.Sealed, userKey)), pp)
+		sameText(e.Name+": the person's pin made again", makeType2(userKey, unhex(e.PersonPin.IV), pp), e.PersonPin.Sealed)
+		hp := helperPin(e.ID, e.PersonID, e.PersonEmail, unhex(e.PersonKeySha256))
+		same(e.Name+": the helper's pin", hp, unhex(e.HelperPin.Plaintext))
+		helperUserKey := unhex(e.HelperUserKey)
+		same(e.Name+": the helper's pin opens", must(openType2(e.HelperPin.Sealed, helperUserKey)), hp)
+		sameText(e.Name+": the helper's pin made again", makeType2(helperUserKey, unhex(e.HelperPin.IV), hp), e.HelperPin.Sealed)
 		if (e.Kind == "family") != (e.Organization != nil) || (e.Kind != "family" && e.Kind != "named") {
 			fail("%s: a family entry names its family, and only it", e.Name)
 		}
 	}
+	entries := map[string]entry{}
+	byID := map[string]entry{}
+	for _, e := range v.Entries {
+		checkEntry(e)
+		entries[e.Name] = e
+		byID[e.ID] = e
+	}
 
-	for _, n := range v.Numbers {
-		if n.Round < 1 || n.Round > 3 {
-			fail("%s: rounds are 1 to 3", n.Name)
+	// Confirming a helper.
+	for _, c := range v.Confirms {
+		if c.Round < 1 || c.Round > 3 {
+			fail("%s: rounds are 1 to 3", c.Name)
 		}
-		same(n.Name+": the request key's hash", sum(publicKeys[n.RequestKey]), unhex(n.RequestKeySha256))
-		same(n.Name+": the commitment", commitment(n, d.NumberLabel), mustB64("commitment", n.Commitment))
-		hash, text := number(n, d.NumberLabel)
-		same(n.Name+": the number's hash", hash, unhex(n.Hash))
-		sameText(n.Name+": the number", text, n.Number)
-		if len(text) != 2 {
-			fail("%s: two digits", n.Name)
+		e, ok := byID[c.EntryID]
+		if !ok {
+			fail("%s: no entry", c.Name)
+		}
+		sameText(c.Name+": the person's key", c.PersonKeySha256, e.PersonKeySha256)
+		same(c.Name+": the commitment", confirmCommitment(d.ConfirmLabel, c), mustB64("commitment", c.Commitment))
+		h := confirmHash(d.ConfirmLabel, c)
+		same(c.Name+": the number's hash", h, unhex(c.Hash))
+		sameText(c.Name+": the number", sixDigits(h), c.Number)
+	}
+	for _, x := range v.ConfirmDiffers {
+		got := sixDigits(confirmHash(d.ConfirmLabel, with(v.Confirms[0], x.Field, x.Value)))
+		sameText(x.Name, got, x.Number)
+		if got == v.Confirms[0].Number {
+			fail("%s: the same number", x.Name)
 		}
 	}
-	for _, r := range v.NumberRefusals {
-		if r.Why != "commitment" || bytes.Equal(commitment(r, d.NumberLabel), mustB64("commitment", r.Commitment)) {
+
+	// Approving a request.
+	for _, a := range v.Approvals {
+		if a.Round < 1 || a.Round > 3 {
+			fail("%s: rounds are 1 to 3", a.Name)
+		}
+		e, ok := byID[a.EntryID]
+		if !ok {
+			fail("%s: no entry", a.Name)
+		}
+		sameText(a.Name+": the helper", a.HelperID, e.HelperID)
+		sameText(a.Name+": the person's key", a.PersonKeySha256, e.PersonKeySha256)
+		same(a.Name+": the request key's hash", sum(publicKeys[a.RequestKey]), unhex(a.RequestKeySha256))
+		same(a.Name+": the commitment", approvalCommitment(d.NumberLabel, a), mustB64("commitment", a.Commitment))
+		h := approvalHash(d.NumberLabel, a)
+		same(a.Name+": the number's hash", h, unhex(a.Hash))
+		sameText(a.Name+": the number", sixDigits(h), a.Number)
+		same(a.Name+": the approval's MAC", approvalMac(unhex(e.ApprovalKey), a.RequestID, a.EntryID, a.Round, h), mustB64("MAC", a.ApprovalMac))
+	}
+	first := v.Approvals[0]
+	for _, x := range v.ApprovalDiffers {
+		got := sixDigits(approvalHash(d.NumberLabel, with(first, x.Field, x.Value)))
+		sameText(x.Name, got, x.Number)
+		if got == first.Number {
+			fail("%s: the same number", x.Name)
+		}
+	}
+	for _, r := range v.CommitmentRefusals {
+		sameText(r.Name+": the honest commitment", r.Commitment, first.Commitment)
+		if bytes.Equal(approvalCommitment(d.NumberLabel, r), mustB64("commitment", r.Commitment)) {
 			fail("%s: the commitment matches", r.Name)
+		}
+	}
+	for _, r := range v.MacRefusals {
+		if hmac.Equal(approvalMac(unhex(r.ApprovalKey), r.RequestID, r.EntryID, r.Round, unhex(r.Hash)), mustB64("MAC", r.Mac)) {
+			fail("%s: matches", r.Name)
 		}
 		checks++
 	}
-	for _, r := range v.NumberDiffers {
-		_, text := number(r, d.NumberLabel)
-		sameText(r.Name, text, r.Number)
-		if text == v.Numbers[0].Number {
-			fail("%s: the same number as the request's", r.Name)
-		}
-	}
 
+	// The hand-off, and the user key recovered from it.
 	h := v.HandOff
 	if h.Purpose != 8 {
 		fail("the hand-off is purpose 8")
 	}
-	cleo := v.Entries[entries[h.Entry]]
-	if strings.Join(h.Context, "|") != strings.Join([]string{v.Recovery.RequestID, cleo.UserID, cleo.HelperID}, "|") {
-		fail("the hand-off's context is the request, the person, and the helper")
+	cleo := entries[h.Entry]
+	r := v.Recovery
+	wantContext := []string{r.RequestID, cleo.ID, cleo.PersonID, cleo.HelperID, cleo.PersonKeySha256}
+	if strings.Join(h.Context, "|") != strings.Join(wantContext, "|") {
+		fail("the hand-off's context is the request, the entry, the person, the helper, and the person's key hash")
 	}
+	sameText("the request approved", first.RequestID, r.RequestID)
+	sameText("the entry approved", first.EntryID, cleo.ID)
 	checkWrap(h.Name, h.hybridWrap, readers[h.Recipient], unhex(h.Key))
 	same("the hand-off carries the helper's half", unhex(h.Key), unhex(cleo.HelperHalf))
 	if !wrapHeaderForm(h.Wrap, 8, publicKeys[h.Recipient]) {
 		fail("the hand-off isn't in the form the server takes")
 	}
-
-	r := v.Recovery
 	helperHalf, err := open(r.HandOff, readers[h.Recipient], 8, h.Context)
 	if err != nil {
 		fail("recovery: the hand-off: %v", err)
 	}
-	k := recoveryKey(helperHalf, unhex(r.ServerHalf), r.EntryID, r.UserID)
+	k := recoveryKey(helperHalf, unhex(r.ServerHalf), r.EntryID, r.PersonID)
 	same("recovery: the recovery key", k, unhex(r.RecoveryKey))
 	userKey := must(openType2(r.KeyWrap, k))
 	same("recovery: the user key", userKey, unhex(r.UserKey))
-	proof := must(hkdf.Key(sha256.New, userKey, []byte(d.UserKeyProofSalt), r.UserID, 32))
-	same("recovery: the user key proof's hash", sum(proof), mustB64("user key proof hash", r.UserKeyProofHash))
+	// The recovered user key must open an account private form whose public
+	// key has the hash the number bound (the one the helper's pin holds).
+	keyHashFrom := func(userKey []byte, privateForm string) string {
+		pf, err := openType2(privateForm, userKey)
+		if err != nil || len(pf) != 35 || pf[0] != format || binary.BigEndian.Uint16(pf[1:3]) != kemID {
+			return "no private form"
+		}
+		return hex.EncodeToString(sum(readerFromSeed(pf[3:]).publicKey))
+	}
+	sameText("recovery: the bound key hash", r.BoundPersonKeySha256, first.PersonKeySha256)
+	sameText("recovery: the recovered key's hash", keyHashFrom(userKey, r.AccountPrivateForm), r.BoundPersonKeySha256)
+	f := v.FakeRecovery
+	if f.RefusedAt != "key hash" || keyHashFrom(unhex(f.UserKey), f.AccountPrivateForm) == f.BoundPersonKeySha256 {
+		fail("made-up keys: not refused at the key hash")
+	}
+	checks++
 
-	for _, a := range v.HalvesAlone {
-		_, err := openType2(a.KeyWrap, recoveryKey(unhex(a.HelperHalf), unhex(a.ServerHalf), a.EntryID, r.UserID))
-		if a.RefusedAt != "mac" || !errors.Is(err, errMAC) {
-			fail("%s: not refused at its MAC", a.Name)
+	for _, x := range v.HalvesRefused {
+		_, err := openType2(x.KeyWrap, recoveryKey(unhex(x.HelperHalf), unhex(x.ServerHalf), x.EntryID, x.PersonID))
+		if x.RefusedAt != "mac" || !errors.Is(err, errMAC) {
+			fail("%s: not refused at its MAC", x.Name)
 		}
 		checks++
 	}
-	otherKey := must(hkdf.Key(sha256.New, bytes.Repeat([]byte{0x11}, 32), nil, d.ServerLabel, 32))
-	for _, s := range v.ServerHalfRefusals {
-		key := serverKey
-		if s.Secret == "another" {
-			key = otherKey
+	otherSealKey := must(hkdf.Key(sha256.New, bytes.Repeat([]byte{0x11}, 32), nil, d.SealLabel, 32))
+	for _, x := range v.SealRefusals {
+		key := sealKey
+		if x.Secret == "another" {
+			key = otherSealKey
 		}
-		if _, ok := openServer(key, serverAad(s.EntryID, s.UserID), s.Sealed); ok {
-			fail("%s: opened", s.Name)
+		ad := halfAad(x.EntryID, x.UserID)
+		if x.Kind == "approval key" {
+			ad = approvalKeyAad(x.EntryID, x.UserID)
+		}
+		if _, ok := openGCM(key, ad, x.Sealed); ok {
+			fail("%s: opened", x.Name)
 		}
 		checks++
 	}
-
-	f := v.FamilyTags
-	for _, t := range f.Tags {
-		same(t.Name+": the owner's key hash", sum(publicKeys[t.OwnerKey]), unhex(t.OwnerKeySha256))
-		key, tag := familyTag(unhex(f.OrganizationKey), d.FamilySalt, f.OrganizationID, t.OwnerID, unhex(t.OwnerKeySha256))
-		same(t.Name+": the family's tag key", key, unhex(f.TagKey))
-		sameText(t.Name+": the tag", tag, t.Tag)
-	}
-	for _, x := range f.Refusals {
-		_, tag := familyTag(unhex(x.OrganizationKey), d.FamilySalt, x.OrganizationID, x.OwnerID, unhex(x.OwnerKeySha256))
-		if hmac.Equal([]byte(tag), []byte(x.Tag)) {
+	for _, x := range v.PinRefusals {
+		e, ok := entries[x.Entry]
+		if !ok {
+			fail("%s: no entry", x.Name)
+		}
+		var want, got []byte
+		switch x.Pin {
+		case "person":
+			want = personPin(x.EntryID, x.OtherID, x.Email, unhex(x.KeySha256))
+			got = must(openType2(e.PersonPin.Sealed, unhex(e.UserKey)))
+		case "helper":
+			want = helperPin(x.EntryID, x.OtherID, x.Email, unhex(x.KeySha256))
+			got = must(openType2(e.HelperPin.Sealed, unhex(e.HelperUserKey)))
+		default:
+			fail("%s: no pin %q", x.Name, x.Pin)
+		}
+		if bytes.Equal(want, got) {
 			fail("%s: matches", x.Name)
 		}
 		checks++
+	}
+
+	// Ben's key change, and Cleo's replaced helper key.
+	kc := v.KeyChange
+	same("key change: the new user key", unhex(kc.Entry.UserKey), unhex(kc.NewUserKey))
+	sameText("key change: the account's key stays", keyHashFrom(unhex(kc.NewUserKey), kc.AccountPrivateForm), cleo.PersonKeySha256)
+	checkEntry(kc.Entry)
+	for _, x := range kc.Refusals {
+		_, err := openType2(x.KeyWrap, recoveryKey(unhex(x.HelperHalf), unhex(x.ServerHalf), x.EntryID, x.PersonID))
+		if x.RefusedAt != "mac" || !errors.Is(err, errMAC) {
+			fail("key change: %s: not refused at its MAC", x.Name)
+		}
+		checks++
+	}
+	checkEntry(v.ReplacedHelperKey)
+	if v.ReplacedHelperKey.HelperKey == cleo.HelperKey || v.ReplacedHelperKey.HelperID != cleo.HelperID {
+		fail("the replaced helper key is Cleo's new one")
+	}
+	sameText("the replaced key was checked", v.Confirms[1].HelperKeySha256, v.ReplacedHelperKey.HelperKeySha256)
+
+	// Each device's order rules.
+	for _, o := range v.Order {
+		switch o.Role {
+		case "typer":
+			runTyper(o.Name, o.Protocol, o.ID, o.Events, d.NumberLabel, d.ConfirmLabel)
+		case "shower":
+			runShower(o.Name, o.Events)
+		default:
+			fail("%s: no role %q", o.Name, o.Role)
+		}
 	}
 
 	for _, x := range v.Refusals {
@@ -1024,7 +1540,7 @@ func checkHelpers(dir string) {
 	}
 
 	for _, x := range v.Forms.HelperHalves {
-		if wrapHeaderForm(x.Value, 7, publicKeys[x.Helper]) != x.Valid {
+		if wrapHeaderForm(x.Value, 7, publicKeys[x.HelperKey]) != x.Valid {
 			fail("helper's half form %q", x.Name)
 		}
 		checks++
@@ -1035,21 +1551,11 @@ func checkHelpers(dir string) {
 		}
 		checks++
 	}
-	for _, x := range v.Forms.Nonces {
+	for _, x := range v.Forms.ThirtyTwoBytes {
 		b, ok := strictBase64(x.Value)
 		if (ok && len(b) == 32) != x.Valid {
-			fail("nonce form %q", x.Name)
+			fail("32-byte form %q", x.Name)
 		}
 		checks++
 	}
-}
-
-func indexOf(v helpersFile, name string) int {
-	for i, k := range v.Keys {
-		if k.Name == name {
-			return i
-		}
-	}
-	fail("no key %q", name)
-	return -1
 }
