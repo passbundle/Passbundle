@@ -870,7 +870,7 @@ func open(text string, me reader, purpose int, context []string) ([]byte, error)
 	if !hmac.Equal(raw[8:headerLen], mine[:]) {
 		return nil, refused{"recipient"}
 	}
-	r, err := hpke.NewRecipient(raw[headerLen : headerLen+encLen], me.sk, kdf, aead, info(purpose))
+	r, err := hpke.NewRecipient(raw[headerLen:headerLen+encLen], me.sk, kdf, aead, info(purpose))
 	if err != nil {
 		return nil, refused{"open"}
 	}
@@ -1280,7 +1280,7 @@ func checkWrap(what string, w hybridWrap, me reader, key []byte) {
 	}
 	same(what+": info", info(w.Purpose), unhex(w.Info))
 	same(what+": aad", aad(raw[:headerLen], w.Context), unhex(w.Aad))
-	same(what+": enc", raw[headerLen : headerLen+encLen], unhex(w.Kem.Enc))
+	same(what+": enc", raw[headerLen:headerLen+encLen], unhex(w.Kem.Enc))
 	ss, enc := encapsDerand(me.publicKey[3:], unhex(w.Kem.Randomness))
 	same(what+": enc from its randomness", enc, unhex(w.Kem.Enc))
 	same(what+": shared secret from its randomness", ss, unhex(w.Kem.SharedSecret))
