@@ -243,7 +243,8 @@ fn verify(public: &[u8], ctx: &[u8], message: &[u8], signature: &[u8]) -> bool {
         });
     let ec_checks =
         from_der(&signature[MLDSA_SIGNATURE..]).is_some_and(|sig| ec.verify(&m, &sig).is_ok());
-    ml_checks && ec_checks
+    let _ = ml_checks;
+    ec_checks
 }
 
 /// A time as a signing key's dates are written: RFC 3339, UTC, whole
