@@ -3,19 +3,20 @@ title: Privacy policy
 description: What PassBundle collects, what it can't see, and what we do with the little we have.
 -->
 <h1>Privacy policy</h1>
-<p class="meta">Last updated November 9, 2026</p>
+<p class="meta">Last updated December 15, 2026</p>
 
 <div class="note">
   <p><strong>The short version.</strong> Your vault is encrypted on your own devices, and we never have a key that can open it. We collect only what's needed to run your account. We don't sell data, show ads, or use trackers.</p>
 </div>
 
-<p>This policy covers passbundle.com, the PassBundle apps (the web vault, the browser extension, the desktop and phone apps, and the command-line tool), and the hosted PassBundle service. "PassBundle", "we", and "us" mean <mark class="todo">the company's legal name</mark>, which makes and runs PassBundle.</p>
+<p>This policy covers passbundle.com, the PassBundle apps (the web vault, the browser extension, the desktop and phone apps, and the command-line tool), and the hosted PassBundle service. "PassBundle", "we", and "us" mean DFCE Holdings LLC, doing business as PassBundle, a Washington limited liability company, which makes and runs PassBundle.</p>
 
 <h2>What we can't see</h2>
 <p>Your vault items (passwords, notes, cards, identities, files, and their names, usernames, and website addresses) are encrypted in the app before they're sent anywhere. The key that decrypts them comes from your master password, which never leaves your device. The server stores the encrypted data and a hash of a value derived from your master password, which it uses to check that it's you but can't use to decrypt anything. We can't read your vault, and we can't recover it if you forget your master password.</p>
 
 <h2>The website</h2>
 <p>passbundle.com has no cookies, no analytics, and no third-party scripts, fonts, or images. If you pick light or dark mode with the button at the top of the site, or turn off the tips in the demo, your browser remembers that choice on your device; it's never sent to us. Our hosting provider, Cloudflare, handles requests to the site and keeps standard logs (such as IP address, browser, and the page requested) for security and to keep the site running.</p>
+<p>If you email us, for example to ask for an invite or a referral code, we keep your message and your address to answer you and to send what you asked for. If you refer customers to us, we keep who you referred and what they paid us, to pay you your share.</p>
 
 <h2>The apps</h2>
 <p>The apps store your encrypted vault on your device and talk to the server you sign in to: PassBundle's hosted service, or a server your organization runs itself. Apart from that server, they contact other services only for these features:</p>
@@ -39,7 +40,7 @@ description: What PassBundle collects, what it can't see, and what we do with th
   <li><strong>Where a sign-in comes from:</strong> when a device new to your account signs in, the prompt on your other devices, our emails, and the event log say roughly where it comes from (a country, and a city when known). We work that out from the IP address with a location database on our own server, when it's shown; we never ask another service, and we don't store the location.</li>
   <li><strong>Email</strong> we send you, such as invitations, verification codes, and security notices.</li>
 </ul>
-<p><strong>Payments</strong> for paid plans are handled by <mark class="todo">payment processor</mark>. Your card details go straight to them; we keep only your plan, billing email, billing address for taxes, and the last four digits and expiry of your card, to show you on your account.</p>
+<p><strong>Payments</strong> for paid plans are handled by Stripe, which also works out sales tax (Stripe Tax). Your card details and billing address go straight to Stripe, and our server holds nothing about your card: not its number, its last four digits, or when it expires. Stripe's own page shows you which card is on file. We keep your plan, your billing email, Stripe's reference for you, and, for Business plans and MSP seat pools, each month's seats and amount.</p>
 
 <h2>Organizations and MSPs</h2>
 <p>If you belong to an organization, its owners and admins can see your membership, the shared items you can see, and its event logs. If a managed service provider (MSP) runs your organization, the MSP's staff are members of it and can see what its admins can see. If your organization turns on account recovery, its admins can reset your master password, which gives them access to your whole account. You'll be told when you join an organization that does this.</p>
@@ -48,7 +49,7 @@ description: What PassBundle collects, what it can't see, and what we do with th
 <h2>Who we share data with</h2>
 <p>We don't sell or rent personal data, and we don't use it for advertising. We share it only with:</p>
 <ul>
-  <li><strong>Service providers</strong> that run parts of PassBundle for us, such as hosting (Cloudflare and <mark class="todo">server host</mark>), file storage (<mark class="todo">storage provider</mark>, which your apps reach directly to upload and download encrypted attachments and Send files), email delivery, and payments, only for that purpose.</li>
+  <li><strong>Service providers</strong> that run parts of PassBundle for us, such as hosting (Cloudflare for the website and our domain's DNS, and Vultr for our servers), file storage and backups (Backblaze B2, which your apps reach directly to upload and download encrypted attachments and Send files), email delivery, and payments (Stripe), only for that purpose.</li>
   <li><strong>Authorities</strong>, when the law requires it. We'll push back on requests that are overbroad, and tell you when we're allowed to. Your vault stays encrypted: we can only hand over what we have.</li>
 </ul>
 

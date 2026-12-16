@@ -1,6 +1,6 @@
 <!--
 title: PassBundle: a free and open-source password manager
-description: PassBundle is a free and open-source password manager. It fills in your logins, passkeys, and cards, encrypts your vault end to end, and has plans for families, businesses, and MSPs.
+description: A free and open-source password manager. It fills in your logins, passkeys, and cards, encrypts your vault on your device, and has plans for teams and MSPs.
 layout: wide
 script: tour
 -->
@@ -151,10 +151,13 @@ script: tour
       <x-if not link="vault"><p class="lead">The apps for Windows, Mac, Linux, and Android are test builds that sign in to a server you run yourself. The extension isn't in the browsers' stores yet, and our hosted service opens at launch.</p></x-if>
       <x-if link="vault"><p class="lead">The apps for Windows, Mac, Linux, and Android are test builds, and the extension isn't in the browsers' stores yet. All of them sign in to our hosted service, or to a server you run yourself.</p></x-if>
       <x-if link="vault" until="signup"><p class="lead">New accounts on our hosted service aren't open yet. To ask for one, see <a href="/contact/">Contact</a>.</p></x-if>
+      <x-if link="invites"><p class="lead">It opens by invitation, for MSPs, businesses, and people we invite.</p></x-if>
       <div class="actions">
         <x-if link="signup"><a class="button primary" href="{{links.signup}}">Create an account</a>
         <a class="button" href="/download/">Download</a></x-if>
-        <x-if not link="signup"><a class="button primary" href="/download/">Download</a></x-if>
+        <x-if link="invites"><a class="button primary" href="/invite/">Request an invite</a>
+        <a class="button" href="/download/">Download</a></x-if>
+        <x-if not link="invites" until="signup"><a class="button primary" href="/download/">Download</a></x-if>
         <a class="button" href="/download/#server">Run your own server</a>
       </div>
     </div>
