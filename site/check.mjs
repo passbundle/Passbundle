@@ -1,14 +1,17 @@
 // Checks the built site: every internal link and image resolves to a file,
-// every path the PassBundle apps link to exists, and nothing breaks the
-// site's promises (no scripts but our own files, no em dashes). Run after
-// build.mjs:
+// every path the PassBundle apps link to exists, nothing breaks the site's
+// promises (no scripts but our own files, no em dashes), and every page has
+// what search engines and link previews read. Run after build.mjs:
 //   node site/check.mjs            the preview. Lists what's not filled in
 //                                  yet: what blocks passbundle.com, and
 //                                  what doesn't
 //   node site/check.mjs --launch   also refuses what passbundle.com can't go
 //                                  live without: highlighted placeholders,
-//                                  and an empty links.vault or
-//                                  links.extensionZip in site.json
+//                                  an empty links.extensionZip, and an empty
+//                                  links.vault, unless links.invites is
+//                                  filled in (before the hosted server
+//                                  exists, Request an invite stands in for
+//                                  Sign in)
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -63,6 +66,8 @@ function htmlFiles(dir) {
 
 let links = 0;
 const todos = [];
+const structuredData = new Map();
+const pageMeta = [];
 for (const file of htmlFiles(dist)) {
   const html = fs.readFileSync(file, "utf8");
   const rel = path.relative(dist, file);
@@ -75,18 +80,40 @@ for (const file of htmlFiles(dist)) {
   }
   // Only our own scripts: files loaded with defer, and the theme script inline
   // (allowed by its hash in _headers). Nothing else inline, nothing from
-  // anyone else.
+  // anyone else. Structured data for search engines (JSON-LD) is inline
+  // too, and isn't a script: the browser never runs it, so the CSP doesn't
+  // apply to it. It has to be JSON.
   const scripts = html.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi) ?? [];
   if (scripts.length !== (html.match(/<script\b/gi) ?? []).length) problems.push(`${rel}: has a script tag that isn't closed`);
+  const structured = [];
   for (const tag of scripts) {
     if (tag === `<script>${THEME_SCRIPT}</script>`) continue;
+    const data = tag.match(/^<script type="application\/ld\+json">([\s\S]*)<\/script>$/);
+    if (data) {
+      try {
+        structured.push(JSON.parse(data[1]));
+      } catch {
+        problems.push(`${rel}: has structured data that isn't JSON`);
+      }
+      continue;
+    }
     if (!/^<script src="\/[a-z-]+\.js" defer><\/script>$/.test(tag)) problems.push(`${rel}: has a script that isn't one of our own files: ${tag.slice(0, 60)}`);
   }
+  if (structured.length > 0) structuredData.set(rel, structured);
   if (/\son[a-z]+=/i.test(html)) problems.push(`${rel}: has an inline event handler, which the site's CSP blocks`);
   if (/\sstyle="/i.test(html)) problems.push(`${rel}: has an inline style, which the site's CSP blocks`);
   if (/—/.test(html)) problems.push(`${rel}: has an em dash`);
   if (/\{\{|<x-/.test(html)) problems.push(`${rel}: has a placeholder build.mjs didn't fill in`);
   for (const [, text] of html.matchAll(/<mark class="todo">([\s\S]*?)<\/mark>/g)) todos.push(`${rel}: ${text}`);
+  // QS10: the quantum-safe claim stays off the site until sharing, account
+  // recovery, sign-in approvals, and legacy contacts are on the new keys
+  // (quantum-safe pieces 1 to 5). Take this out in the change that adds it.
+  if (/quantum/i.test(html.replace(/<script\b[\s\S]*?<\/script>/gi, ""))) problems.push(`${rel}: mentions quantum, which waits until quantum-safe pieces 1 to 5 ship (QS10)`);
+  // A mailto: link whose words are an address writes to that address.
+  for (const [, to, words] of html.matchAll(/<a\b[^>]*href="mailto:([^"?]+)[^"]*"[^>]*>([^<]*@[^<]*)<\/a>/g)) {
+    if (decodeURIComponent(to) !== words.trim()) problems.push(`${rel}: a link says ${words.trim()} and writes to ${decodeURIComponent(to)}`);
+  }
+  pageMeta.push({ rel, html });
 }
 
 // The CSP allows the inline theme script by its hash, and nothing else inline.
@@ -135,25 +162,87 @@ if (site.indexed === false) {
   problems.push('site.json: "indexed" has to be true or false');
 }
 
+// What search engines and link previews read, on every page: a title and a
+// description of its own, short enough to show whole (160 characters); and
+// on every page but the 404, its canonical address on passbundle.com, the
+// same address for Open Graph, and the preview picture, which has to be
+// there. The homepage says who makes PassBundle and what it is, as
+// structured data.
+const titles = new Map();
+const descriptions = new Map();
+for (const { rel, html } of pageMeta) {
+  const route = `/${rel.split(path.sep).join("/").replace(/index\.html$/, "")}`;
+  const one = (re) => [...html.matchAll(re)].map((m) => m[1]);
+  const [title] = one(/<title>([^<]*)<\/title>/g);
+  const [description] = one(/<meta name="description" content="([^"]*)">/g);
+  if (!title) problems.push(`${rel}: has no title`);
+  if (!description) problems.push(`${rel}: has no description`);
+  else if (description.length > 160) problems.push(`${rel}: its description is ${description.length} characters, and search engines show about 160`);
+  for (const [seen, value, what] of [[titles, title, "title"], [descriptions, description, "description"]]) {
+    if (value && seen.has(value)) problems.push(`${rel}: has the same ${what} as ${seen.get(value)}`);
+    else if (value) seen.set(value, rel);
+  }
+  for (const tag of ["og:title", "og:description", "og:image", "og:image:alt", "og:type", "og:site_name"]) {
+    if (one(new RegExp(`<meta property="${tag}" content="([^"]+)">`, "g")).length !== 1) problems.push(`${rel}: needs one ${tag}`);
+  }
+  if (one(/<meta name="twitter:card" content="([^"]+)">/g).join() !== "summary_large_image") problems.push(`${rel}: needs a twitter:card of summary_large_image`);
+  for (const image of one(/<meta property="og:image" content="([^"]+)">/g)) {
+    if (!image.startsWith(`${ORIGIN}/`) || !resolves(image.slice(ORIGIN.length))) problems.push(`${rel}: its preview picture ${image} isn't on the site`);
+  }
+  const canonical = one(/<link rel="canonical" href="([^"]+)">/g);
+  const ogUrl = one(/<meta property="og:url" content="([^"]+)">/g);
+  if (rel === "404.html") {
+    if (canonical.length + ogUrl.length > 0) problems.push(`${rel}: has an address of its own, which a page that isn't there shouldn't`);
+  } else {
+    if (canonical.join() !== `${ORIGIN}${route}`) problems.push(`${rel}: its canonical address should be ${ORIGIN}${route}`);
+    if (ogUrl.join() !== `${ORIGIN}${route}`) problems.push(`${rel}: its og:url should be ${ORIGIN}${route}`);
+  }
+}
+const home = structuredData.get("index.html") ?? [];
+const org = home.filter((d) => d["@type"] === "Organization");
+const app = home.filter((d) => d["@type"] === "SoftwareApplication");
+if (org.length !== 1 || org[0].legalName !== site.legalName || org[0].name !== "PassBundle") {
+  problems.push("index.html: needs one Organization in its structured data, PassBundle with site.json's legalName");
+}
+if (app.length !== 1) problems.push("index.html: needs one SoftwareApplication in its structured data");
+for (const rel of structuredData.keys()) if (rel !== "index.html") problems.push(`${rel}: has structured data, which only the homepage has`);
+
+// Before the hosted server exists: links.invites, with links.vault empty,
+// puts Request an invite where Sign in and Create an account will be, and
+// passbundle.com can go live without links.vault. Once links.vault is
+// filled in, links.invites isn't used.
+const preServer = site.links.vault === "" && site.links.invites !== "";
+
 // Links passbundle.com can go live without, because the pages read true
 // while they're empty: with links.vault filled in and links.signup empty,
 // they say new accounts aren't open yet and how to ask for one, the store
 // listings arrive whenever each store approves the extension, and the
 // unsigned Firefox zip's link falls back to the list of extension releases,
-// each of which has it. Any other empty link blocks.
+// each of which has it. Before the hosted server, links.vault can wait for
+// it, and after, links.invites isn't needed. Any other empty link blocks:
+// with both links.vault and links.invites empty, the site would have no way
+// in, so that blocks too.
 const CAN_WAIT = {
   signup: "new accounts: until then, with links.vault filled in, the pages say they aren't open yet and how to ask for one",
   chrome: "the Chrome Web Store listing",
   edge: "the Edge Add-ons listing",
   firefox: "the Firefox Add-ons listing",
   extensionFirefoxZip: "the unsigned Firefox zip: until then, Download links the extension's releases, where each has it",
+  ...(preServer ? { vault: "the hosted web vault: until then, Request an invite stands in for Sign in (links.invites)" } : {}),
+  ...(site.links.vault !== "" ? { invites: "not used: links.vault is filled in, so Sign in and sign-up follow it" } : {}),
 };
 const empty = Object.entries(site.links)
   .filter(([, v]) => v === "")
   .map(([k]) => k);
 const blocking = [
   ...todos,
-  ...empty.filter((k) => !(k in CAN_WAIT)).map((k) => `site.json: links.${k} is empty`),
+  ...empty
+    .filter((k) => !(k in CAN_WAIT))
+    .map((k) =>
+      k === "invites"
+        ? "site.json: links.invites is empty, and so is links.vault: fill in links.invites to go live before the hosted server exists, with Request an invite"
+        : `site.json: links.${k} is empty`,
+    ),
 ];
 const waiting = empty.filter((k) => k in CAN_WAIT).map((k) => `site.json: links.${k} is empty (${CAN_WAIT[k]})`);
 
@@ -162,8 +251,10 @@ if (problems.length > 0) {
   console.error(problems.join("\n"));
   process.exit(1);
 }
-console.log(`site ok: ${REQUIRED.length} required paths, ${links} internal links`);
+console.log(`site ok: ${REQUIRED.length} required paths, ${links} internal links, ${pageMeta.length} pages with their titles, descriptions, and previews`);
 console.log(search);
+if (preServer) console.log("before the hosted server: Request an invite stands in for Sign in, and leads to /invite/ (site.json, links.invites)");
+else if (site.links.vault !== "" && site.links.invites !== "") console.log("links.invites isn't used: links.vault is filled in");
 if (blocking.length > 0) {
   console.log(`blocks going live on passbundle.com (${blocking.length}):\n  ${blocking.join("\n  ")}`);
 }

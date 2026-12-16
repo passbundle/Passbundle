@@ -1,6 +1,6 @@
 <!--
 title: PassBundle for MSPs and IT providers
-description: Run every client's password manager from one console, with account recovery on by default, provisioning from Entra ID, each client's passwords to fix, folders with permissions, item history, rollout from your RMM, free staff seats, and one pool of seats across every client.
+description: Every client's passwords in one console, with account recovery on by default, rollout from your RMM, free staff seats, and one pool of seats for all clients.
 layout: wide
 -->
 <section class="page-hero">
@@ -11,7 +11,9 @@ layout: wide
     <div class="actions">
       <x-if link="signup"><a class="button primary" href="{{links.vault}}/#/set-up-msp">Start a trial</a>
       <a class="button" href="/#msp">Try the console</a></x-if>
-      <x-if not link="signup"><a class="button primary" href="/#msp">Try the console</a>
+      <x-if link="invites"><a class="button primary" href="/invite/">Request an invite</a>
+      <a class="button" href="/#msp">Try the console</a></x-if>
+      <x-if not link="invites" until="signup"><a class="button primary" href="/#msp">Try the console</a>
       <a class="button" href="/contact/">Talk to us</a></x-if>
     </div>
   </div>
@@ -172,21 +174,26 @@ layout: wide
   <p class="plans-note">Resell it at your own price. A new client's first five people cost the same as your five hundredth.</p>
 </section>
 
-<section class="band" aria-labelledby="partner-title">
+<section class="band" id="price-lock" aria-labelledby="offer-title">
   <div class="band-inner">
     <div class="split-head">
       <div>
-        <span class="eyebrow">Design partners</span>
-        <h2 id="partner-title">Our first MSPs get six months free</h2>
+        <span class="eyebrow">Joining in our first year</span>
+        <h2 id="offer-title">A {{offers.mspTrialDays}}-day trial, and your price locked</h2>
       </div>
       <div class="split-side">
-        <p class="lead">We're looking for a handful of MSPs to work closely with as we launch. You get six months free once billing starts and a direct line to us, and we hear what your clients need.</p>
+        <p class="lead">Try PassBundle with your clients for {{offers.mspTrialDays}} days, with no card. Start by {{offers.firstYearEnds}}, the end of our first year, and your price never goes up while you stay.</p>
         <div class="actions">
-          <a class="button primary" href="/contact/">Talk to us</a>
+          <a class="button primary" href="/partners/">Partners and referrals</a>
           <a class="button" href="/pricing/#compare">Compare plans</a>
         </div>
       </div>
     </div>
+    <ul class="band-facts">
+      <li><strong>No contracts</strong><span>You pay by the day, and can leave whenever you like.</span></li>
+      <li><strong>Your clients stay yours</strong><span>If one of your clients comes to us directly, we send them back to you.</span></li>
+      <li><strong>Paid for referrals</strong><span>Refer another MSP or a business, and we pay you {{offers.referralShare}} of what they pay us, for as long as they pay.</span></li>
+    </ul>
   </div>
 </section>
 
@@ -222,6 +229,14 @@ layout: wide
     <details>
       <summary>Can a client take its data with it?</summary>
       <p>Yes. A client's admins can export the organization's vault at any time, in a format other password managers import, and remove its MSP, which removes all of the MSP's staff at once.</p>
+    </details>
+    <details>
+      <summary>What if one of our clients goes to you directly?</summary>
+      <p>We send them back to you. A client you look after stays yours. See <a href="/partners/#msps">Partners</a>.</p>
+    </details>
+    <details>
+      <summary>You're a new company. What if PassBundle goes away?</summary>
+      <p>There's no contract to get out of: you pay by the day, and you and each client can export your vaults at any time. And because the server is open source, if PassBundle ever went away, you could run it yourself, with your own data.</p>
     </details>
     <details>
       <summary>Can we host it ourselves?</summary>
