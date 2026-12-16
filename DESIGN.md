@@ -3939,7 +3939,15 @@ Our side gets the group offered and preferred; the other side decides. Microsoft
 - **Rocket's own TLS stays classical.** Rocket 0.5.2 builds its listener's provider from ring itself (`rocket_http`'s `tls/listener.rs`), with no way to give it another, so a server serving HTTPS itself (`ROCKET_TLS`) offers X25519 only. The hosted service and `deploy/README.md` put the server behind Cloudflare or a proxy, and only tests use `ROCKET_TLS`. Making it post-quantum would take Rocket 0.6 (a release candidate) or a patched `rocket_http`, which is the owner's call. Until then the claim "After piece 3" holds for every connection our apps' core and our server make, not for the server's own listener.
 - **The command-line tool:** the packed Node is 24.20.0 (pkg-fetch 3.6.6, which `tools/cli/package-lock.json` pins), with OpenSSL 3.5. `e2e/tests/cli/cli-tls.spec.ts` checks the packed program: the Node inside is 24.5 or later and its first TLS message offers X25519MLKEM768 first with a key share; and the tool signing in reaches a server that takes only X25519MLKEM768, and one that takes only X25519, each of which refuses a client offering only the other group.
 - **Hosting:** the checklist is `deploy/README.md`, "Post-quantum key agreement".
-- **Release sizes** (aws-lc-rs adds C code to every app), from CI's artifacts (zipped, as GitHub lists them): measured on the first CI run of `pq-tls` against the same artifacts from `main`, and added here then.
+- **Release sizes** (aws-lc-rs adds C code to every app): CI's artifacts, zipped as GitHub lists them, from passbundle-apps' CI on its `main` at 564ff24 (run 49716769194, ring) and on `pq-tls` at 3d91d65 (run 49723084159, aws-lc-rs). These are CI's builds: the release profile with the test hooks, so a release is a little smaller, and the difference is about the same. The desktop agent's artifacts didn't change (it uses the OS's TLS).
+
+  | Artifact | What's in it | ring | aws-lc-rs | Added |
+  |---|---|---|---|---|
+  | `core-android` | the core for phones (arm64-v8a) and the emulator (x86_64) | 9.56 MB | 11.00 MB | 1.44 MB (15.1%), about 0.7 MB an architecture |
+  | `core-ios` | the core as static libraries for iPhones and the simulator, before linking | 13.23 MB | 16.02 MB | 2.79 MB (21.1%) |
+  | `passbundle-linux` | the Linux app (x64) | 17.60 MB | 18.28 MB | 0.67 MB (3.8%) |
+  | `passbundle-macos` | the Mac app (Apple silicon and Intel in one) | 32.59 MB | 33.95 MB | 1.36 MB (4.2%) |
+  | `passbundle-windows` | the Windows app (x64), with the agent | 20.75 MB | 21.60 MB | 0.85 MB (4.1%) |
 
 ### The web vault, the extension, and the tool
 
