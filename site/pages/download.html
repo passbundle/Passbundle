@@ -1,6 +1,6 @@
 <!--
 title: Get PassBundle
-description: The PassBundle browser extension for Chrome, Edge, and Brave, test builds of the apps for Android, Windows, Mac, and Linux, the web vault, the command-line tool, and the open-source server you can run yourself.
+description: The PassBundle extension for Chrome, Edge, and Brave, test builds of the apps for Android, Windows, Mac, and Linux, and the server to run yourself.
 layout: wide
 -->
 <section class="hero solo get-hero">
@@ -62,6 +62,8 @@ layout: wide
       <p>The web vault is your whole vault in any browser, with nothing to install.</p>
       <div class="get-do">
         <x-if not link="vault"><p class="get-soon">Sign-in opens at vault.passbundle.com at launch.</p></x-if>
+        <x-if link="invites"><div class="actions"><a class="button primary" href="/invite/">Request an invite</a></div>
+        <p class="fine">It opens by invitation, for MSPs, businesses, and people we invite.</p></x-if>
         <x-if link="vault" until="signup"><div class="actions"><a class="button primary" href="{{links.vault}}">Sign in</a></div>
         <p class="fine">New accounts aren't open yet. To ask for one, see <a href="/contact/">Contact</a>.</p></x-if>
         <x-if link="signup"><div class="actions">

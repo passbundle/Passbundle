@@ -78,7 +78,7 @@ Every Business client (all but Summit Accounting) has single organization, Membe
 
 ### The Rivera Family (`rivera-family.test`)
 
-A family organization (no policies): Carmen Rivera (owner, no two-step login; Diego is her legacy contact, with takeover after 7 days), Diego Rivera (admin, authenticator; also a member of Summit Accounting), Sofia Rivera (member, a teenager, no two-step login), Marisol Rivera (invited, hasn't joined). Folders: Household (everyone can edit), Streaming and kids (Sofia can view), Money (Sofia has none), Travel documents (Sofia can view but not see passwords), and a School account template.
+A family organization (no policies), made as a family as New organization's "A family or a group" makes one, so it has the invite link on any server: Carmen Rivera (owner, no two-step login; Diego is her legacy contact, with takeover after 7 days), Diego Rivera (admin, authenticator; also a member of Summit Accounting), Sofia Rivera (member, a teenager, no two-step login), Marisol Rivera (invited, hasn't joined). Folders: Household (everyone can edit), Streaming and kids (Sofia can view), Money (Sofia has none), Travel documents (Sofia can view but not see passwords), and a School account template.
 
 ### Alex Morgan (`morgan-home.test`)
 

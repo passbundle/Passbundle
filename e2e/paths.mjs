@@ -149,6 +149,10 @@ export const keyChangeServerPort = process.env.KK_KEY_CHANGE_SERVER_PORT ?? "821
 // organization, and whose files' folder the tests of an item's files make
 // fail, which they start themselves (tests/api/attachment-uploads.spec.ts).
 export const attachmentUploadsServerPort = process.env.KK_ATTACHMENT_UPLOADS_SERVER_PORT ?? "8215";
+// A server that keeps its data, which the tests of the server's secret stop
+// and start again, with its secret's file as it was and changed
+// (tests/api/server-secret.spec.ts).
+export const serverSecretServerPort = process.env.KK_SERVER_SECRET_SERVER_PORT ?? "8220";
 // The site rules tests (tests/site-rules.spec.ts): a feed of their own, over
 // plain HTTP on 127.0.0.1, signed with the test vectors' key, and two servers
 // of their own that mirror it as an operator's feed (SITE_RULES_FEED): one
