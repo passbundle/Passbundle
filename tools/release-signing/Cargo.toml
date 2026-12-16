@@ -1,0 +1,28 @@
+[package]
+name = "release-signing"
+version = "0.1.0"
+description = "PassBundle's offline signing tool: composite ML-DSA-87 and ECDSA P-384 keys and signatures (RFC 10073) for releases, the agent's updates, and the site rules feed"
+license = "AGPL-3.0-only"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+
+# Its own workspace: nothing else in this repository is Rust.
+[workspace]
+
+# RustCrypto only (DESIGN.md, "Quantum-safe encryption", "Libraries"):
+# ML-DSA-87 signing in its deterministic variant (FIPS 204) from `ml-dsa`,
+# ECDSA P-384 with RFC 6979's nonces from `p384`, SHA-512 for RFC 10073's
+# message from `sha2`, and new keys from the OS's random source through
+# `rand_core`. Secrets are wiped when they're dropped (`zeroize`).
+[dependencies]
+base64 = "0.22"
+ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "zeroize"] }
+p384 = { version = "0.13", default-features = false, features = ["ecdsa"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+serde_json = "1"
+sha2 = "0.10"
+zeroize = "1"
+
+[profile.release]
+opt-level = 3
