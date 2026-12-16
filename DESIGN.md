@@ -3658,6 +3658,393 @@ Built on the inherited emergency access feature (web vault and server). Bitwarde
 - A printable instructions sheet helps the family find the account.
 - **Open:** letting owners exclude items or folders. Upstream grants the whole vault.
 
+## Getting back into a personal account (D47, D49)
+
+Design, December 15, 2026. **Status: the owner's answers of December 15 (D47.1 to D47.6 and D49) are built into it as given. What it chose where those answers left room, and its questions for the owner, are at its end ("Choices made here", "Questions for the owner"). Nothing is built yet.** It changes keys and sign-in, so this note and its test vectors (`docs/vectors/recovery-code-v1.json`, `docs/vectors/recovery-helpers-v1.json`) come before any code.
+
+**The rule it keeps:** the server never holds a key that opens a vault. A lost second step is a sign-in problem, and the server can fix it without opening anything. A lost master password is a key problem: only another key the person set up earlier can help, and every such key here is either on the person's own paper (the recovery code) or split so that neither the server nor a helper can use their part alone.
+
+### Who it covers
+
+Personal accounts: Free, Premium, and the members of a family, each in their own account (a family's owners are its members' helpers by default, "Recovery helpers"). Organizations keep their own policies: a business's account recovery by its admins, its master password policy, and its two-step login rules stay as they are ("Two-step login for admins", "Enrolling at unlock"), and where they meet these rules, "People a two-step rule covers" (below) says which wins. Legacy contacts stay as they are: a contact gets the vault; a helper never does.
+
+### The ways back
+
+| Lost | Way back | What it takes | Wait (default; the person's setting) |
+|---|---|---|---|
+| Master password | An app on a device that still unlocks (D47.5) | Fingerprint, face, or PIN on that device; two-step login where it's on; a code by email after a PIN | None |
+| Master password | The recovery code (D47.1) | The code, a code by email, two-step login where it's on | 3 days |
+| Master password, the second step, or both | A helper (D47.6, D49) | A code by email, and a helper's approval on their own device of the number read to them | 24 hours |
+| Second step, master password known | The two-step recovery code | The master password and that code (upstream's, now kept as a hash) | None |
+| Second step, master password known | Self-service (D47.4) | The master password and a code by email | 7 days |
+| Master password and second step, with the recovery code but not the two-step recovery code | A helper | As above | 24 hours |
+| Master password, every device that unlocks, the recovery code (or the mailbox), and no helper | Nothing | Delete the account and start again with the same email. Nobody at PassBundle can open that vault. | |
+
+A legacy contact's takeover ("Legacy contacts") stays a way in for someone the person trusts with the vault itself. A helper's approval cuts the wait of whichever path it's added to ("Waits").
+
+### Master password rules (D47.3)
+
+The same rules wherever a master password is set or changed for an account: signing up, changing it, a legacy contact's takeover setting the grantor's new one, the end of a recovery (code, helper, or a device that still unlocks), in the web vault, the extension, and our apps. The command-line tool sets none: a sign-in that must set one (an admin's recovery, a weak password) already signs it out with a sentence pointing to the web vault (`login.command.ts`), and that stays.
+
+- **Length:** at least 15 characters, at most 256, counted as Unicode code points in NFC, as a local vault counts them ("The master password", under local vaults). The 15 is NIST SP 800-63B-4's for a password used alone; 256 leaves room for any sentence (NIST asks for at least 64).
+- **No composition rules:** no required digits, capitals, or symbols. Spaces count like any character.
+- **Refused, in this order, and only the first problem is said:**
+  1. Broken text (unpaired surrogates) and characters Unicode hasn't assigned, as for a local vault.
+  2. Fewer than 15 or more than 256 characters: "Use at least 15 characters." / "That's longer than 256 characters."
+  3. **The account's email or "passbundle" in it:** compared in lowercase, with spaces, hyphens, dots, and underscores taken out of both: the whole email, the part before the `@` when it's 4 characters or more, and `passbundle`. "Leave your email address out of it." / "Leave the word PassBundle out of it."
+  4. **Guessable:** zxcvbn's score under 4 (fewer than 10^10 guesses by its estimate), with the email, its parts, "passbundle", and the account's name as zxcvbn's user inputs. zxcvbn's own lists are the list of common passwords: about 30,000 from leaked password sets, English words, names, and words from TV and film, which both implementations already carry (upstream's `zxcvbn` in the web clients, the `zxcvbn` crate in the core, where local vaults use it). "That's too easy to guess. Try a longer sentence that only you would write."
+  5. **Leaked:** seen at least once in Have I Been Pwned's Pwned Passwords, asked as "Exposed passwords" asks (5 characters of its SHA-1 hash, padded answers, nothing kept). "That password is in a list of leaked passwords. Pick another." Not a box to untick any more. When the service can't be reached within 10 seconds, the password is taken and the device asks again the next time it's unlocked with that password and the service answers; a match then says, over the vault, "Your master password is in a list of leaked passwords. Change it." with Change it. Our apps ask the service themselves, as the web vault does, from the core (`api.pwnedpasswords.com`, the same request), never through our server.
+- **The guide**, on the personal sign-up screen above the fields, word for word: "Your master password is the one password we can't reset. Make it a sentence only you would write: at least 15 characters, used nowhere else, and not a quote or a song lyric. Spaces are fine. Next you'll get a recovery code. Keep it somewhere safe, like with your passport." Elsewhere (changing it, the end of a recovery) the first three sentences only.
+- **Suggest one:** a small link under the field, never a value already in it. It puts six random words from the generator (EFF's long list, 77.5 bits, as local vaults do) in both fields and shows them, so they can be written down.
+- **Organizations' policies add to these and never lower them:** upstream's master password policy (its minimum length, score, and character rules) still applies to a business's members on top, in the web vault's and the extension's own checks; our apps already read it.
+- **What the server can and can't check:** it never sees the master password, only the hash a device makes from it, so it can check none of this. A changed client, or a script against the API, can set any password. The rules protect people from a weak choice in our clients, not from someone determined to make one. What the server does check is unchanged: the KDF settings ("KDF settings an account can have"), and that a password change proves the old one (or, for the paths below, what each takes instead).
+- **One shared check in each code base:** the web clients' `libs/common/src/key-management/keykeeper/master-password-rules.ts`, used by upstream's input password component through a `// Keykeeper:` block (sign-up, change, takeover, and the recovery pages), and the core's `core/src/password_rules.rs`, used by sign-up, changing it, and the recovery screens. The two agree on a shared list of examples and verdicts, `docs/vectors/master-password-rules-v1.json`, copied into both ("Build order").
+- **Later, after launch: hardening with the server (OPRF, RFC 9497).** The device would blind the master password, the server would apply a key of its own (kept outside the database, like the server's secret) and send it back, and the device would unblind it and feed the result into the KDF with the password. A copy of the database alone would then be no use for guessing: every guess would need the server, which limits how fast anyone can ask. It would slot in as a new KDF type beside PBKDF2 and Argon2id: prelogin names it, the device does the OPRF round before the KDF, and a password change moves an account onto it. It changes how the master key is made, so it needs its own note, vectors, and the outside review; upstream's SDK can't do it, so the web clients would need a bridge like the hybrid wrap's; and the server's OPRF key becomes something whose loss locks every account out, so it needs a backup plan first.
+
+### The recovery code (D47.1)
+
+A second key to the vault, on paper. It's 12 words from EFF's long list (7,776 words, 155 bits), shown once at sign-up to save or print. It opens a copy of the user key that the server keeps and can't open.
+
+**Making it.** For every personal account at sign-up, after the master password, in every client that makes an account. The device takes 12 words from the OS's random source: each 2 bytes, read big-endian, below 62,208 (7,776 times 8) picks the word at the remainder by 7,776, and anything at or above it is dropped, so every word is equally likely. Settings can make a new one or turn it off (below).
+
+**From the words to what's kept** (`recovery-code-v1.json` pins every step):
+
+- The code's text is the 12 words in lowercase, joined by single spaces (all ASCII).
+- `prk` = HKDF-Extract-SHA256(salt `passbundle recovery code v1`, the text).
+- **The proof** = HKDF-Expand(prk, `proof`, 32 bytes). The device sends it, in standard base64, to show it has the code. The server keeps only its SHA-256 and compares in constant time, so a copy of the database can't be replayed.
+- **The wrap key** = HKDF-Expand(prk, `wrap`, 64 bytes): the first 32 bytes encrypt and the last 32 authenticate, as a type 2 key. It never leaves the device.
+- **The wrap** = the user key (64 bytes) as a type 2 string under the wrap key, with a random IV. The server keeps it as it came and can't open it.
+- The proof and the wrap key are independent outputs, so the server, which learns the proof when the code is used, learns nothing about the wrap key. 155 bits can't be guessed, so no slow KDF is needed (NIST asks a slow one only of secrets under 112 bits).
+- The user id isn't in the derivation: a device that has only an email can't learn the account's id without telling whether the email has an account. The code is random for each account, so nothing needs to tell two accounts' codes apart.
+
+**Typed back** (each rule pinned by the vectors' typed forms): anything outside ASCII is refused ("That has a character a recovery code doesn't."); letters are lowercased; every run of other ASCII characters (spaces, line breaks, commas, the sheet's numbers) separates words; each word must be on the list ("Word 5 isn't one of the recovery code's words. Check it."), and there must be exactly 12 ("A recovery code has 12 words. That's 11."). A two-step recovery code typed here (32 letters and digits) gets "That's a two-step recovery code. This field takes your 12-word recovery code." Nothing goes to the server until the words check out.
+
+**The sheet:** a page to save as a PDF or print, made on the device: "PassBundle recovery code", the 12 words numbered in two columns, the account's email, the server's address, the date it was made, and three lines: "This sheet and your email open your vault after a wait. Keep it somewhere safe, like with your passport, not on this device. A new sheet replaces this one." The screen shows the words with Save as PDF, Print, and Copy (the copy is cleared from the clipboard after 60 seconds, as items' copies are), and holds Continue until "I saved my recovery code" is ticked. Nothing on the sheet comes from the vault.
+
+**Using it** (the device asks in this order; the server answers each step on the token endpoint, so the second step works exactly as at sign-in):
+
+1. **"Forgot your master password?"** under the master password field, on the web vault, the extension, and our apps. It offers "Use my recovery code" and "Ask a helper".
+2. **The words.** The device checks them, then sends `POST /identity/connect/token` with `grant_type=keykeeper_recovery_code`, `username` (the email), `keykeeperRecoveryProof` (the proof), and its device's identifier, type, and name, as a sign-in sends them. An unknown email, an account without a code, and a wrong code all get the same answer after the same work, "That recovery code isn't right." (400). A right one goes on; nothing is sent by email before the code checks out, so nobody without the code can make emails go out.
+3. **Two-step login, where it's on:** the same 400 with the account's two-step providers as a password sign-in gets, and the same second try with `twoFactorProvider` and `twoFactorToken`. The two-step recovery code counts, and turns two-step login off as it does at sign-in.
+4. **A code by email:** 8 digits, kept as a hash, good for 10 minutes, at most 3 sends and 5 tries (the new-device check's). The answer carries `KeykeeperRecovery`: the request's `id`, a `token` for this device (32 random bytes, base64url; kept as its SHA-256), and `stage: "email"`. The device sends the code with `keykeeperRecoveryId`, `keykeeperRecoveryToken`, and `keykeeperRecoveryEmailCode`.
+5. **The wait starts** (the account's code wait as it is at that moment, "Waits"), and the notices go out ("Notices and Cancel"). The answer: `stage: "waiting"`, `endsAt`. The device keeps the request's id and token (the web vault in the browser's local storage, the apps in the OS's secret store beside the refresh token, by server and email) and shows "Your vault opens on this device on December 18 at 10:41. We've told your email and your devices; if this wasn't you, any of them can cancel it."
+6. **After the wait,** on the same device: the same grant with the request's id and token and the proof again (the words are typed again; the device never keeps them). The server checks the request is this device's (identifier and token), not canceled, and past its end, and answers 200 with a recovery session (below) and `KeykeeperRecovery: { "kind": "code", "wrap": ... }`.
+7. **The device opens the wrap** with the wrap key, and checks the user key opens the account's private key and hybrid private form (their MACs first). Any failure: "Your recovery code didn't open your vault." and nothing is kept. The server checks the user key proof when it finishes ("The user key proof").
+8. **A new master password** (the rules above), and **a new recovery code**, shown as at sign-up. Then `POST /api/keykeeper/recovery/finish` (below), and the device is signed in.
+
+**The recovery session:** an access token whose `keykeeper_signin` is `recovery`, good for 15 minutes, with no refresh token. Every route refuses it with 401 but `POST /api/keykeeper/recovery/finish`, as the two-step setup session is refused everywhere but its own routes. The answer that gives it carries what a sign-in's answer carries for unlocking (`Key`, `PrivateKey`, `KeykeeperKemPrivateKey`, the KDF settings), so the device needs no sync before it finishes.
+
+**Finishing** (`POST /api/keykeeper/recovery/finish`, from the recovery session): the new master password's hash, the user key under the new master key, the KDF settings (checked as any, "KDF settings an account can have"), the user key proof (which must match the account's: a device that opened a different key can't save anything), and the new recovery code's proof hash and wrap (for a helper's request, new halves for that helper instead, and the account's code, if any, stays). The server saves it as a password change is saved (`save_from`, compared under the account's lock), with a new security stamp, so every other session ends; replaces the code; marks the request done; records the device as one that has finished a sign-in, with a device token ("New-device check"), and in the sign-in history; tells the email and the devices ("Your master password was reset with your recovery code on <device>, <place>."); and answers with a sign-in for this device, as a password sign-in would (a two-step setup session where a rule requires it). Two-step login stays as it was: the person proved it at step 3.
+
+**In Settings** (web vault: Settings, Security, "Getting back in"; the apps: Settings, "Getting back in"; the extension opens the web vault's page): when the code was made, "Make a new recovery code" (shows a new one; the old one stops working once the new one is saved), and "Turn off the recovery code" ("Without a recovery code, a forgotten master password can only be recovered with a helper, or not at all."). Both ask for the master password again, as "Confirming sensitive changes" does, and only from a session that signed in with the master password or single sign-on (not one from an approval, an API key, or a recovery session). Both tell the email and every device. Turning it off deletes the wrap and the proof's hash.
+
+**A key change makes a new code** (see "Questions for the owner", R1): the web vault's key change shows a new recovery code to save before it saves anything, and sends its proof hash and wrap under the new user key in the same transaction as everything else ("Key changes and imports: everything or nothing", which refuses a key change without them while the account has a code). The old sheet stops working. With the code turned off, nothing is asked.
+
+**An email change** leaves the code as it is (nothing in it names the email). A request waiting when the email changes is canceled, and both addresses are told. **Deleting the account** deletes the code's wrap and hash. **Leaving a family** changes nothing.
+
+### Waits
+
+Three settings per account, each in whole hours from none to 90 days (the screens offer None, 1 hour, 24 hours, 3 days, 7 days, 14 days, 30 days, and 90 days):
+
+| Wait | Default | Used by |
+|---|---|---|
+| Recovery code | 3 days | "The recovery code" |
+| Lost second step | 7 days | "A lost second step" |
+| Helper | 24 hours | A helper's approval, on any path ("Recovery helpers") |
+
+- **Raising one takes effect at once. Lowering one takes effect only after the old wait has passed:** lowering the code wait from 3 days to none on December 15 at 10:00 keeps it at 3 days until December 18 at 10:00. The setting shows both ("3 days, then none from December 18"), and raising it again in between cancels the lowering. So someone who gets into a session can't lower a wait and use it at once: the person has the old wait to see the notice and put it back.
+- **A request keeps the wait in effect when it starts** (when its email code is entered): a setting changed meanwhile doesn't move it, and Cancel is how the person stops one.
+- **A helper's approval cuts any wait:** a request a helper approved ends at the later of the approval and its start plus the helper wait, and never later than its own path's end. With the defaults, a recovery code request a helper approves an hour in ends 24 hours after it started, not 3 days.
+- **Changing them:** the same sessions and the same confirmation as the recovery code's settings, and every change tells the email and every device ("Your recovery code wait was lowered from 3 days to none. It takes effect on December 18 at 10:00.").
+- **None means none:** with a wait of none, the vault opens as soon as the other steps are done, and the notices tell the person afterwards. The setting says so: "With no wait, someone with your recovery code and your email gets in at once, and you hear about it after."
+
+### Notices and Cancel
+
+Every wait starts with notices on every channel the account has, and anything that tells the person can stop it.
+
+- **What tells them:** a recovery request entering its wait (any path); a helper opening or approving one; a request finished; a recovery code made, turned off, or used; a wait lowered; a helper named, accepting, confirmed, removed, or stopping; a master password set from a device that still unlocks; a new sign-in (below); and an email change (to both addresses).
+- **By email,** to the account's address: what started, from which device, where (the server's location database, "Where a sign-in comes from", with its credit), when it ends, and a link, "This wasn't me: cancel it", to `<web vault>/#/recovery-cancel?t=<token>`. The token (32 random bytes, kept as its SHA-256, one per request, good until the request ends) is after the `#`, so it never reaches a server's log; the page sends it in a request's body (`POST /api/keykeeper/recovery/cancel-by-email`), and needs nothing else, since canceling only stops something. A reminder 24 hours before the end, for waits of 2 days or more, and an email when it's finished.
+- **On every signed-in device:** the account's sessions list what's waiting (`GET /api/keykeeper/recovery/waiting`: each request's kind, device, where it comes from, when it started and ends, and whether a helper approved it), and the web vault, the extension, and our apps ask every 10 seconds while the vault is unlocked and on screen, as they ask for new-device checks. Each shows a prompt over the vault: "Someone is getting back into your account", the kind ("with your recovery code", "with a helper, Cleo", "after losing their second step"), the device, the place, and when it ends, with **Cancel it** and **It's me**. "It's me" closes the prompt on that device and asks nothing more. Phones with a UnifiedPush distributor get the existing `{"kind":"sign-in"}` push, and the phone's check counts these too ("Push to phones"). Settings, "Getting back in", lists them as well.
+- **Cancel** (`POST /api/keykeeper/recovery/requests/<id>/cancel`) from any session of the account but a recovery session, or the email's link: the request ends at once, its stage becomes `canceled`, nothing is released, and the device that asked sees "This was canceled from one of your devices or your email." The email and every device hear that it was canceled, and from where. Starting again is a new request, with new notices.
+- **Nothing is ever sent by text message.** No path here, or anywhere in PassBundle, uses a phone number.
+
+### Two-step login at sign-up (D47.2)
+
+Not required. It's the next step at sign-up, after the recovery code, with Skip.
+
+- **The step:** "Add a second step", with one line: "Then a stolen master password isn't enough to sign in." First a passkey or security key, where the device can make one: the web vault and the extension use the browser's WebAuthn, as Settings, Two-step login does. Otherwise an authenticator app: its QR code and key, and a field for its first code. Then the two-step recovery code, shown once (below), with "I saved it". **Skip** is a plain link on every screen of the step, and says nothing more.
+- **In our apps** (see R7): an authenticator app, set up in the app through the same server calls the web vault makes (`get-authenticator`, then `authenticator` with the key, the first code, and the master password's hash); "Use a passkey or security key instead" opens the web vault's Settings, Two-step login in the browser. The apps can't make a credential yet (they sign with security keys, but don't register them, and can't reach Apple's or Google's passkeys).
+- **Upstream's flows otherwise:** what's set up is upstream's two-step login, with its rules ("Two-step login settings").
+- **The check-up, a week later:** seven days after setting it up, if no sign-in has used the second step since, the next unlock in the web vault, the extension, or our apps shows one line over the vault: "Check your second step still works", with Check it (it asks for a code from the authenticator app, or a touch of the key, and says "It works." or "That didn't work. Set it up again or use another way." with a link to Settings) and Not now (asks again the next day). The server keeps when the second step last worked (any sign-in or check-up with it) and answers `GET /api/keykeeper/two-step-checkup` with whether it's due; `POST /api/keykeeper/two-step-checkup` takes the provider and token and checks them as a sign-in would.
+- **The two-step recovery code is kept as a hash now** (NIST SP 800-63B-4: saved recovery codes are stored hashed): `users.totp_recover` holds `h1.` and the base64 of SHA-256 of `passbundle two-step recovery code v1`, a zero byte, and the code in its canonical form (spaces and hyphens taken out, letters lowercased). It's shown only when it's made: setting up the first method (and the two-step setup session's `keykeeperRecoveryCode`), and Settings, Two-step login's "View recovery code", which becomes "Make a new recovery code" (it asks for the master password, makes a new code, and shows it once; the old one stops working). Using it at sign-in works as before (it turns two-step login off, and a new one is made when a method is set up again). Codes kept in the clear from before are cleared (there are no users).
+
+### A lost second step (D47.4)
+
+For someone who knows their master password and can't use their second step: self-service, with a wait no person at PassBundle can shorten.
+
+- **Where:** the second step's screen, under "Use another way": "I lost my second step". The web vault, the extension, and our apps.
+- **Steps:** the master password has already checked out (the screen is reached after it). The device sends the password grant again with `keykeeperLostSecondStep: "start"`. The server sends a code by email (as above) and answers `KeykeeperRecovery` with `stage: "email"`; with the code, the request starts its wait (the account's lost second step wait, 7 days by default) and the notices go out. The screen offers the two-step recovery code first ("If you have your two-step recovery code, use it instead: it works at once."), and the waiting page offers "Ask a helper to shorten this" ("Recovery helpers").
+- **After the wait,** on the same device: the password grant with the master password and the request's id and token. The server turns every two-step method off (as the two-step recovery code does, which also forgets remembered devices), changes the security stamp (every other session ends), records this device as having finished a sign-in, and signs it in. If a rule requires two-step login of the person, the answer is the setup session instead ("Two-step login for admins"). The email and every device hear of it. The person sets up a second step again in Settings; the nudge reminds them ("A nudge for everyone else").
+- **Support can only point people there.** The admin page's "Remove 2FA" (`POST /admin/users/<id>/remove-2fa`, upstream's) is removed, with its button. Nobody at PassBundle turns someone's two-step login off. For a self-hosted server that sends no email, see R5.
+
+#### Sign-in history and "This wasn't me"
+
+- **The history:** each sign-in that gets a session (a password, single sign-on, another device's approval, an API key, a recovery's end) adds a row: when, the device (type and name, as the new-device prompt names it, and its identifier), how, and the address (`keykeeper_sign_in_history`). Kept 90 days, then deleted by the server's daily job. Refreshing a session isn't a sign-in.
+- **Where it's shown:** Settings, Security, "Sign-in history" in the web vault, and Settings, "Sign-in history" in our apps: newest first, each row "Web vault in Firefox, Berlin, Germany (203.0.113.7), December 15 at 10:41, with your master password", the place worked out when it's shown from the server's own location database, with its credit ("Where a sign-in comes from"). No address leaves the server for this. Each row has "Sign out this device" (ends that device's sessions and forgets its device token and remembered two-step login).
+- **A new-sign-in email** (upstream's new-device email, ours now) for a sign-in on a device the account hasn't used: the device, the place, the time, how, and "This wasn't me".
+- **"This wasn't me"** (`<web vault>/#/not-me?t=<token>`, the token as the Cancel link's, good for 7 days, for that sign-in only): the page says what it does and asks once: "Sign out <device> and change your master password?" Then (`POST /api/keykeeper/not-me`) the server ends that device's sessions, forgets its device token and remembered two-step login (so it's a new device again, and the new-device check or two-step login holds it next time), cancels any recovery request from it, and marks the account so the next unlock on any device asks for a new master password (the current one, then a new one by the rules) before the vault opens (`keykeeperMustChangePassword` in the sync and the profile). The email and every device hear of it.
+
+### A device that still unlocks (D47.5)
+
+Someone who has forgotten their master password but still unlocks an app with a fingerprint, face, or PIN can set a new one there. The app already holds the user key, so no key moves.
+
+- **Where:** our apps' unlock screen ("Forgot your master password?", which unlocks with biometrics or the PIN first) and Settings, "Change master password" ("I don't remember it"), on a device where biometrics or a PIN is set up. Not the web vault (it has neither); the extension's biometrics and PIN are upstream's, and stay as they are (see "Not in this").
+- **What it asks:** the unlock itself, made for this (a fingerprint or face prompt that says "Set a new master password", or the PIN typed again); then two-step login where it's on, as a sign-in asks it; then, only when the unlock was the PIN, a code by email ("A PIN is easier to watch over a shoulder than a fingerprint, so we're also sending a code to your email."); then the new master password by the rules.
+- **The server's side** (`POST /api/keykeeper/password/without-current`, from a signed-in session of that device, with the same sessions allowed as for the recovery settings): the new hash, the user key under the new master key, the KDF settings, the user key proof (which must match the account's: a stolen session token without the user key can't replace the vault's key with one of its own), the second step's provider and token where two-step login is on (`POST /api/keykeeper/password/without-current/challenge` gives a security key's challenge and Duo's address, and sends an emailed code), and `unlockedWith` (`biometrics` or `pin`) with the email code when it's `pin`. Saved as a password change, with a new security stamp; the device signs in again with the new password.
+- **What the server can't check:** how the app was unlocked. `unlockedWith` is the app's word. An app changed to say `biometrics` after a PIN skips the email code, but such an app already holds the user key, and could read the vault anyway. The rule protects the person from someone at their unlocked device, not from their own app.
+- **Notices:** the email and every device ("Your master password was changed on <device> without the old one."), with "This wasn't me" in the email.
+- **"Do you still remember it" checks:** our apps ask for the master password even where biometrics or a PIN is on, as local vaults do: three days after the account's first unlock on the device (or after the master password was last set there), a month after that, then every three months. "Not now" asks again the next day. A right password resets the clock; "I don't remember it" goes to the reset above.
+
+### Recovery helpers (D47.6, D49)
+
+A helper is someone with a PassBundle account whom the person names, a son for a parent, say. To get back in, from a forgotten master password or a lost second step, the person starts on a new device, phones the helper, reads them a two-digit number, and the helper approves on their own device. The helper never sees the vault, and the server can't open it.
+
+**The keys,** for each helper (`recovery-helpers-v1.json` pins every step):
+
+- The person's device makes two random 64-byte halves: **the helper's half** and **the server's half**.
+- **The recovery key** = HKDF-SHA256(the helper's half then the server's half, salt `passbundle recovery helper v1`, info the entry's id, a zero byte, and the person's id; 64 bytes). **The key wrap** = the user key as a type 2 string under it. The server keeps the key wrap.
+- **The helper's half is wrapped to the helper's account's hybrid key**, a hybrid wrap of purpose 7, `recovery helper`, its context the entry's id, the person's id, and the helper's id ("Quantum-safe encryption", "Formats"). The server keeps it and can't open it; only the helper's app can.
+- **The server's half goes to the server,** which seals it with a key from its own secret (piece 6's: HKDF-SHA256 of the secret, label `passbundle recovery helper halves v1`; AES-256-GCM, `v2.` and the nonce, ciphertext, and tag, bound to the entry and the person). So a copy of the database without the server's secret doesn't have it.
+- **Neither half opens anything alone:** the key needs both, and the vectors show each half alone, the halves swapped, and the right halves under another entry all failing the key wrap's MAC. The server's half is useless without the helper's app; the helper's half is useless without the server, which gives its half out only to the person's own new device, after the approval and the wait.
+- **The person's record of whose key they checked** (the pin): a type 2 string under the person's user key of `passbundle helper pin v1`, the entry's id, the helper's id, and the SHA-256 of the helper's hybrid public key, joined with zero bytes. The server keeps it and can't change it unseen. When the person's device makes new halves (a key change, a recovery), it wraps only to the key its pin names.
+
+**Naming a helper** (Settings, "Getting back in", Helpers, "Add a helper"):
+
+1. The person types the helper's email. The server sends an invitation to that address and says only "Invitation sent", whether or not it has an account (`POST /api/keykeeper/recovery/helpers`). The email says what a helper does in two sentences: "Ana wants you as a helper. If Ana is ever locked out of PassBundle, you'd approve getting back in from your own device when Ana calls, and you'd never see Ana's passwords." Someone without an account makes one from the link.
+2. The helper accepts in the web vault or our apps (Settings, "People you help", or the link): `POST /api/keykeeper/helping/<entry id>/accept`.
+3. The person's device, unlocked, shows the helper's 8-word fingerprint phrase (the account phrase from "Formats", "What else names a key"), with "Ask Ben to open Settings, People you help, and check the phrase there is the same.", then Confirm. Confirming makes the halves, the wraps, and the pin, and sends them (`POST /api/keykeeper/recovery/helpers/<id>/confirm`, with the master password again). The helper sees "You're Ana's helper."
+- **"Setting this up for a parent?"** is a link on the sign-up screen. Chosen, the guide gains a line ("You can be their helper: if they're ever locked out, they call you and you approve it on your phone."), and sign-up gets a last step, "Name a helper", which names the helper by email and, when the helper is there and already has an account, accepts and confirms on the spot: the helper accepts on their own phone, and the parent's screen shows the phrase to compare. Skip leaves it for Settings.
+- **Up to 5 named helpers** each, besides a family's owners. Any one of them can help. A helper can stop being one at any time (Settings, "People you help", "Stop helping Ana"), and the person can remove one; either deletes the entry, the server's half with it, and tells the other.
+- **Who can be a helper:** any account with a hybrid key, other than the person and other than an MSP's staff member's own account (see "People a two-step rule covers"). Someone on an MSP's staff can't name helpers at all.
+
+**In a family, the owners are every member's helpers by default** (D49). A member can opt out per family (Settings, "Getting back in": "Let the owners of Smith Family help me get back in", on by default), and the owners are told.
+
+- **How a member's app knows the owner's key is the owner's** (see R4): each owner's own app publishes a tag on their key, which only someone holding the family's key can make: HMAC-SHA256 under HKDF-SHA256(the family's organization key, salt `passbundle family helpers v1`, info the family's id; 32 bytes) of `owner`, the family's id, the owner's id, and the SHA-256 of the owner's hybrid public key, joined with zero bytes, written `v1.` and base64url without padding (`PUT /api/keykeeper/organizations/<id>/owner-tag`, only for oneself, only by an owner). A member's app checks the tag with the family's key before it wraps anything to that owner, and shows the owner's 8-word phrase on the helpers page for anyone who wants to compare it in person. A hacked server alone can't make a tag for a key of its own.
+- **When:** at each unlock, a member's app (web vault, extension's background work, our apps) asks for the family's owners and their tags (`GET /api/keykeeper/organizations/<id>/owner-helpers`) and makes the entries it's missing, as "Enrolling at unlock" enrolls in account recovery. An owner with no tag yet, or a tag that doesn't check out, gets no entry, and the member's helpers page says "Waiting for Ana's app to vouch for Ana's key."
+- **Owners help each other:** each owner is a member too, and the family's other owners are their helpers. Nobody is their own helper.
+- **When it ends:** an owner who stops being an owner (demoted, leaving, removed) stops being every member's family helper: the server deletes those entries with their server's halves, and the members are told. A member who leaves the family, or is removed, loses the family's entries. A new owner becomes everyone's helper at their next unlocks, once their tag is published.
+
+**Asking a helper for help** (the two-digit number, bound to the request on the helper's screen):
+
+1. **On the new device:** "Forgot your master password?", then "Ask a helper". The device makes a request: its id (a random lowercase version 4 UUID, as a new organization's), a hybrid key pair for the request (a new seed from the OS, kept in memory and, while it waits, in the OS's secret store or the browser's IndexedDB under a key that can't be exported), and a 32-byte nonce, and commits to them: commitment = SHA-256(`passbundle helper number v1`, `commit`, the request's id, each followed by a zero byte, then the round (one byte, 1 to 3), the SHA-256 of the request's public key, and the nonce). It sends the email, the id, the public key, and the commitment (`grant_type=keykeeper_recovery_helper`). The request's key pair is made as a sign-in request's is in piece 4 ("Approving a sign-in from another device", "Quantum-safe encryption"): for this one request, and dropped when it ends.
+2. **A code by email,** as for the recovery code. An email with no account, or no helpers, gets the same answers; the email itself says when the account has no helpers ("Your account has no helpers. Use your recovery code instead, or add a helper once you're back in."). With the code, the request is open to helpers, and the notices go out.
+3. **The helpers are told:** an email ("Ana asked for your help getting back into PassBundle. Only help if Ana asked you directly, on the phone or in person.") and a prompt on their unlocked devices (`GET /api/keykeeper/helping`, every 10 seconds while the vault is unlocked; push to phones as for sign-in requests). The new device says "Call one of your helpers and ask them to open PassBundle." It never shows who the helpers are: the person knows, and someone who isn't the person shouldn't learn whom to call.
+4. **The helper opens it:** "Help Ana get back in?", with the device and the place it asks from. "Help" sends the helper's own 32-byte nonce (`POST /api/keykeeper/helping/requests/<id>/open`). The first helper to open a request takes it; the others see "Another of Ana's helpers is helping already."
+5. **The number:** the new device sees the helper's nonce, sends its own nonce (`POST /api/keykeeper/recovery/requests/<id>/reveal`; the server checks it against the commitment), and shows "Read this number to your helper: 48". The helper's device checks the commitment itself, works out the same number, and asks the helper to type what they hear. The number = 10 plus the first 8 bytes, big-endian, modulo 90, of SHA-256(`passbundle helper number v1`, `number`, the request's id, the helper's id, each followed by a zero byte, then the round, the SHA-256 of the request's public key, the asking device's nonce, and the helper's nonce).
+6. **A right number:** the helper's app asks the helper to confirm it's them (biometrics or the master password, as approving a sign-in does, "Approving a sign-in from another device"), opens its half (purpose 7, for this entry, this person, and itself), wraps it to the request's public key (purpose 8, `recovery hand-off`, its context the request's id, the person's id, and the helper's id), and sends it (`POST /api/keykeeper/helping/requests/<id>/approve`). The server checks its form (purpose 8, and the recipient hash names the request's key) and keeps it; it can't open it. For a request that doesn't need the helper's half (below), nothing is wrapped: the approval alone is sent. The request's wait is cut ("Waits"), and the person's email and devices hear "Cleo approved it. Your account opens on that device on December 16 at 10:41."
+7. **A wrong number** ends the round, not the request: both devices pick new nonces, the new device commits again, and a new number shows (`round` 2, then 3). After three wrong numbers the request ends, and the email and devices are told. The helper's screen says "That isn't the number on Ana's screen. Ask Ana to read it again." and, on the third, "That didn't match three times, so this request ended. If Ana is really asking, Ana can start again." Typing it is the helper's check that they're approving the request in front of the person they're talking to; a tap alone never approves.
+8. **After the wait,** on the new device: the same grant with the request's id and token: 200 with a recovery session and `KeykeeperRecovery: { "kind": "helper", "handOff", "serverHalf", "keyWrap", "entryId", "helperId" }` (the server's half opened from its seal). The device opens the hand-off with the request's key, makes the recovery key, opens the key wrap, checks the user key as the recovery code's step 7 does, sets a new master password by the rules, and finishes (`POST /api/keykeeper/recovery/finish`), sending new halves for the helper who helped (the server's half this request gave out is never used again), and, if the account had a recovery code, keeping it. Two-step login is turned off at the end (the person may have lost it), every other session ends, and the device is signed in.
+- **A helper can shorten any other wait** (D47.6: "cuts any wait"): a recovery code's request, or a lost second step's, that's waiting shows "Ask a helper to shorten this". The device makes a request key and a commitment as in step 1 (`POST /api/keykeeper/recovery/requests/<id>/ask-helper`, with the request's id and token) and goes on from step 3. Nothing is wrapped: the code opens its own wrap, and a lost second step needs no key. Its end is then as "Waits" says.
+- **Limits** (not tested, as no login limit is): one helper request waiting per account; 3 started a day per account; a request not opened by a helper in 24 hours ends; a round's number is good for 10 minutes; a finished wait waits 7 days for its device to come back, then ends.
+
+**Checked against the proposal** (the owner's design: a random key split in two, the helper's half wrapped to the helper's hybrid key, the server's half released after approval and the wait). It holds: neither half opens anything alone, the server can't open the helper's wrap, and the helper never gets the vault. Changed, and why:
+
+- **The number comes from both devices, not the server.** A number the server makes, or one taken from the request's key alone, lets a hacked server swap in a request key of its own during a real recovery: the helper would approve, hand the server their half, and the server holds the other. With the commitment, a server that swaps the key has to commit to its own before it sees the helper's nonce, so its number matches the one the person reads one time in 90, and the other 89 the helper's device says the number is wrong. Sign-in approvals bind with a 5-word phrase for the same reason; read over the phone, two digits plus the commitment do the same job.
+- **A second new purpose, 8,** for the helper's half handed to the request. Without it the hand-off would be purpose 7 to a different key, or a sign-in approval's purpose 4, and a wrap made for one could be offered as the other.
+- **The server's half is sealed with the server's own secret,** not kept in the clear, so a copy of the database (a leaked backup, say) doesn't bring a vault down to its helper's master password.
+- **The person's device pins the helper's key,** and a family vouches for its owners' keys, so the server can't point a person's halves at a key of its own.
+
+**What changes them:**
+
+- **The person's key change:** the web vault makes new halves for every confirmed helper, wrapped to each pinned key, with new key wraps under the new user key and new pins, in the key change's one transaction (the server refuses a key change without them while there are helpers). Nothing is asked of the helpers. Whoever had the old user key gets nothing from the new entries.
+- **The helper's key change:** nothing; their hybrid key's seed is wrapped again under their new user key, and their public key doesn't change ("Keys"). A helper whose hybrid key is replaced (a new suite, later) shows as "Check Ben's key again" on the person's helpers page, and the person compares the phrase again (or the family's tag does) before new halves go to it.
+- **An email change** on either side: nothing (entries are by account id); a request waiting is canceled as above.
+- **Deleting an account:** its own entries, requests, and settings go; entries where it's the helper go too, and each person is told "Ben's account was deleted, so Ben is no longer your helper."
+- **Leaving a family:** "When it ends", above.
+
+### At a key change, an email change, deleting an account, and leaving a family
+
+| | Recovery code | Helpers | Waits and requests | Sign-in history |
+|---|---|---|---|---|
+| **Key change** (the person's) | A new code to save, in the same transaction (R1) | New halves, wraps, key wraps, and pins for each confirmed helper, in the same transaction | Settings stay; every waiting request is canceled (the keys it would release changed), with notices | Stays |
+| **Key change** (a helper's) | | Nothing: their hybrid key doesn't change | | |
+| **Email change** | Stays | Stay | Settings stay; waiting requests are canceled, and both addresses told | Stays |
+| **Deleting the account** | Deleted | Its entries both ways deleted, and the people on the other side told | Deleted | Deleted |
+| **Leaving a family, or removed from it** | Stays | The family's owners' entries for them deleted; their opt-out deleted | Stay | Stays |
+| **An owner stops being one** | | Every member's entry for that owner deleted, and the members told | | |
+| **Joining an MSP's staff** | Stays | Every entry both ways deleted ("People a two-step rule covers") | Stay | Stays |
+
+### People a two-step rule covers
+
+Some accounts are a business's or an MSP's: their organization requires two-step login of them ("Two-step login for admins", "Two-step login for everyone"), and an MSP's staff account reaches every client ("MSP staff and account recovery"). For them (see R2):
+
+- **The paths that end without the second step are refused:** a lost second step's self-service (with or without a helper) and asking a helper in place of the master password. A helper may still shorten a recovery code's wait, since that path takes the second step. The server says why: "Acme Dental requires two-step login for your role, so it can't be skipped. Ask an admin of Acme Dental for help." Their organization resets two-step login as it does today.
+- **The recovery code works** for them, since it takes the second step too.
+- **MSP staff name no helpers,** and aren't anyone's helper. Joining an MSP's staff deletes their helper entries both ways, as it ends account recovery enrollments, and tells the people on the other side.
+- A rule that comes to cover someone later doesn't delete their helpers; it makes their requests refused while it covers them.
+
+### What the server stores and answers
+
+New tables (one migration for SQLite and PostgreSQL), all by account id, none holding anything that opens a vault on its own:
+
+- `keykeeper_recovery_codes`: the proof's SHA-256, the wrap, when it was made.
+- `keykeeper_recovery_settings`: each wait (hours), and for each a lowered value with when it takes effect.
+- `keykeeper_recovery_requests`: id, account, kind (`code`, `second-step`, `helper`), the device's identifier, type, and name, its address, the token's and the email code's hashes, stage, when it started, ends, and was approved, canceled, or finished, and by whom; for helper requests the request's public key, the round, the commitment, both nonces, the helper who opened it, and the hand-off; the cancel link token's hash.
+- `keykeeper_recovery_helpers`: id, the person, the helper (an account id once accepted; the invited email until then), kind (`named`, `family` with the family's id), status, the helper's half's wrap, the sealed server's half, the key wrap, the pin, the helper's key's SHA-256 when confirmed.
+- `keykeeper_family_helper_choices`: a member's opt-out per family.
+- `keykeeper_family_owner_tags`: each family owner's tag and the key hash it names.
+- `keykeeper_sign_in_history` and `keykeeper_not_me_tokens`.
+- `keykeeper_account_recovery`: one row per account for the user key proof's SHA-256, "must change master password", and when the second step last worked. A table of its own, so upstream's `users` row and its saves don't change; a key change and a recovery's end write it in their own transactions, under the account's lock.
+
+Routes (`src/api/core/keykeeper_recovery.rs`, `keykeeper_recovery_helpers.rs`, `keykeeper_sign_in_history.rs`, `keykeeper_unlocked_reset.rs`; the grants in `src/api/identity.rs`):
+
+| Route | Who | What |
+|---|---|---|
+| `POST /identity/connect/token`, `grant_type=keykeeper_recovery_code` | anyone | the steps of "Using it"; at the end a recovery session |
+| `POST /identity/connect/token`, `grant_type=keykeeper_recovery_helper` | anyone | the steps of "Asking a helper"; at the end a recovery session |
+| `POST /identity/connect/token`, `grant_type=password` with `keykeeperLostSecondStep` | the master password | "A lost second step" |
+| `POST /api/keykeeper/recovery/requests/<id>/status`, `.../ask-helper`, `.../reveal` | the asking device (id and token in the body) | its stage, the helper's nonce, the end; asking a helper to shorten a wait; its own nonce |
+| `POST /api/keykeeper/recovery/finish` | a recovery session | the new master password, code, and halves |
+| `GET /api/keykeeper/recovery/waiting` | the account's sessions | what's waiting, for the prompt |
+| `POST /api/keykeeper/recovery/requests/<id>/cancel`, `POST /api/keykeeper/recovery/cancel-by-email` | the account's sessions; the email's token | Cancel |
+| `GET /api/keykeeper/recovery`, `PUT .../waits`, `POST .../code`, `DELETE .../code` | master password or single sign-on sessions, with the master password again for changes | Settings |
+| `POST /api/keykeeper/recovery/helpers`, `GET`, `POST .../<id>/confirm`, `DELETE .../<id>`, `PUT .../family/<org id>` | the person | naming, confirming, removing, opting out |
+| `GET /api/keykeeper/helping`, `POST .../<entry id>/accept`, `DELETE .../<entry id>`, `POST .../requests/<id>/open`, `GET .../requests/<id>`, `.../approve`, `.../wrong-number`, `.../deny` | the helper | the helper's side |
+| `PUT /api/keykeeper/organizations/<id>/owner-tag`, `GET .../owner-helpers` | an owner for themself; the family's members | family tags |
+| `GET /api/keykeeper/sign-ins`, `POST .../<device id>/sign-out`, `POST /api/keykeeper/not-me` | the account's sessions; the email's token | sign-in history, "This wasn't me" |
+| `POST /api/keykeeper/password/without-current/challenge`, `POST /api/keykeeper/password/without-current` | a signed-in session | "A device that still unlocks" |
+| `POST /api/keykeeper/user-key-proof` | a session, with the master password | the proof for an account that has none yet |
+| `GET`, `POST /api/keykeeper/two-step-checkup` | a session | the check-up |
+
+**The user key proof:** HKDF-SHA256(the user key, salt `passbundle user key proof v1`, info the account's id; 32 bytes), sent in standard base64; the server keeps its SHA-256. It's made at sign-up, at a key change, and at a recovery's end, and an account without one gets it at its next unlock with the master password (`POST /api/keykeeper/user-key-proof`, with the master password's hash, only while there's none). It lets the server check that a request which replaces the vault's key without the old master password comes from a device that holds the real user key, without the server learning the key.
+
+**Sign-up** (`POST /identity/accounts/register` and the web vault's finish step, our apps' `signup.rs`) carries the recovery code's proof hash and wrap and the user key proof for a personal sign-up (not one from a business's invitation or install command, whose account recovery is the business's), and the server refuses a personal sign-up without them. It checks their form only (`recovery-code-v1.json`'s forms).
+
+### The screens, client by client
+
+| | Web vault | Extension | Our apps (desktop and phone) | Command-line tool |
+|---|---|---|---|---|
+| Rules and guide at sign-up and changes | yes | yes (its own sign-up and change) | yes | sets no master password; unchanged |
+| Recovery code at sign-up, the sheet | yes | yes | yes (PDF through the OS's print and save) | |
+| "Forgot your master password?": code, helper | yes | yes | yes | prints "Use the web vault to get back in." with its address |
+| Waiting page and finishing | yes (request kept in local storage) | opens the web vault's page | yes | |
+| Two-step step at sign-up | passkey or security key, or authenticator app | the web vault's step in a tab | authenticator app; the rest in the browser (R7) | |
+| Lost second step | yes | yes | yes | prints the web vault's address |
+| Notices prompt and Cancel | yes | yes (popup and a notification) | yes, and push on Android | |
+| Settings, "Getting back in" (code, waits, helpers, opt-out) | yes | opens the web vault's page | yes | |
+| People you help, the helper's prompt and number | yes | yes (popup) | yes | |
+| Sign-in history, "This wasn't me" page | yes | opens the web vault's page | history yes; the link opens the web vault | |
+| Reset from a device that still unlocks | | | yes | |
+| "Do you still remember it" | | | yes | |
+
+Words used everywhere: "recovery code" for D47.1's (never "recovery key"), "two-step recovery code" for upstream's, "helper", "Getting back in", "wait".
+
+### Threat model
+
+| Who | What they get | What stops them |
+|---|---|---|
+| **A spear-phished helper:** an attacker calls the helper as the person and reads them the number on the attacker's screen | Nothing without the person's mailbox: every helper request starts with a code by email. With the mailbox too: the vault after the helper wait (24 hours by default), unless the person cancels from any device or the email first | The email code; the helper's prompt ("Only help if Ana asked you directly"); the notices on every device; the wait. A person who sets the helper wait to none, and whose mailbox is taken, has only the helper's judgment left |
+| **A SIM swap** | Nothing from PassBundle: nothing here trusts a phone number or sends a text | If the email provider recovers its accounts by text message, the attacker may get the mailbox: see the next row |
+| **A stolen mailbox, alone** | No way in: the recovery code path needs the sheet, a helper request needs a helper's approval, a lost second step needs the master password. It can cancel the person's own recoveries, read the notices, and use "This wasn't me" (sign a device out, force a new master password), all nuisances | Every way in takes something besides the mailbox. See R6 for upstream's deleting by email link |
+| **A stolen mailbox and the master password** | With two-step login: the lost second step's path, after 7 days, unless canceled. Without it: the new-device check's email code (at once with no device that can approve, after 24 hours otherwise, "New-device check") | The waits and notices; two-step login |
+| **A stolen recovery sheet, alone** | Nothing: it takes the email code and the second step too | The email code |
+| **A stolen sheet and the mailbox** | With two-step login on: nothing without the second step. Without it: the vault after the code wait (3 days by default), unless canceled | Two-step login; the wait and notices |
+| **A stolen phone, unlocked by its PIN** | A new master password only with the email code, and the second step where it's on | The email code after a PIN; two-step login |
+| **A stolen session token** (malware, a backup) without the user key | Can't replace the master password: the server wants the user key proof for every path that doesn't take the old password | The user key proof |
+| **A copy of the database** | Offline guessing of master passwords, as before. Not the recovery code (155 bits). Not a helper's half without the helper's master password, and not the server's half without the server's secret file | The code's size; the server's half sealed outside the database |
+| **A hacked server** | Every check the server makes (the waits, email codes, two-step login) is only as good as the server, so it can skip any of them. It can't open a code's wrap or a helper's half. Can't swap a request's key unseen: its number matches one time in 90. Together with a helper who cooperates, or a helper's app it controls: the vault | The commitment behind the number; the pins and family tags; the outside review ("Order of work") |
+| **A malicious helper** | Their half only, which opens nothing; they can't ask on the person's behalf without the person's mailbox | The server's half; the email code |
+| **A family member and a hacked server together** | Could make a tag for a key of their own as an owner, and so be handed members' halves | The owner's phrase on the helpers page for whoever compares it (R4) |
+| **Approval fatigue** | Helpers are few, each request needs the person's mailbox first, and approving takes typing a number heard on the phone and the helper's own fingerprint or master password | |
+
+### Test vectors
+
+Made by scripts from fixed inputs in plain Node, checked in every Tier 1 run by Go's own standard library (`docs/vectors/check-recovery/`, the `recovery` job), and copied into each repo that implements them: the server's `src/keykeeper_recovery/vectors/`, the web clients' `libs/key-management/src/keykeeper/recovery/` (as `.vectors.json`), and the core's `core/tests/vectors/`, which the same job compares once they exist.
+
+- **`recovery-code-v1.json`** (`make-recovery-code-v1.mjs`, with EFF's long list): three codes made from fixed random bytes (one dropping two values at or above 62,208); fifteen typed forms read back or refused, with where; each code's text, `prk`, proof, proof hash, wrap key, and wrap of the user key with a fixed IV; wraps opened with the wrong key (refused at the MAC); the server's forms for proofs and wraps; the user key proof for two accounts, and proofs that mustn't match; and the two-step recovery code's canonical form and stored hash for four typed forms of one code and another code.
+- **`recovery-helpers-v1.json`** (`make-recovery-helpers-v1.mjs`): the hybrid keys of three helpers, an attacker, and two requests from the official vectors' seeds (`official/concrete-hybrid-kems-04-b3.json`, which arrives with piece 1; until then Go alone checks this file); three entries (two named helpers and a family owner), each with both halves, the helper's half's purpose 7 wrap (with its info, aad, KEM randomness, and HPKE key), the server's half sealed under a fixed server secret, the recovery key, the key wrap, and the pin; three numbers with their commitments (round 1, round 2, and another request), commitments that mustn't check, and numbers that differ (a key the server swapped in, another helper, another nonce, another round); the hand-off (purpose 8); the user key recovered from it, with its proof's hash; the halves alone, swapped, and under another entry, each refused; the server's half refused for another entry, person, secret, prefix, or a changed byte; a family's tag and tags that mustn't match; fifteen wraps opening must refuse, with where; and the server's forms for helpers' halves, hand-offs, and nonces.
+
+### Tests
+
+- **Server** (unit, on SQLite and PostgreSQL where they touch the database): every form against the vectors; the server's half sealed and opened against them; the waits (raising at once, lowering after the old wait, a request keeping its wait, a helper's approval cutting it to the later of the approval and its start plus the helper wait, never past its own end); each grant's steps and refusals (a wrong code and an unknown email answering alike, nothing emailed before the code checks out, two-step login asked where it's on, the email code's tries, the request's token and device, the end refused before the wait); the recovery session refused everywhere but finishing; finishing refused without the matching user key proof, and saved with `save_from`, ending every other session; the lost second step turning two-step login off and signing in; the user key proof; the two-step recovery code's hash (made, shown once, used, cleared); the admin page's removal gone; cancel from a session and by the email's token; the limits' shapes only (no tests of how many tries, as for every login limit); a key change refused without the code's and helpers' new values while they exist, and saved with them; an email change canceling requests; deleting an account; leaving a family and an owner's demotion ending entries; MSP staff refused; a rule-covered account refused the paths that skip the second step; sign-in history kept 90 days; "This wasn't me".
+- **API** (`e2e/tests/api/recovery-code.spec.ts`, `recovery-helpers.spec.ts`, `lost-second-step.spec.ts`, `sign-in-history.spec.ts`, `unlocked-reset.spec.ts`, with real keys from `tests/support/vault-crypto.ts` and the recovery support files above): each path end to end (the waits made short in the test server's database, as the new-device check's tests do), with a second session seeing the request and canceling it, the email's cancel link, and the vault opening with the recovered user key; a helper's wrong number three times; a request key swapped by the test playing the server, refused by the helper's code; the waits' lowering; MSP staff and rule-covered accounts refused; each notice's email (the mail catcher).
+- **Web clients** (jest, passbundle-clients): the master password rules against `master-password-rules-v1.json`; the recovery code's words, typed forms, derivation, and wrap against the vectors; the helpers' halves, number, hand-off, pin, and family tag against the vectors, with the hybrid module; the pages' states. Browser tests (`e2e/tests/recovery-code.spec.ts`, `recovery-helpers.spec.ts`): sign up with the guide, the code's sheet, and Skip on the second step; forget the password and get back in with the code (wait shortened); a helper in a second browser approving with the number.
+- **Core and apps** (passbundle-apps): the same vectors in `core/tests/vectors/`; the core against a real server for each path; the app's tests for each screen (`app/test/recovery_test.dart`, `helpers_test.dart`, `unlocked_reset_test.dart`, `sign_in_history_test.dart`, `remember_check_test.dart`).
+
+### Build order
+
+Each pull request names its branch, which is the same in every repo it touches (Tier 1 pairs them by name). Within a wave they touch no file in common, so they can be built at once by different agents; each wave starts when the one before it has merged. Shared files that several features need (the server's `src/api/core/mod.rs`, `src/db/schema.rs`, `src/mail.rs`, `src/api/identity.rs`, `src/api/core/accounts.rs`, `src/api/core/keykeeper_whole_saves.rs`; the core's `core/src/lib.rs`, `core/src/ffi.rs`, and the app's `app/lib/core.dart`; the web vault's routing module) are each changed by one pull request per wave, named below. This note's own pull request wires the vectors and the copies' comparisons into Tier 1 already, so no later one needs to touch `tier1.yml` for them. End-to-end specs keep their recovery crypto in support files of their own (`e2e/tests/support/recovery-code.ts`, `recovery-helpers.ts`), not in `vault-crypto.ts`, so two pull requests don't both change it.
+
+**Wave 1** (starts when this note merges; only W1-4 waits, for piece 1 of "Quantum-safe encryption"):
+
+| PR | Branch | Repos and main files | Tests |
+|---|---|---|---|
+| W1-1 | `master-password-rules` | meta `docs/vectors/master-password-rules-v1.json` (examples and verdicts, written by hand); clients `libs/common/src/key-management/keykeeper/master-password-rules.ts` and its copy of the examples, the input password component's `// Keykeeper:` block (rules, guide, Suggest one), the registration finish page; apps `core/src/password_rules.rs`, `signup.rs`, `change_password.rs`, `lib.rs`, `ffi.rs`, `app/lib/core.dart`, the sign-up and change screens | the examples in jest and the core; the guide's words; the breach check's failure taken and asked again |
+| W1-2 | `recovery-storage` | server: the migration, `schema.rs`, the models (`src/db/models/keykeeper_recovery*.rs`), the route modules above registered empty in `mod.rs`, the hooks calling them, doing nothing yet: in `identity.rs` (the two grants, the password grant's lost second step, a sign-in's record, the second step's last use), `accounts.rs` (sign-up, an email change, deleting), and `keykeeper_whole_saves.rs` (a key change), the emails' templates and senders in `mail.rs`, the copies in `src/keykeeper_recovery/vectors/` | the waits' rules, the forms, and the server's half's seal against the vectors (the seal waits for piece 6's secret, or takes the key the other sealed values use until piece 6 moves them all) |
+| W1-3 | `two-step-recovery-hashed` | server `src/api/core/two_factor/mod.rs`, `src/db/models/user.rs`, `src/api/core/keykeeper_two_step.rs` (the code it returns), `src/api/admin.rs` and the admin page's script and template (the removal); clients the web vault's two-step recovery code dialog; meta `e2e/tests/api/two-step-recovery-code.spec.ts` | the hash's vectors; shown once; "Make a new recovery code"; the admin route gone |
+| W1-4 | `recovery-crypto` | clients `libs/key-management/src/keykeeper/recovery/` (code, user key proof, halves, number, hand-off, pin, tag) and purposes 7 and 8 in the hybrid module; the copies of both vector files | every vector, in jest. **Waits for piece 1** (the hybrid module) |
+
+**Wave 2** (after W1-2; W1-3 and W1-4 may still be open, and W2-4 waits for W1-1, which also changes the core's `lib.rs` and `ffi.rs`):
+
+| PR | Branch | Repos and main files | Tests |
+|---|---|---|---|
+| W2-1 | `recovery-code-server` | server `keykeeper_recovery.rs` (settings, waits, notices, cancel, the code's grant and finishing, the lost second step, the user key proof, the check-up); meta `e2e/tests/api/recovery-code.spec.ts`, `lost-second-step.spec.ts` | the server and API tests for those |
+| W2-2 | `recovery-helpers-server` | server `keykeeper_recovery_helpers.rs` (naming, family tags and entries, the helper's side, the helper grant), purposes 7 and 8 in `keykeeper_hybrid.rs`; meta `e2e/tests/api/recovery-helpers.spec.ts` | the same. **Waits for piece 1** (the server's `keykeeper_hybrid.rs`), and ships in or after the release with pieces 1 and 2 |
+| W2-3 | `sign-in-history` | server `keykeeper_sign_in_history.rs`, `keykeeper_unlocked_reset.rs`; meta `e2e/tests/api/sign-in-history.spec.ts`, `unlocked-reset.spec.ts` | the same |
+| W2-4 | `recovery-core` | apps `core/src/recovery_code.rs`, `recovery_helpers.rs`, purposes 7 and 8 in `hybrid.rs`, the copies in `core/tests/vectors/` | every vector in the core. **Waits for piece 1** (`hybrid.rs`) |
+
+**Wave 3** (after Waves 1 and 2 have merged):
+
+| PR | Branch | Repos and main files | Tests |
+|---|---|---|---|
+| W3-1 | `recovery-web` | clients: the sign-up steps (code sheet, second step with Skip, a helper for a parent), "Forgot your master password?" and the waiting page (a login strategy of ours beside upstream's password strategy, so upstream's two-step screens drive the grants), Settings "Getting back in" and "People you help", the notices prompt, sign-in history, the cancel and "This wasn't me" pages, the check-up, the key change's new code and halves, the extension's popup prompts; the web vault's routing module; meta the browser tests | jest for each; `e2e/tests/recovery-code.spec.ts`, `recovery-helpers.spec.ts` |
+| W3-2 | `recovery-apps` | apps: the core's calls for every path (`server.rs`, `lib.rs`, `ffi.rs`), the screens (`app/lib/recovery.dart`, `helpers.dart`, `sign_in_history.dart`, the unlock screen's reset, the remember checks), `app/lib/core.dart` | the core against a real server; the app's tests |
+
+W3-1 and W3-2 touch different repos and run at once. Pieces 1 and 2 ship before any helper is real: the purpose 7 and 8 wraps are piece 1's format, and piece 2 shares its release ("Order of work"). The recovery code, the rules, the lost second step, the sign-in history, and the reset from a device that still unlocks need neither.
+
+### Choices made here
+
+Small engineering choices, each easy to change:
+
+- The recovery code is 12 words of EFF's long list (155 bits), not characters: easier to write by hand and read back, a typo is caught before anything is sent, and it can't be mistaken for the two-step recovery code.
+- HKDF, not a slow KDF, for the code and the helpers' key: both have 128 or more random bits.
+- The code's derivation leaves out the account's id, so a new device needs nothing from the server before it sends the proof.
+- The code is asked for again at the end of its wait; the device keeps only the request's id and token.
+- Each step of a recovery happens on the token endpoint, so upstream's two-step screens and our apps' two-step code work unchanged.
+- The wait counts from the email code, when the notices go out; waits are whole hours, none to 90 days, for all three settings.
+- The paths that end without the second step (lost second step, helpers) turn two-step login off at their end, as the two-step recovery code does; the recovery code's path keeps it.
+- The user key proof, so no path that skips the old master password can be used to replace the vault's key with a made-up one.
+- The breach check lets a password through when the service can't be reached, and asks again at the next unlock.
+- A master password may be up to 256 characters; the email's part before the `@` counts only at 4 characters or more.
+- The "do you still remember it" schedule for accounts: 3 days, a month, then every 3 months, in our apps only.
+- Up to 5 named helpers each, besides a family's owners; the first helper to open a request takes it; three rounds for the number.
+- The sign-in history shows the address beside the place, as the new-device prompts do.
+- The new tables keep upstream's `users` row untouched (one side table, `keykeeper_account_recovery`), except the two-step recovery code's hash, which is upstream's own column.
+- "This wasn't me" by the email's link can be used by whoever has the mailbox: it can only sign a device out and ask for a new master password.
+
+### Questions for the owner
+
+Highest impact first. Each has a pick, which this note follows until answered.
+
+- **R1. After a key change, does the old recovery sheet still work?** A: yes, through a middle key the account keeps; but anyone who once had the old user key can follow the change through the server's copy, which a key change exists to stop. **B (pick):** the key change shows a new code to save, and the old sheet stops working.
+- **R2. Accounts a business or an MSP requires two-step login of.** **A (pick):** the lost second step's self-service and helpers are refused for them (their organization resets two-step login, as now); the recovery code works, since it takes the second step; MSP staff have no helpers and help no one. B: the same as everyone. C: none of this for them.
+- **R3. Does asking a helper also take a code by email?** **A (pick):** yes, so a phished helper alone gets nothing. B: no, the helper's approval and the wait are enough, so a parent who also lost their mailbox can get back in.
+- **R4. How a member's app trusts a family owner's key.** A: the family's key vouches for it (a tag), so a hacked server alone can't redirect, but a hacked server with a family member could. B: each member compares each owner's 8-word phrase in person. **C (pick):** A, with the phrase on the helpers page for whoever compares it.
+- **R5. A self-hosted server that sends no email.** **A (pick):** each path works without its email code (the waits and the devices' notices still hold), and the admin page's switch-off stays removed. B: these paths are off there, and only that server's admin page keeps upstream's switch-off.
+- **R6. Deleting an account with only an emailed link** (upstream's "delete-recover", which works today with the mailbox alone). **A (pick):** it waits as a lost second step does (7 days, notices, Cancel). B: leave it as upstream has it. C: remove it; deleting takes a signed-in session.
+- **R7. Two-step login at sign-up in our apps.** **A (pick):** the apps set up an authenticator app themselves, and "a passkey or security key" opens the web vault in the browser. B: the whole step in the web vault. C: teach the apps to register security keys first (later than December 31).
+- **R8. Do these master password rules also bind a business's members?** **A (pick):** yes, as a floor everywhere, with a business's policy on top. B: personal accounts only; a business's members follow its policy alone.
+
+### Not in this
+
+- The extension's own "do you still remember it" checks and reset from its PIN or biometrics: upstream's unlock, left as it is.
+- Hardening with the server (OPRF): after launch (above).
+- A Secret Key (D47.3: none at launch; "Account keys" keeps the later opt-in).
+- Unlocking with a passkey (WebAuthn's PRF).
+- A recovery code that works without the mailbox after a longer wait.
+- Requiring two helpers at once.
+- Master password hints: upstream's hint, emailed on request, stays as it is.
+
 ## Account keys (open)
 
 - **Upstream model:** the master password and email go through a KDF (PBKDF2 by default, or Argon2id) to make the master key, which unlocks the account key stored on the server. The server never sees the master password. If the database is stolen, each vault can be attacked offline, and only the master password's strength protects it.
@@ -3806,7 +4193,7 @@ Every key wrapped to someone's public key becomes an HPKE message (RFC 9180, bas
 
 - **Each account** gets a hybrid key pair: a 32-byte seed from the OS's random source (the KEM's decapsulation key), its private form a type 2 string under the user key, its public key on the server. It's made at sign-up, in our apps (`core/src/signup.rs`) and the web vault, next to the RSA pair. A key change (rotation) wraps the same seed under the new user key.
 - **Each organization** gets one too, made by the browser that makes the organization, its private form a type 2 string under the organization key.
-- **One purpose each:** an account's hybrid key receives keys shared with that account (organization keys, legacy contacts' keys); an organization's receives account recovery keys; a request's is made for one sign-in request and dropped when it ends. A hybrid key never signs, its seed is never used as anything else, and its P-384 half never does ECDH outside the KEM. What's wrapped, and for what, is bound into every wrap (below), so a wrap made for one purpose never opens as another, nor for another organization or person.
+- **One purpose each:** an account's hybrid key receives keys shared with that account (organization keys, legacy contacts' keys, and recovery helpers' halves); an organization's receives account recovery keys; a request's is made for one sign-in request, or one recovery request, and dropped when it ends. A hybrid key never signs, its seed is never used as anything else, and its P-384 half never does ECDH outside the KEM. What's wrapped, and for what, is bound into every wrap (below), so a wrap made for one purpose never opens as another, nor for another organization or person.
 - **The RSA pairs stay, unused**, because upstream's SDK starts only with one. The server refuses any RSA wrap (type 3 to 6) wherever a wrap is stored, so nothing can be wrapped to them.
 
 ### Formats
@@ -3831,7 +4218,7 @@ All integers are big-endian. Text is UTF-8. Ids are lowercase UUIDs with hyphens
 | 1 | 2 | KEM id: `0x0051` |
 | 3 | 2 | KDF id: `0x0002` |
 | 5 | 2 | AEAD id: `0x0002` |
-| 7 | 1 | Purpose: 1 organization key, 2 account recovery, 3 legacy contact, 4 sign-in approval, 5 agent session, 6 trusted device |
+| 7 | 1 | Purpose: 1 organization key, 2 account recovery, 3 legacy contact, 4 sign-in approval, 5 agent session, 6 trusted device, 7 recovery helper, 8 recovery hand-off |
 | 8 | 32 | SHA-256 of the recipient's hybrid public key (all 1,668 bytes) |
 | 40 | 1,665 | HPKE's `enc` |
 | 1,705 | 80 | HPKE's ciphertext: the 64-byte key, then the 16-byte tag |
@@ -3846,6 +4233,8 @@ All integers are big-endian. Text is UTF-8. Ids are lowercase UUIDs with hyphens
   | 4 | `sign-in approval` | the request's id, the account's email in lower case |
   | 5 | `agent session` | the user id |
   | 6 | `trusted device` | the user id, the device's identifier |
+  | 7 | `recovery helper` | the helper entry's id, the person's user id, the helper's user id ("Recovery helpers") |
+  | 8 | `recovery hand-off` | the recovery request's id, the person's user id, the helper's user id |
 
 - **Opening** refuses, before any decapsulation, anything that isn't `pq1.` and 1,785 bytes, format 1, a suite this app supports, the purpose expected where the wrap was found, and the SHA-256 of the reader's own public key. Then HPKE opens it with the same `info` and `aad`, and the result must be 64 bytes. Any failure is "damaged" or "made by a newer app", never a guess. The server checks the same form, and that the hash names the recipient's current public key, before it stores one.
 - **Telling old from new:** `pq1.` never parses as a numbered type (upstream's are `<number>.`), so upstream's apps and earlier builds of ours refuse it rather than misread it. Hybrid keys travel in new fields, which they ignore. A sign-in request's `publicKey` holds either kind: an RSA key in DER starts with `0x30`, a hybrid key with `0x01`.

@@ -1,0 +1,559 @@
+{
+  "description": "The account recovery code, version 1 (DESIGN.md, Getting back into a personal account): 12 words of EFF's long list from random bytes, typed forms read back or refused, HKDF-SHA256 of the words to a proof (kept by the server as its SHA-256) and a 64-byte key that wraps the user key as a type 2 string; the user key proof; and the two-step recovery code kept as a hash. Made by make-recovery-code-v1.mjs.",
+  "version": 1,
+  "wordList": {
+    "name": "EFF's long list",
+    "words": 7776,
+    "perCode": 12,
+    "limit": 62208
+  },
+  "derivation": {
+    "salt": "passbundle recovery code v1",
+    "proofInfo": "proof",
+    "proofBytes": 32,
+    "wrapInfo": "wrap",
+    "wrapKeyBytes": 64,
+    "userKeyProofSalt": "passbundle user key proof v1",
+    "twoStepLabel": "passbundle two-step recovery code v1"
+  },
+  "generation": [
+    {
+      "name": "Ben's first code, with two values dropped",
+      "randomness": "1d5310b4f300ffffd78a83578ba1e7adec8b4cf1e375d7b8ef689b6f093f2499811c0f73da3558e0c3974646d6ddec1e2d32711089975d8d7c6b4af1e1cf5d89b444df5c",
+      "takes": [
+        {
+          "value": 7507,
+          "accepted": true,
+          "index": 7507
+        },
+        {
+          "value": 4276,
+          "accepted": true,
+          "index": 4276
+        },
+        {
+          "value": 62208,
+          "accepted": false,
+          "index": null
+        },
+        {
+          "value": 65535,
+          "accepted": false,
+          "index": null
+        },
+        {
+          "value": 55178,
+          "accepted": true,
+          "index": 746
+        },
+        {
+          "value": 33623,
+          "accepted": true,
+          "index": 2519
+        },
+        {
+          "value": 35745,
+          "accepted": true,
+          "index": 4641
+        },
+        {
+          "value": 59309,
+          "accepted": true,
+          "index": 4877
+        },
+        {
+          "value": 60555,
+          "accepted": true,
+          "index": 6123
+        },
+        {
+          "value": 19697,
+          "accepted": true,
+          "index": 4145
+        },
+        {
+          "value": 58229,
+          "accepted": true,
+          "index": 3797
+        },
+        {
+          "value": 55224,
+          "accepted": true,
+          "index": 792
+        },
+        {
+          "value": 61288,
+          "accepted": true,
+          "index": 6856
+        },
+        {
+          "value": 39791,
+          "accepted": true,
+          "index": 911
+        }
+      ],
+      "words": [
+        "viable",
+        "ounce",
+        "bullion",
+        "feast",
+        "placate",
+        "professor",
+        "snowdrift",
+        "nimbly",
+        "magma",
+        "caliber",
+        "triangle",
+        "cathouse"
+      ],
+      "code": "viable ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse"
+    },
+    {
+      "name": "Ben's code after he uses the first",
+      "randomness": "2a006691648d10b50ef24054217938a2b39def24eb3cd1e5854a85ceabf29551",
+      "takes": [
+        {
+          "value": 10752,
+          "accepted": true,
+          "index": 2976
+        },
+        {
+          "value": 26257,
+          "accepted": true,
+          "index": 2929
+        },
+        {
+          "value": 25741,
+          "accepted": true,
+          "index": 2413
+        },
+        {
+          "value": 4277,
+          "accepted": true,
+          "index": 4277
+        },
+        {
+          "value": 3826,
+          "accepted": true,
+          "index": 3826
+        },
+        {
+          "value": 16468,
+          "accepted": true,
+          "index": 916
+        },
+        {
+          "value": 8569,
+          "accepted": true,
+          "index": 793
+        },
+        {
+          "value": 14498,
+          "accepted": true,
+          "index": 6722
+        },
+        {
+          "value": 45981,
+          "accepted": true,
+          "index": 7101
+        },
+        {
+          "value": 61220,
+          "accepted": true,
+          "index": 6788
+        },
+        {
+          "value": 60220,
+          "accepted": true,
+          "index": 5788
+        },
+        {
+          "value": 53733,
+          "accepted": true,
+          "index": 7077
+        }
+      ],
+      "words": [
+        "grant",
+        "goliath",
+        "exhaust",
+        "outage",
+        "mandate",
+        "cattail",
+        "calibrate",
+        "thickness",
+        "unexposed",
+        "tingle",
+        "serving",
+        "undocked"
+      ],
+      "code": "grant goliath exhaust outage mandate cattail calibrate thickness unexposed tingle serving undocked"
+    },
+    {
+      "name": "Ana's code",
+      "randomness": "0568d85ede3b9aeb8787d86ed1bd5003b6c012b0c178ac4e09bb490e7792beaf",
+      "takes": [
+        {
+          "value": 1384,
+          "accepted": true,
+          "index": 1384
+        },
+        {
+          "value": 55390,
+          "accepted": true,
+          "index": 958
+        },
+        {
+          "value": 56891,
+          "accepted": true,
+          "index": 2459
+        },
+        {
+          "value": 39659,
+          "accepted": true,
+          "index": 779
+        },
+        {
+          "value": 34695,
+          "accepted": true,
+          "index": 3591
+        },
+        {
+          "value": 55406,
+          "accepted": true,
+          "index": 974
+        },
+        {
+          "value": 53693,
+          "accepted": true,
+          "index": 7037
+        },
+        {
+          "value": 20483,
+          "accepted": true,
+          "index": 4931
+        },
+        {
+          "value": 46784,
+          "accepted": true,
+          "index": 128
+        },
+        {
+          "value": 4784,
+          "accepted": true,
+          "index": 4784
+        },
+        {
+          "value": 49528,
+          "accepted": true,
+          "index": 2872
+        },
+        {
+          "value": 44110,
+          "accepted": true,
+          "index": 5230
+        }
+      ],
+      "words": [
+        "creamlike",
+        "champion",
+        "extradite",
+        "caddie",
+        "kung",
+        "chariot",
+        "uncurled",
+        "proximity",
+        "aloha",
+        "preamble",
+        "giving",
+        "relapsing"
+      ],
+      "code": "creamlike champion extradite caddie kung chariot uncurled proximity aloha preamble giving relapsing"
+    }
+  ],
+  "typed": [
+    {
+      "name": "as shown",
+      "typed": "viable ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse",
+      "canonical": "viable ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse"
+    },
+    {
+      "name": "in capitals",
+      "typed": "VIABLE OUNCE BULLION FEAST PLACATE PROFESSOR SNOWDRIFT NIMBLY MAGMA CALIBER TRIANGLE CATHOUSE",
+      "canonical": "viable ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse"
+    },
+    {
+      "name": "with the sheet's numbers",
+      "typed": "1. viable\n2. ounce\n3. bullion\n4. feast\n5. placate\n6. professor\n7. snowdrift\n8. nimbly\n9. magma\n10. caliber\n11. triangle\n12. cathouse",
+      "canonical": "viable ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse"
+    },
+    {
+      "name": "two spaces, tabs, and line breaks",
+      "typed": "  viable  ounce  bullion  feast  placate  professor\nsnowdrift\tnimbly\tmagma\tcaliber\ttriangle\tcathouse\n",
+      "canonical": "viable ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse"
+    },
+    {
+      "name": "commas between them",
+      "typed": "viable, ounce, bullion, feast, placate, professor, snowdrift, nimbly, magma, caliber, triangle, cathouse",
+      "canonical": "viable ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse"
+    },
+    {
+      "name": "eleven words",
+      "typed": "viable ounce bullion feast placate professor snowdrift nimbly magma caliber triangle",
+      "refusedAt": "count",
+      "count": 11
+    },
+    {
+      "name": "thirteen words",
+      "typed": "viable ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse viable",
+      "refusedAt": "count",
+      "count": 13
+    },
+    {
+      "name": "a word not on the list (a typo in the fifth)",
+      "typed": "viable ounce bullion feast placatex professor snowdrift nimbly magma caliber triangle cathouse",
+      "refusedAt": "word",
+      "position": 5
+    },
+    {
+      "name": "two words run together",
+      "typed": "viableounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse",
+      "refusedAt": "word",
+      "position": 1
+    },
+    {
+      "name": "an accented letter",
+      "typed": "viablé ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse",
+      "refusedAt": "character"
+    },
+    {
+      "name": "a non-breaking space between two words",
+      "typed": "viable ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse",
+      "refusedAt": "character"
+    },
+    {
+      "name": "a two-step recovery code instead",
+      "typed": "JBSW Y3DP EHPK 3PXP KRSX G2LO MVZX G43U",
+      "refusedAt": "word",
+      "position": 1
+    },
+    {
+      "name": "empty",
+      "typed": "",
+      "refusedAt": "count",
+      "count": 0
+    },
+    {
+      "name": "a word with a hyphen of its own",
+      "typed": "drop-down ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse",
+      "canonical": "drop-down ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse"
+    },
+    {
+      "name": "a hyphen alone between two words",
+      "typed": "viable - ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse",
+      "refusedAt": "word",
+      "position": 2
+    }
+  ],
+  "codes": [
+    {
+      "name": "Ben's first code",
+      "code": "viable ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse",
+      "canonical": "viable ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse",
+      "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+      "userKey": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "ikm": "766961626c65206f756e63652062756c6c696f6e20666561737420706c61636174652070726f666573736f7220736e6f776472696674206e696d626c79206d61676d612063616c6962657220747269616e676c6520636174686f757365",
+      "prk": "999c895d3792ed4044aba9e8e49a163c2d5184bf4da079bd36207ee6a515c1db",
+      "proof": "Xs/k7FWwm903nrPVMXBVc4pjWrZvrCBkKl6BgeDk7kQ=",
+      "proofHash": "quKBZOkTh3mLN4ZSDgDQQRb8xKdl20+aZo6U5TNRb0w=",
+      "wrapKey": "f77ed0097df27908aefcb4dffe303c65a6eeec4055115d62c106cd6ce30f96cb97c89a22b410bea713c3b358e291d11a30e8a70650b8abecb5b3cb3894f69386",
+      "iv": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+      "wrap": "2.wMHCw8TFxsfIycrLzM3Ozw==|VEnNVHytUdPNOF3rN4WRAC0q1jElp+lEA7QEbfknGSPPKgMyEBqxWGTMXOZ7HSCvnXa1HNic5z8kXQFsm9a/eFeLEb4TRMuSs6xjKAYomEQ=|7HpLUbY+0/zllq7462ynjm5yz7epI/n4DPa+/OKMSkc="
+    },
+    {
+      "name": "Ben's code after he uses the first",
+      "code": "grant goliath exhaust outage mandate cattail calibrate thickness unexposed tingle serving undocked",
+      "canonical": "grant goliath exhaust outage mandate cattail calibrate thickness unexposed tingle serving undocked",
+      "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+      "userKey": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "ikm": "6772616e7420676f6c696174682065786861757374206f7574616765206d616e64617465206361747461696c2063616c69627261746520746869636b6e65737320756e6578706f7365642074696e676c652073657276696e6720756e646f636b6564",
+      "prk": "dc3033e9f520a71af2ffe24c314944e7f414eb39a78880648e18f2271cffac8a",
+      "proof": "qdk7W0o/Lg3W1fhcOvlrjHhI4ktX9ds+qJu2ij2jmXc=",
+      "proofHash": "eYfIy+ngHZY33LH+gx0TxYRwgYcCHlEP0jZUzQl3tJQ=",
+      "wrapKey": "5db347cc2d0afcaf2549f7b9cf12f09687b0aae5004659a53bbe2241f565462d4072e3a27d7c96e0586ecfa7d6f11a27ec0ba7ab527ef3124b1bdd1bdd2e4279",
+      "iv": "c1c2c3c4c5c6c7c8c9cacbcccdcecfd0",
+      "wrap": "2.wcLDxMXGx8jJysvMzc7P0A==|oqjoBI4B+0JJq1E0Rkoniti+TxLuutgVLRyHbMN2Q0PcaGY3xv6TEHZGrCiZNY16G3LBHm7qqNI0sm9p85i0YsSL5sdqe76HpWOlyeYxrZc=|7EezbAsCOb7I3YkZ9KHbxfkkBP6u+NWZkpDQwx+GQYE="
+    },
+    {
+      "name": "Ana's code",
+      "code": "creamlike champion extradite caddie kung chariot uncurled proximity aloha preamble giving relapsing",
+      "canonical": "creamlike champion extradite caddie kung chariot uncurled proximity aloha preamble giving relapsing",
+      "userId": "4d8f5c2a-6b1e-4f3a-9c7d-2e5b8a1f0c3d",
+      "userKey": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+      "ikm": "637265616d6c696b65206368616d70696f6e2065787472616469746520636164646965206b756e672063686172696f7420756e6375726c65642070726f78696d69747920616c6f686120707265616d626c6520676976696e672072656c617073696e67",
+      "prk": "4b1821e74fb4f879e866f5d81e52a03391c0a554b1bc398b3566940e3fec1ca5",
+      "proof": "1YXgy66fehyeJ9fn7BcMx2A8vj0jcBwmV8vUKIkrjB8=",
+      "proofHash": "bV/2/D2gOjfuxbNTxKgIN1M/k7uqZhwZ8Ep1fu3e5Uk=",
+      "wrapKey": "66ce6bd0e6f8ecc1bc25cf7e67c64d10a2965d3785890c4d26cdb3d23fc87a41604ac67dc02cbe749317a9ff1868a486b56d38f58b465c33890699dbcf856ff8",
+      "iv": "c2c3c4c5c6c7c8c9cacbcccdcecfd0d1",
+      "wrap": "2.wsPExcbHyMnKy8zNzs/Q0Q==|5C7eRz44kuGP+xkujK9RCVivpk5vR5L/S60dlRu85SsMuBLws4lOfQGLB19hg0wKUU06iPI9CZmH6vN/hVsCtiUHth94S1hxyhLiWSlyfhM=|NC/gH1BIHK9q26lwcJ9zdZ9OvLIG0U39kPplYIZ7iwk="
+    }
+  ],
+  "wrongKeys": [
+    {
+      "name": "Ben's first wrap with his second code's key",
+      "wrap": "2.wMHCw8TFxsfIycrLzM3Ozw==|VEnNVHytUdPNOF3rN4WRAC0q1jElp+lEA7QEbfknGSPPKgMyEBqxWGTMXOZ7HSCvnXa1HNic5z8kXQFsm9a/eFeLEb4TRMuSs6xjKAYomEQ=|7HpLUbY+0/zllq7462ynjm5yz7epI/n4DPa+/OKMSkc=",
+      "wrapKey": "5db347cc2d0afcaf2549f7b9cf12f09687b0aae5004659a53bbe2241f565462d4072e3a27d7c96e0586ecfa7d6f11a27ec0ba7ab527ef3124b1bdd1bdd2e4279",
+      "refusedAt": "mac"
+    },
+    {
+      "name": "Ben's first wrap with Ana's code's key",
+      "wrap": "2.wMHCw8TFxsfIycrLzM3Ozw==|VEnNVHytUdPNOF3rN4WRAC0q1jElp+lEA7QEbfknGSPPKgMyEBqxWGTMXOZ7HSCvnXa1HNic5z8kXQFsm9a/eFeLEb4TRMuSs6xjKAYomEQ=|7HpLUbY+0/zllq7462ynjm5yz7epI/n4DPa+/OKMSkc=",
+      "wrapKey": "66ce6bd0e6f8ecc1bc25cf7e67c64d10a2965d3785890c4d26cdb3d23fc87a41604ac67dc02cbe749317a9ff1868a486b56d38f58b465c33890699dbcf856ff8",
+      "refusedAt": "mac"
+    },
+    {
+      "name": "Ben's first wrap with the proof in place of the key",
+      "wrap": "2.wMHCw8TFxsfIycrLzM3Ozw==|VEnNVHytUdPNOF3rN4WRAC0q1jElp+lEA7QEbfknGSPPKgMyEBqxWGTMXOZ7HSCvnXa1HNic5z8kXQFsm9a/eFeLEb4TRMuSs6xjKAYomEQ=|7HpLUbY+0/zllq7462ynjm5yz7epI/n4DPa+/OKMSkc=",
+      "wrapKey": "5ecfe4ec55b09bdd379eb3d5317055738a635ab66fac20642a5e8181e0e4ee445ecfe4ec55b09bdd379eb3d5317055738a635ab66fac20642a5e8181e0e4ee44",
+      "refusedAt": "mac"
+    }
+  ],
+  "forms": {
+    "proofs": [
+      {
+        "name": "Ben's",
+        "value": "Xs/k7FWwm903nrPVMXBVc4pjWrZvrCBkKl6BgeDk7kQ=",
+        "valid": true
+      },
+      {
+        "name": "31 bytes",
+        "value": "Xs/k7FWwm903nrPVMXBVc4pjWrZvrCBkKl6BgeDk7g==",
+        "valid": false
+      },
+      {
+        "name": "33 bytes",
+        "value": "Xs/k7FWwm903nrPVMXBVc4pjWrZvrCBkKl6BgeDk7kQA",
+        "valid": false
+      },
+      {
+        "name": "base64url",
+        "value": "-_z9_v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRo=",
+        "valid": false
+      },
+      {
+        "name": "the words themselves",
+        "value": "viable ounce bullion feast placate professor snowdrift nimbly magma caliber triangle cathouse",
+        "valid": false
+      },
+      {
+        "name": "empty",
+        "value": "",
+        "valid": false
+      }
+    ],
+    "wraps": [
+      {
+        "name": "Ben's",
+        "value": "2.wMHCw8TFxsfIycrLzM3Ozw==|VEnNVHytUdPNOF3rN4WRAC0q1jElp+lEA7QEbfknGSPPKgMyEBqxWGTMXOZ7HSCvnXa1HNic5z8kXQFsm9a/eFeLEb4TRMuSs6xjKAYomEQ=|7HpLUbY+0/zllq7462ynjm5yz7epI/n4DPa+/OKMSkc=",
+        "valid": true
+      },
+      {
+        "name": "a type 2 string of 32 bytes",
+        "value": "2.0NHS09TV1tfY2drb3N3e3w==|hbOkQY6r8K2YvWH1S413JXwOKtun6+ShbUv6q7mZxe5f7/GPvPnckFdntgNAwAqe|Kn2gnjZScQ6Qa2QIG5dzBSeI2MlvaZIoBjvbHmILwAg=",
+        "valid": false
+      },
+      {
+        "name": "a type 2 string of 65 bytes",
+        "value": "2.0dLT1NXW19jZ2tvc3d7f4A==|x9/SlQ264bVYLQPmlNzaf1NDe9pb6EQYSAoeNmY3640SwA3CidtXctIkiNUN4RrUU/RNI2B/nr8Ch7brQsi8vTnXEHZYE95qf9vRwEHoj3Q=|B0z3pgax3wcMkAa5xxG2cE5HCVuezREtY9WKIg8doFU=",
+        "valid": false
+      },
+      {
+        "name": "a type 4 string",
+        "value": "4.AAAA",
+        "valid": false
+      },
+      {
+        "name": "a pq1. wrap",
+        "value": "pq1.AAAA",
+        "valid": false
+      },
+      {
+        "name": "empty",
+        "value": "",
+        "valid": false
+      }
+    ]
+  },
+  "userKeyProofs": [
+    {
+      "name": "Ben's",
+      "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+      "userKey": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "proof": "iopWRjbGyg5QJlbHJLTe4HjB7iwvoUD6W5XZ9tTyHyM=",
+      "proofHash": "v2hXQKX7uEjYjt61OCiUGxNOle9iA8U9uD00OkaU9wI="
+    },
+    {
+      "name": "Ana's",
+      "userId": "4d8f5c2a-6b1e-4f3a-9c7d-2e5b8a1f0c3d",
+      "userKey": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+      "proof": "DZhvyMhvaYa6r6JqIK92EaNrTOG13d+A2xP160sR1Bg=",
+      "proofHash": "/pyVqbDhYwk+WMJ9lmDQbgiN2i3xPiYTcNOkEgnS6nw="
+    }
+  ],
+  "userKeyProofRefusals": [
+    {
+      "name": "Ben's user key under Ana's id",
+      "proof": "QYaO0ijLfoMNxh13Cr1iYCT6/lmFtlow9E5fEZi2pKA=",
+      "against": "Ben's"
+    },
+    {
+      "name": "Ben's user key under his id in capitals",
+      "proof": "KaLqWUuDxYQS5z450kWtZkqJ2jr9GehM7qzLVt/qbM8=",
+      "against": "Ben's"
+    },
+    {
+      "name": "Ana's proof",
+      "proof": "DZhvyMhvaYa6r6JqIK92EaNrTOG13d+A2xP160sR1Bg=",
+      "against": "Ben's"
+    },
+    {
+      "name": "Ben's recovery code proof",
+      "proof": "Xs/k7FWwm903nrPVMXBVc4pjWrZvrCBkKl6BgeDk7kQ=",
+      "against": "Ben's"
+    }
+  ],
+  "twoStep": {
+    "codes": [
+      {
+        "name": "as the server shows it",
+        "typed": "JBSWY3DPEHPK3PXPKRSXG2LOMVZXG43U",
+        "canonical": "jbswy3dpehpk3pxpkrsxg2lomvzxg43u",
+        "stored": "h1.Du3PKqgDM6lDqPI1Vh4qlnCPi35bDmc08fYwa0Eno5E="
+      },
+      {
+        "name": "in fours with spaces",
+        "typed": "JBSW Y3DP EHPK 3PXP KRSX G2LO MVZX G43U",
+        "canonical": "jbswy3dpehpk3pxpkrsxg2lomvzxg43u",
+        "stored": "h1.Du3PKqgDM6lDqPI1Vh4qlnCPi35bDmc08fYwa0Eno5E="
+      },
+      {
+        "name": "lowercase with hyphens",
+        "typed": "jbsw-y3dp-ehpk-3pxp-krsx-g2lo-mvzx-g43u",
+        "canonical": "jbswy3dpehpk3pxpkrsxg2lomvzxg43u",
+        "stored": "h1.Du3PKqgDM6lDqPI1Vh4qlnCPi35bDmc08fYwa0Eno5E="
+      },
+      {
+        "name": "with a line break",
+        "typed": "JBSWY3DPEHPK3PXP\nKRSXG2LOMVZXG43U",
+        "canonical": "jbswy3dpehpk3pxpkrsxg2lomvzxg43u",
+        "stored": "h1.Du3PKqgDM6lDqPI1Vh4qlnCPi35bDmc08fYwa0Eno5E="
+      }
+    ],
+    "other": {
+      "name": "another code",
+      "typed": "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U",
+      "stored": "h1.xT9NIKaHEjtjk9ImbJWnO9DSm+VmXPdc4Au0YQil9Y0="
+    }
+  }
+}
