@@ -1,5 +1,5 @@
 {
-  "description": "The account recovery code, version 1 (DESIGN.md, Getting back into a personal account): 12 words of EFF's long list from random bytes, typed forms read back or refused, HKDF-SHA256 of the words to a proof (kept by the server as its SHA-256) and a 64-byte key that wraps the user key as a type 2 string; the user key verifier, sealed, with challenges and responses; and the two-step recovery code kept as a hash. Made by make-recovery-code-v1.mjs.",
+  "description": "The account recovery code, version 1 (DESIGN.md, Getting back into a personal account): 12 words of EFF's long list from random bytes, typed forms read back or refused, HKDF-SHA256 of the words to a proof (kept by the server as its SHA-256) and a 64-byte key that wraps the user key as a type 2 string; the user key's signing key with signed challenges and signatures to refuse; a biometric reset's signature; and the two-step recovery code kept as a hash. Made by make-recovery-code-v1.mjs.",
   "version": 1,
   "wordList": {
     "name": "EFF's long list",
@@ -14,7 +14,7 @@
     "wrapInfo": "wrap",
     "wrapKeyBytes": 64,
     "userKeyProofSalt": "passbundle user key proof v1",
-    "verifierLabel": "passbundle user key verifiers v1",
+    "biometricLabel": "passbundle biometric reset v1",
     "twoStepLabel": "passbundle two-step recovery code v1"
   },
   "generation": [
@@ -506,112 +506,133 @@
       }
     ]
   },
-  "server": {
-    "secret": "WmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM=",
-    "verifierKey": "40a5a568868da24a0c7ea5e4ba1b8af56bcd478b77bde8e94abb887990f648c3"
-  },
-  "userKeyVerifiers": [
+  "signingKeys": [
     {
       "name": "Ben's",
       "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
       "userKey": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
-      "verifier": "iopWRjbGyg5QJlbHJLTe4HjB7iwvoUD6W5XZ9tTyHyM=",
-      "nonce": "f0f1f2f3f4f5f6f7f8f9fafb",
-      "aad": "75736572206b657920766572696669657200757365722062336536613964322d356338662d346531622d613464372d306632633665396233613538",
-      "sealed": "v2.8PHy8/T19vf4+fr7jfbX7plo136aaJJF1wfzu/oZnt8EjjoShfSGnaXEjXi1jOhfaTIYrfzTi3hgw+0b"
+      "okm": "8a8a564636c6ca0e502656c724b4dee078c1ee2c2fa140fa5b95d9f6d4f21f23f21eec3ca13b3bfaca5375d98e22021b",
+      "d": "8a8a564636c6ca0e502656c724b4dee078c1ee2c2fa140fa5b95d9f6d4f21f23f21eec3ca13b3bfaca5375d98e22021c",
+      "publicKey": "BLZGsldf50Z0OjndDTaVYbM/kEYL3YxUr+NVIpuctThytZizImktoOUEJ2svrA72Dzr8j47JzOb7SCWWkWEc06RAqSHsRBgQ72erP0KwEoNfuT8qYwxZKy7IzE9cBR8pLg=="
     },
     {
       "name": "Ana's",
       "userId": "4d8f5c2a-6b1e-4f3a-9c7d-2e5b8a1f0c3d",
       "userKey": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
-      "verifier": "DZhvyMhvaYa6r6JqIK92EaNrTOG13d+A2xP160sR1Bg=",
-      "nonce": "f1f2f3f4f5f6f7f8f9fafbfc",
-      "aad": "75736572206b657920766572696669657200757365722034643866356332612d366231652d346633612d396337642d326535623861316630633364",
-      "sealed": "v2.8fLz9PX29/j5+vv8NG2jiSwSDqYohMcYSQMs7OhSRzcwOKZ8JJkYfuTtD6am5sGD0Id7Sg55PP29gtSr"
+      "okm": "0d986fc8c86f6986baafa26a20af7611a36b4ce1b5dddf80db13f5eb4b11d4183258ba40146442b1203747d6d72cb1a8",
+      "d": "0d986fc8c86f6986baafa26a20af7611a36b4ce1b5dddf80db13f5eb4b11d4183258ba40146442b1203747d6d72cb1a9",
+      "publicKey": "BNGD++Tpu25Y8Z4TwDYmH2+XYxl28KdmxzLNF2gTgiJBi4SikRZPKp5I9HLf1Jikir8ARmqeeufFRiEY59sndrTXpIg1qDhNZBTBdMyCIBN0zUH9HF5rGDUgGw3Xm22dgg=="
     }
   ],
   "challenges": [
     {
       "name": "finishing a recovery",
-      "verifier": "Ben's",
+      "signingKey": "Ben's",
       "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
       "purpose": "finish",
       "challenge": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
-      "response": "3Jmjc2/acX8Nv4U2sFj4LtU3uNXRxwsIFM2KmT6H53g="
+      "message": "7061737362756e646c652075736572206b65792070726f6f662076310066696e6973680062336536613964322d356338662d346531622d613464372d306632633665396233613538000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "signature": "Fyl6aJlfrVb8z8f631tsL0f4/nLCZqPPKfqc42RsQQTWfZBq9XwTv6kQduElntN5brZQJZprkAwN9i8gl0oYyB+Xi1r5Jf+xwmCbUnkqyma+TsOx3OucnHm+oRI4XMwJ"
     },
     {
       "name": "a new master password without the old one",
-      "verifier": "Ben's",
+      "signingKey": "Ben's",
       "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
       "purpose": "without-current",
       "challenge": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A=",
-      "response": "a9hB26Ypk4SRGrVdC+jrZ92GoqdaumFjOX2gm8TofL0="
+      "message": "7061737362756e646c652075736572206b65792070726f6f6620763100776974686f75742d63757272656e740062336536613964322d356338662d346531622d613464372d306632633665396233613538004142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60",
+      "signature": "x5D926o8V8LVIc6hneA4IwFCukjiUcDAji/A1Ux/Z3K6W2S09b3+tzYuNW3sPdD+phOhyAOtUCwVTE0dknINhU4UeFdCsqWdJAmWnW1M8KXiF68khCPXDe8ufN4QQnOn"
     }
   ],
-  "responseRefusals": [
+  "signatureRefusals": [
     {
-      "name": "the finish response replayed for a new challenge",
-      "response": "3Jmjc2/acX8Nv4U2sFj4LtU3uNXRxwsIFM2KmT6H53g=",
+      "name": "the finish signature replayed for a new challenge",
+      "signature": "Fyl6aJlfrVb8z8f631tsL0f4/nLCZqPPKfqc42RsQQTWfZBq9XwTv6kQduElntN5brZQJZprkAwN9i8gl0oYyB+Xi1r5Jf+xwmCbUnkqyma+TsOx3OucnHm+oRI4XMwJ",
       "purpose": "finish",
       "challenge": "AgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICE=",
-      "verifier": "Ben's",
+      "signingKey": "Ben's",
       "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58"
     },
     {
-      "name": "the finish response used for the other purpose",
-      "response": "3Jmjc2/acX8Nv4U2sFj4LtU3uNXRxwsIFM2KmT6H53g=",
+      "name": "the finish signature used for the other purpose",
+      "signature": "Fyl6aJlfrVb8z8f631tsL0f4/nLCZqPPKfqc42RsQQTWfZBq9XwTv6kQduElntN5brZQJZprkAwN9i8gl0oYyB+Xi1r5Jf+xwmCbUnkqyma+TsOx3OucnHm+oRI4XMwJ",
       "purpose": "without-current",
       "challenge": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
-      "verifier": "Ben's",
+      "signingKey": "Ben's",
       "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58"
     },
     {
-      "name": "made with Ana's verifier",
-      "response": "sjA5HHG1ONapuYGZvHoVS4ToA+m48XukIbBnVWaTpLg=",
+      "name": "signed with Ana's key",
+      "signature": "2JpmNTRmba6183LebtAvHWud3o+qsMTIu9ayyzANpzZg+G1GTtVGT46cgxJGbpQ8soP2vrmlhb94hcsYxR+/p4/rpIDDIE8+fL2jJ/I7dQMMEIAedtfpZFEwgf4Vz51d",
       "purpose": "finish",
       "challenge": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
-      "verifier": "Ben's",
+      "signingKey": "Ben's",
       "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58"
     },
     {
-      "name": "made with Ben's user key under Ana's id",
-      "response": "/lKW/MI7iwCYSAblhbBCwaNXRFCwRsVPpsfm6o+XHAo=",
+      "name": "signed with Ben's user key under Ana's id",
+      "signature": "whdP8GuU8W4eTWsNrCGZ1gr7qkQGNBz8CAaYIyWhqYt1nYY+bnTJo+JMg3WMpVGMLKWxeHTagb/krZ83JW90KpjL1u2AI/DrFIiN0KQ0eHPKRCUra3t3jTM8H72Kwe/x",
       "purpose": "finish",
       "challenge": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
-      "verifier": "Ben's",
+      "signingKey": "Ben's",
       "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58"
     },
     {
-      "name": "the verifier itself sent as the response",
-      "response": "iopWRjbGyg5QJlbHJLTe4HjB7iwvoUD6W5XZ9tTyHyM=",
+      "name": "signed with a user key the device made up",
+      "signature": "Sc1x2s56urpMvh1KHW0b2y09Bwe31ooYSd6D+8EmfuZe0RUSvEIRxPePh06wSVtQtGSnxHf0cJPqzec4xAcXjUKzJH6mcdUBJKx1QI5GvzPs4uMlQJ5Bcr/vDdx3a15d",
       "purpose": "finish",
       "challenge": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
-      "verifier": "Ben's",
+      "signingKey": "Ben's",
       "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58"
     },
     {
-      "name": "made with a user key the device made up",
-      "response": "S+MO0UzkHV4KfZUJGRJ/Iw8WeCBy8tx4CRqpptJyaqQ=",
+      "name": "one bit of s changed",
+      "signature": "Fyl6aJlfrVb8z8f631tsL0f4/nLCZqPPKfqc42RsQQTWfZBq9XwTv6kQduElntN5brZQJZprkAwN9i8gl0oYyB+Xi1r5Jf+xwmCbUnkqyma+TsOx3OucnHm+oRI4XMwI",
       "purpose": "finish",
       "challenge": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
-      "verifier": "Ben's",
+      "signingKey": "Ben's",
       "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58"
     }
   ],
-  "verifierSealRefusals": [
-    {
-      "name": "Ben's sealed verifier read as Ana's",
-      "sealed": "v2.8PHy8/T19vf4+fr7jfbX7plo136aaJJF1wfzu/oZnt8EjjoShfSGnaXEjXi1jOhfaTIYrfzTi3hgw+0b",
-      "userId": "4d8f5c2a-6b1e-4f3a-9c7d-2e5b8a1f0c3d",
-      "secret": "this server's"
-    },
-    {
-      "name": "under another server's secret",
-      "sealed": "v2.8PHy8/T19vf4+fr7jfbX7plo136aaJJF1wfzu/oZnt8EjjoShfSGnaXEjXi1jOhfaTIYrfzTi3hgw+0b",
-      "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
-      "secret": "another"
-    }
-  ],
+  "biometric": {
+    "privateKey": "0708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20212223242526",
+    "publicKey": "BKKOONyrFom5wvQTFBk5QW/qncyOatdqihNCK7TBHm4yaVsaDRQAM+fg6qVjT7Xm02vu3LxnrT7rWot/R3pZv9o=",
+    "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+    "deviceId": "7c1e4a9d-2b5f-4e8a-9c3d-6f0b2e5a8d14",
+    "challenge": "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4A=",
+    "message": "7061737362756e646c652062696f6d65747269632072657365742076310062336536613964322d356338662d346531622d613464372d3066326336653962336135380037633165346139642d326235662d346538612d396333642d366630623265356138643134006162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80",
+    "signature": "wCBNvi6S5kcg8tsA8HiHuyDVI9v3Kn6YNcDmKQoLsYzrcNTQedpQ+5kXXoN8VgEuP6xnyJqN5+6xw7EI8b2C/Q==",
+    "refusals": [
+      {
+        "name": "for another challenge",
+        "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+        "deviceId": "7c1e4a9d-2b5f-4e8a-9c3d-6f0b2e5a8d14",
+        "challenge": "YmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5/gIE=",
+        "signature": "wCBNvi6S5kcg8tsA8HiHuyDVI9v3Kn6YNcDmKQoLsYzrcNTQedpQ+5kXXoN8VgEuP6xnyJqN5+6xw7EI8b2C/Q=="
+      },
+      {
+        "name": "from another device",
+        "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+        "deviceId": "8d2f5b0e-3c6a-4f9b-8d4e-7a1c3f6b9e25",
+        "challenge": "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4A=",
+        "signature": "wCBNvi6S5kcg8tsA8HiHuyDVI9v3Kn6YNcDmKQoLsYzrcNTQedpQ+5kXXoN8VgEuP6xnyJqN5+6xw7EI8b2C/Q=="
+      },
+      {
+        "name": "for another account",
+        "userId": "4d8f5c2a-6b1e-4f3a-9c7d-2e5b8a1f0c3d",
+        "deviceId": "7c1e4a9d-2b5f-4e8a-9c3d-6f0b2e5a8d14",
+        "challenge": "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4A=",
+        "signature": "wCBNvi6S5kcg8tsA8HiHuyDVI9v3Kn6YNcDmKQoLsYzrcNTQedpQ+5kXXoN8VgEuP6xnyJqN5+6xw7EI8b2C/Q=="
+      },
+      {
+        "name": "the user key's proof signature in its place",
+        "userId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+        "deviceId": "7c1e4a9d-2b5f-4e8a-9c3d-6f0b2e5a8d14",
+        "challenge": "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4A=",
+        "signature": "Fyl6aJlfrVb8z8f631tsL0f4/nLCZqPPKfqc42RsQQTWfZBq9XwTv6kQduElntN5brZQJZprkAwN9i8gl0oYyA=="
+      }
+    ]
+  },
   "twoStep": {
     "codes": [
       {

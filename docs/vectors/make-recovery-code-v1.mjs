@@ -7,10 +7,11 @@
 // OS's random bytes, typed back in a forgiving form; HKDF-SHA256 of the words
 // gives a proof the server keeps only as its SHA-256 and a 64-byte key that
 // wraps the user key as a type 2 string the server keeps and can't open.
-// Also the user key verifier (sealed by the server with its secret) and the
-// challenge-response that shows a device holds the account's user key
-// without sending it or anything that can be replayed, and the two-step
-// recovery code kept as a hash.
+// Also the user key's signing key (ECDSA P-384, derived from the user key, so
+// the server keeps only its public key) and the signed challenges that show
+// a device holds the account's user key; the signature a phone or computer
+// makes with a key its biometrics guard, for a reset at once (ECDSA P-256);
+// and the two-step recovery code kept as a hash.
 //
 // Plain Node only, independently of the core and the web clients, so both
 // are checked against it, and Go's standard library (check-recovery/)
@@ -19,6 +20,7 @@
 // and code here is made up for these vectors and protects nothing.
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { sign as signP256, publicKey as publicKeyP256 } from "./rfc6979-p256.mjs";
 
 const [wordListPath] = process.argv.slice(2);
 if (!wordListPath) {
@@ -282,74 +284,145 @@ const forms = {
   ],
 };
 
-// The user key verifier: HKDF-SHA256 of the user key, the salt naming it,
-// the account's id as info, 32 bytes. The device sends it once (sign-up, a
-// key change); the server seals it with a key from its own secret (piece 6's
-// form: HKDF-SHA256 of the secret, an empty salt, the label as info; AES-256-
-// GCM; "v2." and the base64 of the nonce, ciphertext, and tag; bound to the
-// account), and never keeps it in the clear. To show it holds the user key, a
-// device answers a fresh 32-byte challenge from the server with
-// HMAC-SHA256(verifier, label, purpose, account id, challenge), the first
-// three each followed by a zero byte. The server opens the verifier and
-// compares in constant time; a challenge is used once.
-const VERIFIER_LABEL = "passbundle user key verifiers v1";
-const serverSecret = Buffer.from(Array.from({ length: 32 }, (_, i) => (0x5a + 7 * i) & 0xff));
-const verifierSealKey = hkdf(serverSecret, Buffer.alloc(0), utf8(VERIFIER_LABEL), 32);
-const verifierAad = (userId) => utf8(`user key verifier\u0000user ${userId}`);
-function sealGcm(key, nonce, aad, plaintext) {
-  const c = crypto.createCipheriv("aes-256-gcm", key, nonce);
-  c.setAAD(aad);
-  return `v2.${b64(Buffer.concat([nonce, c.update(plaintext), c.final(), c.getAuthTag()]))}`;
-}
-function openGcm(key, aad, sealed) {
-  if (!sealed.startsWith("v2.")) return null;
-  const raw = Buffer.from(sealed.slice(3), "base64");
-  try {
-    const d = crypto.createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
-    d.setAAD(aad);
-    d.setAuthTag(raw.subarray(raw.length - 16));
-    return Buffer.concat([d.update(raw.subarray(12, raw.length - 16)), d.final()]);
-  } catch {
-    return null;
+// The user key's signing key: d = the 48 bytes of HKDF-SHA256(the user key,
+// salt "passbundle user key proof v1", info the account's id), read
+// big-endian, modulo (n - 1), plus 1, on P-384. The device sends its public
+// key (uncompressed, 97 bytes) at sign-up and at a key change; the server
+// keeps only that. To show it holds the user key, a device signs a fresh
+// 32-byte challenge from the server: ECDSA P-384 with SHA-384 over the label,
+// the purpose, and the account's id, each followed by a zero byte, then the
+// challenge; the signature is r then s, 48 bytes each. These signatures use
+// RFC 6979's nonces so this file comes out the same every time; a device may
+// use random ones, and the server only verifies.
+const P384_N = BigInt("0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973");
+const toBig = (b) => BigInt(`0x${hex(b)}`);
+const toBytes = (x, len) => Buffer.from(x.toString(16).padStart(len * 2, "0"), "hex");
+const modN = (x, m) => ((x % m) + m) % m;
+function invMod(x, m) {
+  let [r0, r1, s0, s1] = [modN(x, m), m, 1n, 0n];
+  while (r1 !== 0n) {
+    const q = r0 / r1;
+    [r0, r1] = [r1, r0 - q * r1];
+    [s0, s1] = [s1, s0 - q * s1];
   }
+  return modN(s0, m);
 }
-const verifierOf = (userKey, userId) => hkdf(userKey, USER_KEY_PROOF_SALT, utf8(userId), 32);
-const response = (verifier, purpose, userId, challenge) =>
-  hmac(verifier, Buffer.concat([USER_KEY_PROOF_SALT, Buffer.from([0]), utf8(purpose), Buffer.from([0]), utf8(userId), Buffer.from([0]), challenge]));
-const userKeyVerifiers = [
-  { name: "Ben's", person: people.ben, nonce: bytes(0xf0, 12) },
-  { name: "Ana's", person: people.ana, nonce: bytes(0xf1, 12) },
+const p384Public = (d) => {
+  const e = crypto.createECDH("secp384r1");
+  e.setPrivateKey(toBytes(d, 48));
+  return e.getPublicKey(null, "uncompressed");
+};
+function signP384(d, message) {
+  const h = crypto.createHash("sha384").update(message).digest();
+  const hm = (key, ...parts) => crypto.createHmac("sha384", key).update(Buffer.concat(parts)).digest();
+  const x = toBytes(d, 48);
+  const h1 = toBytes(modN(toBig(h), P384_N), 48);
+  let v = Buffer.alloc(48, 1);
+  let key = Buffer.alloc(48, 0);
+  key = hm(key, v, Buffer.from([0]), x, h1);
+  v = hm(key, v);
+  key = hm(key, v, Buffer.from([1]), x, h1);
+  v = hm(key, v);
+  let k;
+  for (;;) {
+    v = hm(key, v);
+    k = toBig(v);
+    if (k >= 1n && k < P384_N) break;
+    key = hm(key, v, Buffer.from([0]));
+    v = hm(key, v);
+  }
+  const r = modN(toBig(p384Public(k).subarray(1, 49)), P384_N);
+  const sv = modN(invMod(k, P384_N) * (toBig(h) + r * d), P384_N);
+  return Buffer.concat([toBytes(r, 48), toBytes(sv, 48)]);
+}
+const jwkOf = (crv, pub, len) => crypto.createPublicKey({ key: { kty: "EC", crv, x: pub.subarray(1, 1 + len).toString("base64url"), y: pub.subarray(1 + len).toString("base64url") }, format: "jwk" });
+const verifies = (hash, crv, len, pub, message, sig) => crypto.verify(hash, message, { key: jwkOf(crv, pub, len), dsaEncoding: "ieee-p1363" }, sig);
+const signingKeyOf = (userKey, userId) => {
+  const okm = hkdf(userKey, USER_KEY_PROOF_SALT, utf8(userId), 48);
+  const d = modN(toBig(okm), P384_N - 1n) + 1n;
+  return { okm, d, publicKey: p384Public(d) };
+};
+const proofMessage = (purpose, userId, challenge) =>
+  Buffer.concat([USER_KEY_PROOF_SALT, Buffer.from([0]), utf8(purpose), Buffer.from([0]), utf8(userId), Buffer.from([0]), challenge]);
+const signingKeys = [
+  { name: "Ben's", person: people.ben },
+  { name: "Ana's", person: people.ana },
 ].map((v) => {
-  const verifier = verifierOf(v.person.userKey, v.person.id);
-  const sealed = sealGcm(verifierSealKey, v.nonce, verifierAad(v.person.id), verifier);
-  if (!openGcm(verifierSealKey, verifierAad(v.person.id), sealed).equals(verifier)) throw new Error("the sealed verifier");
-  return { name: v.name, userId: v.person.id, userKey: hex(v.person.userKey), verifier: b64(verifier), nonce: hex(v.nonce), aad: hex(verifierAad(v.person.id)), sealed };
+  const k = signingKeyOf(v.person.userKey, v.person.id);
+  return { name: v.name, userId: v.person.id, userKey: hex(v.person.userKey), okm: hex(k.okm), d: hex(toBytes(k.d, 48)), publicKey: b64(k.publicKey) };
 });
-const benVerifier = Buffer.from(userKeyVerifiers[0].verifier, "base64");
+const benKey = signingKeyOf(people.ben.userKey, people.ben.id);
 const challenges = [
   { name: "finishing a recovery", purpose: "finish", challenge: bytes(0x01, 32) },
   { name: "a new master password without the old one", purpose: "without-current", challenge: bytes(0x41, 32) },
-].map((c) => ({ name: c.name, verifier: "Ben's", userId: people.ben.id, purpose: c.purpose, challenge: b64(c.challenge), response: b64(response(benVerifier, c.purpose, people.ben.id, c.challenge)) }));
-const anaVerifier = Buffer.from(userKeyVerifiers[1].verifier, "base64");
-const responseRefusals = [
-  { name: "the finish response replayed for a new challenge", response: challenges[0].response, purpose: "finish", challenge: b64(bytes(0x02, 32)) },
-  { name: "the finish response used for the other purpose", response: challenges[0].response, purpose: "without-current", challenge: challenges[0].challenge },
-  { name: "made with Ana's verifier", response: b64(response(anaVerifier, "finish", people.ben.id, bytes(0x01, 32))), purpose: "finish", challenge: challenges[0].challenge },
-  { name: "made with Ben's user key under Ana's id", response: b64(response(verifierOf(people.ben.userKey, people.ana.id), "finish", people.ben.id, bytes(0x01, 32))), purpose: "finish", challenge: challenges[0].challenge },
-  { name: "the verifier itself sent as the response", response: userKeyVerifiers[0].verifier, purpose: "finish", challenge: challenges[0].challenge },
-  { name: "made with a user key the device made up", response: b64(response(verifierOf(bytes(0x99, 64), people.ben.id), "finish", people.ben.id, bytes(0x01, 32))), purpose: "finish", challenge: challenges[0].challenge },
-].map((r) => {
-  if (b64(response(benVerifier, r.purpose, people.ben.id, Buffer.from(r.challenge, "base64"))) === r.response) throw new Error(`${r.name} matches`);
-  return { ...r, verifier: "Ben's", userId: people.ben.id };
+].map((c) => {
+  const message = proofMessage(c.purpose, people.ben.id, c.challenge);
+  const signature = signP384(benKey.d, message);
+  if (!verifies("sha384", "P-384", 48, benKey.publicKey, message, signature)) throw new Error(`${c.name}: Node doesn't verify it`);
+  return { name: c.name, signingKey: "Ben's", userId: people.ben.id, purpose: c.purpose, challenge: b64(c.challenge), message: hex(message), signature: b64(signature) };
 });
-const verifierSealRefusals = [
-  { name: "Ben's sealed verifier read as Ana's", sealed: userKeyVerifiers[0].sealed, userId: people.ana.id, secret: "this server's" },
-  { name: "under another server's secret", sealed: userKeyVerifiers[0].sealed, userId: people.ben.id, secret: "another" },
+const anaKey = signingKeyOf(people.ana.userKey, people.ana.id);
+const flipped = (() => {
+  const b = Buffer.from(challenges[0].signature, "base64");
+  b[95] ^= 0x01;
+  return b64(b);
+})();
+const signatureRefusals = [
+  { name: "the finish signature replayed for a new challenge", signature: challenges[0].signature, purpose: "finish", challenge: b64(bytes(0x02, 32)) },
+  { name: "the finish signature used for the other purpose", signature: challenges[0].signature, purpose: "without-current", challenge: challenges[0].challenge },
+  { name: "signed with Ana's key", signature: b64(signP384(anaKey.d, proofMessage("finish", people.ben.id, bytes(0x01, 32)))), purpose: "finish", challenge: challenges[0].challenge },
+  { name: "signed with Ben's user key under Ana's id", signature: b64(signP384(signingKeyOf(people.ben.userKey, people.ana.id).d, proofMessage("finish", people.ben.id, bytes(0x01, 32)))), purpose: "finish", challenge: challenges[0].challenge },
+  { name: "signed with a user key the device made up", signature: b64(signP384(signingKeyOf(bytes(0x99, 64), people.ben.id).d, proofMessage("finish", people.ben.id, bytes(0x01, 32)))), purpose: "finish", challenge: challenges[0].challenge },
+  { name: "one bit of s changed", signature: flipped, purpose: "finish", challenge: challenges[0].challenge },
 ].map((r) => {
-  const key = r.secret === "another" ? hkdf(Buffer.alloc(32, 0x11), Buffer.alloc(0), utf8(VERIFIER_LABEL), 32) : verifierSealKey;
-  if (openGcm(key, verifierAad(r.userId), r.sealed)) throw new Error(`${r.name} opens`);
+  if (verifies("sha384", "P-384", 48, benKey.publicKey, proofMessage(r.purpose, people.ben.id, Buffer.from(r.challenge, "base64")), Buffer.from(r.signature, "base64"))) {
+    throw new Error(`${r.name} verifies`);
+  }
+  return { ...r, signingKey: "Ben's", userId: people.ben.id };
+});
+
+// A reset at once from a device's biometrics: the device signs the server's
+// challenge with a key its biometrics guard for every use (Android Keystore
+// with strong biometrics, the Secure Enclave with the current biometric set),
+// ECDSA P-256 with SHA-256 over the label, the account's id, and the
+// device's identifier, each followed by a zero byte, then the challenge; the
+// signature is r then s, 32 bytes each. The public key (uncompressed, 65
+// bytes) is registered when biometrics are set up. Windows Hello's key is RSA
+// and signs the same message with PKCS#1 v1.5 and SHA-256, as it does today
+// (DESIGN.md, row 30 of "Quantum-safe encryption"'s inventory).
+const BIOMETRIC_LABEL = utf8("passbundle biometric reset v1");
+const deviceId = "7c1e4a9d-2b5f-4e8a-9c3d-6f0b2e5a8d14";
+const biometricPrivate = bytes(0x07, 32);
+const bp = publicKeyP256(biometricPrivate);
+const biometricPublic = Buffer.concat([Buffer.from([4]), bp.x, bp.y]);
+const biometricMessage = (userId, device, challenge) =>
+  Buffer.concat([BIOMETRIC_LABEL, Buffer.from([0]), utf8(userId), Buffer.from([0]), utf8(device), Buffer.from([0]), challenge]);
+const biometricSign = (message) => {
+  const sig = signP256(biometricPrivate, message);
+  return Buffer.concat([sig.r, sig.s]);
+};
+const biometricChallenge = bytes(0x61, 32);
+const biometricSignature = biometricSign(biometricMessage(people.ben.id, deviceId, biometricChallenge));
+if (!verifies("sha256", "P-256", 32, biometricPublic, biometricMessage(people.ben.id, deviceId, biometricChallenge), biometricSignature)) throw new Error("the biometric signature");
+const biometricRefusals = [
+  { name: "for another challenge", userId: people.ben.id, deviceId, challenge: b64(bytes(0x62, 32)), signature: b64(biometricSignature) },
+  { name: "from another device", userId: people.ben.id, deviceId: "8d2f5b0e-3c6a-4f9b-8d4e-7a1c3f6b9e25", challenge: b64(biometricChallenge), signature: b64(biometricSignature) },
+  { name: "for another account", userId: people.ana.id, deviceId, challenge: b64(biometricChallenge), signature: b64(biometricSignature) },
+  { name: "the user key's proof signature in its place", userId: people.ben.id, deviceId, challenge: b64(biometricChallenge), signature: b64(Buffer.from(challenges[0].signature, "base64").subarray(0, 64)) },
+].map((r) => {
+  if (verifies("sha256", "P-256", 32, biometricPublic, biometricMessage(r.userId, r.deviceId, Buffer.from(r.challenge, "base64")), Buffer.from(r.signature, "base64"))) throw new Error(`${r.name} verifies`);
   return r;
 });
+const biometric = {
+  privateKey: hex(biometricPrivate),
+  publicKey: b64(biometricPublic),
+  userId: people.ben.id,
+  deviceId,
+  challenge: b64(biometricChallenge),
+  message: hex(biometricMessage(people.ben.id, deviceId, biometricChallenge)),
+  signature: b64(biometricSignature),
+  refusals: biometricRefusals,
+};
 
 // The two-step recovery code (upstream's: 20 random bytes in RFC 4648 base32,
 // 32 characters), now kept as "h1." and the base64 of SHA-256 of a label, a
@@ -386,7 +459,7 @@ const twoStepRefused = [
 
 const out = {
   description:
-    "The account recovery code, version 1 (DESIGN.md, Getting back into a personal account): 12 words of EFF's long list from random bytes, typed forms read back or refused, HKDF-SHA256 of the words to a proof (kept by the server as its SHA-256) and a 64-byte key that wraps the user key as a type 2 string; the user key verifier, sealed, with challenges and responses; and the two-step recovery code kept as a hash. Made by make-recovery-code-v1.mjs.",
+    "The account recovery code, version 1 (DESIGN.md, Getting back into a personal account): 12 words of EFF's long list from random bytes, typed forms read back or refused, HKDF-SHA256 of the words to a proof (kept by the server as its SHA-256) and a 64-byte key that wraps the user key as a type 2 string; the user key's signing key with signed challenges and signatures to refuse; a biometric reset's signature; and the two-step recovery code kept as a hash. Made by make-recovery-code-v1.mjs.",
   version: 1,
   wordList: { name: "EFF's long list", words: 7776, perCode: COUNT, limit: LIMIT },
   derivation: {
@@ -396,7 +469,7 @@ const out = {
     wrapInfo: WRAP_INFO.toString("utf8"),
     wrapKeyBytes: 64,
     userKeyProofSalt: USER_KEY_PROOF_SALT.toString("utf8"),
-    verifierLabel: VERIFIER_LABEL,
+    biometricLabel: BIOMETRIC_LABEL.toString("utf8"),
     twoStepLabel: TWO_STEP_LABEL.toString("utf8"),
   },
   generation: generations,
@@ -404,11 +477,10 @@ const out = {
   codes,
   wrongKeys,
   forms,
-  server: { secret: b64(serverSecret), verifierKey: hex(verifierSealKey) },
-  userKeyVerifiers,
+  signingKeys,
   challenges,
-  responseRefusals,
-  verifierSealRefusals,
+  signatureRefusals,
+  biometric,
   twoStep: { codes: twoStep, other: twoStepOther, refused: twoStepRefused },
 };
 process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);

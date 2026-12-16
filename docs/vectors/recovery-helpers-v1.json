@@ -1,5 +1,5 @@
 {
-  "description": "Recovery helpers, version 1 (DESIGN.md, Getting back into a personal account): each entry's halves, the helper's half wrapped to the helper's helper key (purpose 7), the server's half and approval key sealed with the helpers' seal key, the key wrap, and both pins; the bound comparisons for confirming a helper and approving a request (six digits from a commitment and both nonces), with numbers that differ when one input changes and commitments that mustn't check; approval MACs; the hand-off (purpose 8); the user key recovered and checked against the bound key hash; a key change; a replaced helper key; each device's order rules; what must be refused; and the forms the server takes. Hybrid keys and KEM outputs from official/concrete-hybrid-kems-04-b3.json. Made by make-recovery-helpers-v1.mjs.",
+  "description": "Recovery helpers, version 1 (DESIGN.md, Getting back into a personal account): each entry's halves, the helper's half wrapped to the helper's helper key (purpose 7), the server's half and approval key sealed with the helpers' seal key, the key wrap, and the helper's pin under a key from the helper key's seed; the person's helper lists with their counters; the bound comparisons for confirming a helper and approving a request (six digits from a commitment and both nonces), with numbers that differ when one input changes and commitments that mustn't check; the MACs on opening, approving, denying, and a wrong number; the hand-off (purpose 8); the user key recovered and checked against the bound key hash; keys a device must refuse to seal to; a key change on either side; a replaced helper key; each device's order rules; what must be refused; and the forms the server takes. Hybrid keys and KEM outputs from official/concrete-hybrid-kems-04-b3.json. Made by make-recovery-helpers-v1.mjs.",
   "suite": {
     "format": 1,
     "kem": 81,
@@ -26,8 +26,14 @@
     "numberLabel": "passbundle helper number v1",
     "confirmLabel": "passbundle helper confirm v1",
     "sealLabel": "passbundle recovery helper halves v1",
-    "personPinLabel": "passbundle helper pin v1",
+    "listLabel": "passbundle helper list v1",
     "helperPinLabel": "passbundle helped pin v1",
+    "macLabels": {
+      "approve": "passbundle helper approval v1",
+      "open": "passbundle helper open v1",
+      "deny": "passbundle helper deny v1",
+      "wrong number": "passbundle helper wrong number v1"
+    },
     "digits": 6,
     "rounds": 3
   },
@@ -63,9 +69,7 @@
       "seed": "0303030303030303030303030303030303030303030303030303030303030303",
       "from": "draft-irtf-cfrg-concrete-hybrid-kems-04 B.3, vector 4",
       "publicKey": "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",
-      "sha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c",
-      "privateFormKey": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
-      "privateFormType2": "2.oqOkpaanqKmqq6ytrq+wsQ==|i/EHPs2j5EK9VD2Yr2esey0RNeHADd56x7BlYgNBvW9+LyEP2MobdQ3soTMiOH50|ISWdLq4vCWOQMNxxElQNRnM8B8fsSfwjHXD3mxWpup4="
+      "sha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c"
     },
     {
       "name": "cleo new helper",
@@ -74,9 +78,7 @@
       "seed": "0202020202020202020202020202020202020202020202020202020202020202",
       "from": "draft-irtf-cfrg-concrete-hybrid-kems-04 B.3, vector 3",
       "publicKey": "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",
-      "sha256": "4bb66066e7b573573c945d6cc0129c6396076e18df3fc0773ae4b7ad649357a8",
-      "privateFormKey": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
-      "privateFormType2": "2.o6SlpqeoqaqrrK2ur7Cxsg==|1+NiJCY1CdeOJcwoBNomSczGPC1YkrgY7wd+wQ1ZOQqqDzKC0d/PNO2gH+yXYi0k|xzpyJk8fs30YebL59Tvcc8HWmmtXk5HZY7TzT8Q3IPA="
+      "sha256": "4bb66066e7b573573c945d6cc0129c6396076e18df3fc0773ae4b7ad649357a8"
     },
     {
       "name": "dev helper",
@@ -85,9 +87,7 @@
       "seed": "0000000000000000000000000000000000000000000000000000000000000000",
       "from": "draft-irtf-cfrg-concrete-hybrid-kems-04 B.3, vector 1",
       "publicKey": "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",
-      "sha256": "82c4cc20ef7e6a727a99e04e2d97d03889bbd23d2344fd5ac564ea666fa4c65f",
-      "privateFormKey": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
-      "privateFormType2": "2.pKWmp6ipqqusra6vsLGysw==|a6Tp+Df2GbbvHZECHTajm+tTZTPy4l7oCa9Iv14G1w4vIMa2VlTrjP3EOgumhASp|FVBJBQQYwOZNS8c7d1OiqNLyjRZDycRpfc3v65IUleM="
+      "sha256": "82c4cc20ef7e6a727a99e04e2d97d03889bbd23d2344fd5ac564ea666fa4c65f"
     },
     {
       "name": "ana helper",
@@ -96,9 +96,7 @@
       "seed": "0101010101010101010101010101010101010101010101010101010101010101",
       "from": "draft-irtf-cfrg-concrete-hybrid-kems-04 B.3, vector 2",
       "publicKey": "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",
-      "sha256": "374f888e2f5730b6a5ddca1fea0f58cc31884d054e0bf1651eb3f7c413e53534",
-      "privateFormKey": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
-      "privateFormType2": "2.paanqKmqq6ytrq+wsbKztA==|AL/jrMcnJtfRW+BeOQ6+RLf2mGoalPuNvkgGf2mLWRld+8e5wOg7OH2txb3YIZrR|V1H14yLAl9NGGK3VuPZGy/FEd2sQkkOcODjIwT7Q398="
+      "sha256": "374f888e2f5730b6a5ddca1fea0f58cc31884d054e0bf1651eb3f7c413e53534"
     },
     {
       "name": "eve",
@@ -143,7 +141,6 @@
       "helperEmail": "cleo@example.test",
       "helperKey": "cleo helper",
       "helperKeySha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c",
-      "helperUserKey": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
       "helperHalf": "4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80",
       "helperHalfWrap": {
         "purpose": 7,
@@ -182,15 +179,11 @@
       "recoveryKey": "b9cb8160418ff6babe52b982e2796dd9107b09264b035ef21bbe82bc720c893805af487ae408dd7096f0a9d10abd93f9daf93bcc303b78f9518d134da0912e64",
       "keyWrapIv": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
       "keyWrap": "2.sLGys7S1tre4ubq7vL2+vw==|g7YvPtRgWBfB+4jtdB/TB5SQ831CsvxQnO+dzZmnV2b8NpwtFao1RNnlD+b3HhbQlBG4zllLG+ySC4yDgIb1y9hBtrdTa4sogUd+6IuXwzU=|IR5KcTwNvHSOemV9iqaquCZHFLRjITFtndfHHMr/we0=",
-      "personPin": {
-        "iv": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
-        "plaintext": "7061737362756e646c652068656c7065722070696e2076310036663963326535622d386431612d346234662d393765302d3361366439663263356238310063316634623765302d336136642d346339662d386532622d35643861316334663765303900636c656f406578616d706c652e7465737400009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c",
-        "sealed": "2.wMHCw8TFxsfIycrLzM3Ozw==|68F6Qr1t+NbkwC0neRkb3gYbPH7OdwNNLPRv+lIYP+y0uo55BGLQHf/K5wXya8rMNeQTiJeC7ZkdlDIVWLczr5QfsOq3uqsbqv+EyaLzgo8REMSCJXK0X5BBOfqW4VsMAbt7IpLQxtjCl1GJbr9JO43G/bl5tQ4IiqHSThXORTVfbwF9tAk9cqbw1OgDed3qcvRUtxxgXWBWsKhkLWN3ig==|ScZAk22D2kvl/7aCBw3b3b95m74pEt0ww1u9Ta8D398="
-      },
       "helperPin": {
+        "key": "0db80e5dc64f4b00ce1137f75d12f3f2ad98f4d016011c586587a2af8252830172d8a6f8cdd23192e6e08fd46d393f43ff3868fdf6a330c4f18896b02d07d23d",
         "iv": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
         "plaintext": "7061737362756e646c652068656c7065642070696e2076310036663963326535622d386431612d346234662d393765302d3361366439663263356238310062336536613964322d356338662d346531622d613464372d3066326336653962336135380062656e406578616d706c652e74657374002f75c8e498fe9017782279a22327db6f2d24ae33a73767e61cb2e6af7ed16450",
-        "sealed": "2.0NHS09TV1tfY2drb3N3e3w==|Yo9uyL8ma4h3fDRgblYlTAkgHp7Byl6LiWWBmJRTDMBlKfDQ33ErGBc7eS67D/dOd5zDZI1fdolzTCU99tGxfaG6YR7Ok7MD29rTKUSiABmbE3pn3Ka0lz08Mcoy9X2icH7YxCsC3XugXF5RZYjS0ahOQDQkEnIqGy0xkULVvPCDllH+RlmnH+ETlapeuHqkTK9VLZW0m6BQIee7r5+18w==|wQke1J23QuC8WiTkqWBbc2gnUyU9VEoPeTUQ55wTAZk="
+        "sealed": "2.0NHS09TV1tfY2drb3N3e3w==|KJIyJRm2uJPV+UYHyiyU4Ymu2Vs0Jg1/SZjMOvWToEj7Nk7bA/+6HhIGVr1WHMQR9Bh0DQN95MCV669Jqiz/lEIWFG2LOTBVW5KynxNzGn7eCRcYbHTuzE/V6y/Q9WqEr9wk5vW46CYa6lToM9haDgWgpFEwmo7dK/8a6fMFc4S9zaWnBWpPT2ATp6gb3e9yLbmQCWB1In+vFWZue7oZyQ==|xljxt9BUMedPJlesZGxSndExdr3FnJhG45Pp+pv8Uuc="
       }
     },
     {
@@ -207,7 +200,6 @@
       "helperEmail": "dev@example.test",
       "helperKey": "dev helper",
       "helperKeySha256": "82c4cc20ef7e6a727a99e04e2d97d03889bbd23d2344fd5ac564ea666fa4c65f",
-      "helperUserKey": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
       "helperHalf": "5152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f90",
       "helperHalfWrap": {
         "purpose": 7,
@@ -246,15 +238,11 @@
       "recoveryKey": "1af36ae123deaa5b3e0e0640f9ca007f6ca4c53c3c20d6c25bf6c9b7bddb3c47d96b77a78dc1c689fb0f6696a727540dd1eaf09fae0840deed779b208a0ba65e",
       "keyWrapIv": "b1b2b3b4b5b6b7b8b9babbbcbdbebfc0",
       "keyWrap": "2.sbKztLW2t7i5uru8vb6/wA==|cXZQeUehgnc/+V1pPmGgFDvuHIp7SDtfg+KxBp4D/lK1QsJuy3Q6/LmwmAwPwShrIeVDhsIVXpUCPhb/o6zx55fALwbwSyqQJj8esLBmxss=|KxL4pFrkpEc8LoSHPzqNOe/wGYmOxIn1BMCJX8T91+E=",
-      "personPin": {
-        "iv": "c1c2c3c4c5c6c7c8c9cacbcccdcecfd0",
-        "plaintext": "7061737362756e646c652068656c7065722070696e2076310037613064336636632d396532622d346335612d613866312d3462376530613364366339320064356138633166342d376530622d346433612d623663392d32663565386231643461373600646576406578616d706c652e746573740082c4cc20ef7e6a727a99e04e2d97d03889bbd23d2344fd5ac564ea666fa4c65f",
-        "sealed": "2.wcLDxMXGx8jJysvMzc7P0A==|h4I7nz1Cy6kmBIP3iCNzfFu5LLmG/1tq7la+uVnATS089E9uRL2vhthaT+93O64nooHXzsQ/ZmsdT1jYpvgBeSBfJN4lUCiLUpS4CUIC4dMMC1tNhYUprlUyZzSa05bfL0BaahFdEE950cKMrAgtvWJPRbDzzCa7dMTBFCIO24FX0/AjryOFAG+AdSKM6wubJvKQw7LqBy7+If8YSFtKog==|pT0JbgxJOGzIGw/0/kSNytjrh5zPVY4Eo9s+Ai/d0i0="
-      },
       "helperPin": {
+        "key": "b2cc56fb51c3322bc21c6ef8a9af7f90dc23093e7a5c1022b810c93a369e54cae725058b690df763c1b3b4b9b84d64202333aa6351f9d2d8adcadeda390a7361",
         "iv": "d1d2d3d4d5d6d7d8d9dadbdcdddedfe0",
         "plaintext": "7061737362756e646c652068656c7065642070696e2076310037613064336636632d396532622d346335612d613866312d3462376530613364366339320062336536613964322d356338662d346531622d613464372d3066326336653962336135380062656e406578616d706c652e74657374002f75c8e498fe9017782279a22327db6f2d24ae33a73767e61cb2e6af7ed16450",
-        "sealed": "2.0dLT1NXW19jZ2tvc3d7f4A==|1vXDR6ELc1MGg7nPIPcmED9KJNFc4gyIbZ+Q1+lMD8rcaBqq0csJW6PGbUJ8mukLGDYc09BzrBEb/3v0iha9Ul3CeTR4Nxz4mefsMD0JpRWxTU8PcFkSH0nCPaSSsiE8AH80Zf3kJJnObo+0hpcsLhuX0vjUatmq6sdJGBlnlVNW4PS6RmLRZSkcJ6SIfdB+61i04/jc92l+wShx8ccKng==|9HGHKeioXLHxSNMAWNcTwm3DRydOIbTzK8/cz+Pg9oY="
+        "sealed": "2.0dLT1NXW19jZ2tvc3d7f4A==|dfwLuCxT5DEzDsbcFVEWvKdaasjwc9qMXBRV/hfv5GNXDfVClQr9EbWBujxmwKqdljZcSXdA6tYI6MfpOV/hgMS6htHqDiQb1cFcXGJexvnbJqbyvq3Mjo6aP8/g96S2CMp4hpzlAezVwxfCyf4wODazZpCI+ngwTQAg7ZuqLQafJ7etKUb6z3O8Gbt/ex7M/e31neX7v29tOQBlAgGbyg==|MhG+/zd2fmLIf6ENCBluby8UfBdwmVitCQE7sJNameU="
       }
     },
     {
@@ -271,7 +259,6 @@
       "helperEmail": "ana@example.test",
       "helperKey": "ana helper",
       "helperKeySha256": "374f888e2f5730b6a5ddca1fea0f58cc31884d054e0bf1651eb3f7c413e53534",
-      "helperUserKey": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
       "helperHalf": "6162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0",
       "helperHalfWrap": {
         "purpose": 7,
@@ -310,15 +297,11 @@
       "recoveryKey": "2829c16b14be5bb57d90498f1dc2e8c6fa0428d2532f6ff54840933c1af1b338d136666d6fa93bf55059be80463f43a56b4f782ef19d7d07c73adbac26cad1d2",
       "keyWrapIv": "b2b3b4b5b6b7b8b9babbbcbdbebfc0c1",
       "keyWrap": "2.srO0tba3uLm6u7y9vr/AwQ==|vvGtdrhNFtVJLUJhAZxKBr7MPYPUjFwfqS+3i7EWcIdj3ebRA52C6E8Ni6duXaT9kU1tHqx5W1JdyqI7PkWVniFNKO4d4+PgpUNAALXFSdQ=|HtIg+DkPJWN028zjTY2HQRuy+Lnv5uIAz5O4KkUr1Pg=",
-      "personPin": {
-        "iv": "c2c3c4c5c6c7c8c9cacbcccdcecfd0d1",
-        "plaintext": "7061737362756e646c652068656c7065722070696e2076310038623165346137642d306633632d346436622d623961322d3563386631623465376461330034643866356332612d366231652d346633612d396337642d32653562386131663063336400616e61406578616d706c652e7465737400374f888e2f5730b6a5ddca1fea0f58cc31884d054e0bf1651eb3f7c413e53534",
-        "sealed": "2.wsPExcbHyMnKy8zNzs/Q0Q==|VZDbu93Mjf/oe+n9xEJvl/AGFLKqKHaC6VqrgDpJbWNzLwWzohMTVxQPFc7fNJhV4QoX9CUJPNHpvW1vqkeBNgemfeDBux2qFaNmhsyDfMf1bSWie+Opd+w8I6GbijMoG8tCbq0sBYqfEFP4/CMgaYUBx0H0OYxUeXQTlfvpd5maEtjxerOKHQskQzEkBEUMRB0ZvM0SnEWQ3btGz7aLpQ==|jYrVaMVgsSU31YassEZg8GGvK0bbcIMa6/PT3Ce61Xo="
-      },
       "helperPin": {
+        "key": "6c5557cd6f7dd1e36e202d21b322e6fa4eecd6afee79c8eceaa15861154f117a08af03a5286120c96d9e683082f8220119aa343ceb4865e4294c9846ead80015",
         "iv": "d2d3d4d5d6d7d8d9dadbdcdddedfe0e1",
         "plaintext": "7061737362756e646c652068656c7065642070696e2076310038623165346137642d306633632d346436622d623961322d3563386631623465376461330062336536613964322d356338662d346531622d613464372d3066326336653962336135380062656e406578616d706c652e74657374002f75c8e498fe9017782279a22327db6f2d24ae33a73767e61cb2e6af7ed16450",
-        "sealed": "2.0tPU1dbX2Nna29zd3t/g4Q==|uEFVJfTPkyD5jE7N3zBN9HPIzWfr579hPdjop1Oh5zjIBB7plY+RJ2AKbCmGwFfpSNuwkvIxF/t3i8kiQGXoH9bct2KG5AUTXRNAln46+holyW+FGf8HZBqjeUuPLKFU4KG4PzQi07pvzXB8KBJblvKgJY8qGFEBhIHwjN/VOG+nvwW7N57n5Rp3mbG9qiuzidjb7ErF6j7Pyvwr6jXPpQ==|tt3r2QaSBjoWsmvxjQlfrNh8U3TWo0HAQTdo7Cra7TY="
+        "sealed": "2.0tPU1dbX2Nna29zd3t/g4Q==|+sRdYNKoi5ApN7O9px7pfTMRvPW+Kv1dz5rrx8OEJcXMkKAdenNEIyDAGphCdWuImgNX+Hfbri8L+IpgLt/VW0zbHUA3kg2LOjSzHpD1SHHGQOH478A54jYMFkotRJz0zZm7vThZV85YfcY1bqj7KotIth6ECO42XxUBFsgPq/LVYyKZA5hGVn0CpduY2Uhq1VryhtPbo9H7ueRhTGkAOA==|s9GQoCVquE9Fzu6qCHK6ZO16TKe9g/66biQjtibqH6Q="
       }
     }
   ],
@@ -382,6 +365,12 @@
       "number": "916461"
     },
     {
+      "name": "another helper",
+      "field": "helperId",
+      "value": "d5a8c1f4-7e0b-4d3a-b6c9-2f5e8b1d4a76",
+      "number": "904121"
+    },
+    {
       "name": "another entry",
       "field": "entryId",
       "value": "7a0d3f6c-9e2b-4c5a-a8f1-4b7e0a3d6c92",
@@ -428,7 +417,10 @@
       "commitment": "eI5MYXO15uk/VI0eLTyj1oG9SByrVhdZnvsEJOfL1Zw=",
       "hash": "ecb57923a52cf1949485e457cd1bf95ec677c10590d59b2510947830d6bb09ee",
       "number": "623956",
-      "approvalMac": "ACI446m1JCJ7IYiYieJYou+O5f98R/9E5wDYuwTdsXk="
+      "approvalMac": "ACI446m1JCJ7IYiYieJYou+O5f98R/9E5wDYuwTdsXk=",
+      "openMac": "hUvglqPVcK1oefqxdpA/uKyVFrK1FdTkzv0Mktby9Ts=",
+      "denyMac": "+l01Ramv+ydcO4dEGKBbgHleL3BNI6pZ5v+h4/s6UaQ=",
+      "wrongNumberMac": "f+V2M911TRBkjlYnwF+vnvqVl6p48Fb8+OFkuNr+QcE="
     },
     {
       "name": "Ben asks again in round 2 after round 1 timed out",
@@ -445,7 +437,10 @@
       "commitment": "AAJdifHmK8KXCmneFbnIgAYJ0Tq/Mwz/RxOMcMoxueg=",
       "hash": "9fb58e6a6c45b978f035f6b2275b23e5e3af20ca9b0a7276b2683de7bba328d7",
       "number": "356920",
-      "approvalMac": "d5hqpdTlto6Zf1OG+hWnYJHLNLpcMLMICpzrqECWEQ4="
+      "approvalMac": "d5hqpdTlto6Zf1OG+hWnYJHLNLpcMLMICpzrqECWEQ4=",
+      "openMac": "essuxzrUEkKalUs8M4ru16zUtuqPuKiLoYa+7+4zRG8=",
+      "denyMac": "A4Fk0P5hhMQcSSonkpg16AYfjn1gqYCzfPod7V0RzJw=",
+      "wrongNumberMac": "op+PcUVi3ecXRKwl5J//1rC4dzuhVuAu37RYyQGOKfc="
     },
     {
       "name": "Ben's other request, Dev approves",
@@ -462,7 +457,10 @@
       "commitment": "FGc10RIgUdZXlRZ3X+OLLNQI8dEywKKUTppI9pbRfcs=",
       "hash": "f8e4165c0924c97a72e0c298fdff4ed8f582e5d5a57a1544354cdee3b6d18aa2",
       "number": "365818",
-      "approvalMac": "GiswXQVSOpFKIO7mzv22BiYI2MzbCJDdzPVRjiziHcI="
+      "approvalMac": "GiswXQVSOpFKIO7mzv22BiYI2MzbCJDdzPVRjiziHcI=",
+      "openMac": "ucAyCPMU/UubHhlb364fNJE5BdQYc9x9uJcFzL1HpDI=",
+      "denyMac": "0MI8PnA/rdJ8SCin7gvq2cpAzehfwHcVLniMLO4o63U=",
+      "wrongNumberMac": "MGfSbEd7j1BEOvx/sTbbDEuNmrCdxpDniqG5qAaqjcM="
     }
   ],
   "approvalDiffers": [
@@ -557,49 +555,74 @@
   ],
   "macRefusals": [
     {
-      "name": "round 1's MAC for round 2",
+      "name": "the approval's MAC sent as a denial",
+      "kind": "deny",
       "mac": "ACI446m1JCJ7IYiYieJYou+O5f98R/9E5wDYuwTdsXk=",
+      "entry": "Cleo, named by Ben",
       "requestId": "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4",
-      "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
+      "round": 1
+    },
+    {
+      "name": "the denial's MAC sent as an approval",
+      "kind": "approve",
+      "mac": "+l01Ramv+ydcO4dEGKBbgHleL3BNI6pZ5v+h4/s6UaQ=",
+      "entry": "Cleo, named by Ben",
+      "requestId": "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4",
+      "round": 1,
+      "hash": "ecb57923a52cf1949485e457cd1bf95ec677c10590d59b2510947830d6bb09ee"
+    },
+    {
+      "name": "the opening's MAC sent as a wrong number",
+      "kind": "wrong number",
+      "mac": "hUvglqPVcK1oefqxdpA/uKyVFrK1FdTkzv0Mktby9Ts=",
+      "entry": "Cleo, named by Ben",
+      "requestId": "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4",
+      "round": 1,
+      "hash": "ecb57923a52cf1949485e457cd1bf95ec677c10590d59b2510947830d6bb09ee"
+    },
+    {
+      "name": "round 1's approval MAC for round 2",
+      "kind": "approve",
+      "mac": "ACI446m1JCJ7IYiYieJYou+O5f98R/9E5wDYuwTdsXk=",
+      "entry": "Cleo, named by Ben",
+      "requestId": "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4",
       "round": 2,
-      "hash": "9fb58e6a6c45b978f035f6b2275b23e5e3af20ca9b0a7276b2683de7bba328d7",
-      "approvalKey": "f35e524c5f237e79589faa3fe6b90c63e58feac86d29135aeee2c66f841029f5"
+      "hash": "9fb58e6a6c45b978f035f6b2275b23e5e3af20ca9b0a7276b2683de7bba328d7"
     },
     {
-      "name": "the MAC for another request",
+      "name": "the approval MAC for another request",
+      "kind": "approve",
       "mac": "ACI446m1JCJ7IYiYieJYou+O5f98R/9E5wDYuwTdsXk=",
+      "entry": "Cleo, named by Ben",
       "requestId": "ad306c9f-2b5e-4f8d-9bc4-7e0b3d6a9fc5",
-      "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
       "round": 1,
-      "hash": "ecb57923a52cf1949485e457cd1bf95ec677c10590d59b2510947830d6bb09ee",
-      "approvalKey": "f35e524c5f237e79589faa3fe6b90c63e58feac86d29135aeee2c66f841029f5"
+      "hash": "ecb57923a52cf1949485e457cd1bf95ec677c10590d59b2510947830d6bb09ee"
     },
     {
-      "name": "Cleo's MAC checked under Dev's entry",
+      "name": "Cleo's approval MAC checked under Dev's entry",
+      "kind": "approve",
       "mac": "ACI446m1JCJ7IYiYieJYou+O5f98R/9E5wDYuwTdsXk=",
+      "entry": "Dev, named by Ben",
       "requestId": "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4",
-      "entryId": "7a0d3f6c-9e2b-4c5a-a8f1-4b7e0a3d6c92",
       "round": 1,
-      "hash": "ecb57923a52cf1949485e457cd1bf95ec677c10590d59b2510947830d6bb09ee",
-      "approvalKey": "52b5aee77b0e803eb46a4135eb06f3dd90527e01544dd4ab36a3ad75effa9f8a"
+      "hash": "ecb57923a52cf1949485e457cd1bf95ec677c10590d59b2510947830d6bb09ee"
     },
     {
-      "name": "a MAC made without the helper's half (a stolen session's guess)",
+      "name": "a denial made without the helper's half (a stolen session's guess)",
+      "kind": "deny",
       "mac": "o/hiBQdHplIKWP0hOg+H5+cmpEYvae/TCUb0vBpjTjk=",
+      "entry": "Cleo, named by Ben",
       "requestId": "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4",
-      "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
-      "round": 1,
-      "hash": "ecb57923a52cf1949485e457cd1bf95ec677c10590d59b2510947830d6bb09ee",
-      "approvalKey": "f35e524c5f237e79589faa3fe6b90c63e58feac86d29135aeee2c66f841029f5"
+      "round": 1
     },
     {
-      "name": "the MAC under the server's half instead",
-      "mac": "TPKFsVYGps/z5lvL3PKSwzp81NrUCWk7hCgP6xOp03k=",
+      "name": "an opening's MAC over another commitment",
+      "kind": "open",
+      "mac": "hUvglqPVcK1oefqxdpA/uKyVFrK1FdTkzv0Mktby9Ts=",
+      "entry": "Cleo, named by Ben",
       "requestId": "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4",
-      "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
       "round": 1,
-      "hash": "ecb57923a52cf1949485e457cd1bf95ec677c10590d59b2510947830d6bb09ee",
-      "approvalKey": "f35e524c5f237e79589faa3fe6b90c63e58feac86d29135aeee2c66f841029f5"
+      "commitment": "VVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3Q="
     }
   ],
   "handOff": {
@@ -652,38 +675,62 @@
   "halvesRefused": [
     {
       "name": "the halves in the wrong order",
-      "helperHalf": "8182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0",
-      "serverHalf": "4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80",
+      "first": {
+        "entry": "Cleo, named by Ben",
+        "half": "server"
+      },
+      "second": {
+        "entry": "Cleo, named by Ben",
+        "half": "helper"
+      },
       "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
       "personId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
-      "keyWrap": "2.sLGys7S1tre4ubq7vL2+vw==|g7YvPtRgWBfB+4jtdB/TB5SQ831CsvxQnO+dzZmnV2b8NpwtFao1RNnlD+b3HhbQlBG4zllLG+ySC4yDgIb1y9hBtrdTa4sogUd+6IuXwzU=|IR5KcTwNvHSOemV9iqaquCZHFLRjITFtndfHHMr/we0=",
+      "keyWrap": "Cleo, named by Ben",
       "refusedAt": "mac"
     },
     {
       "name": "Dev's server half with Cleo's helper half",
-      "helperHalf": "4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80",
-      "serverHalf": "9192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0",
+      "first": {
+        "entry": "Cleo, named by Ben",
+        "half": "helper"
+      },
+      "second": {
+        "entry": "Dev, named by Ben",
+        "half": "server"
+      },
       "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
       "personId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
-      "keyWrap": "2.sLGys7S1tre4ubq7vL2+vw==|g7YvPtRgWBfB+4jtdB/TB5SQ831CsvxQnO+dzZmnV2b8NpwtFao1RNnlD+b3HhbQlBG4zllLG+ySC4yDgIb1y9hBtrdTa4sogUd+6IuXwzU=|IR5KcTwNvHSOemV9iqaquCZHFLRjITFtndfHHMr/we0=",
+      "keyWrap": "Cleo, named by Ben",
       "refusedAt": "mac"
     },
     {
       "name": "the right halves under Dev's entry id",
-      "helperHalf": "4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80",
-      "serverHalf": "8182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0",
+      "first": {
+        "entry": "Cleo, named by Ben",
+        "half": "helper"
+      },
+      "second": {
+        "entry": "Cleo, named by Ben",
+        "half": "server"
+      },
       "entryId": "7a0d3f6c-9e2b-4c5a-a8f1-4b7e0a3d6c92",
       "personId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
-      "keyWrap": "2.sLGys7S1tre4ubq7vL2+vw==|g7YvPtRgWBfB+4jtdB/TB5SQ831CsvxQnO+dzZmnV2b8NpwtFao1RNnlD+b3HhbQlBG4zllLG+ySC4yDgIb1y9hBtrdTa4sogUd+6IuXwzU=|IR5KcTwNvHSOemV9iqaquCZHFLRjITFtndfHHMr/we0=",
+      "keyWrap": "Cleo, named by Ben",
       "refusedAt": "mac"
     },
     {
       "name": "the right halves for another person",
-      "helperHalf": "4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80",
-      "serverHalf": "8182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0",
+      "first": {
+        "entry": "Cleo, named by Ben",
+        "half": "helper"
+      },
+      "second": {
+        "entry": "Cleo, named by Ben",
+        "half": "server"
+      },
       "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
       "personId": "1e4b7d0a-3c6f-4e9b-b2d5-8a1c4f7e0b3d",
-      "keyWrap": "2.sLGys7S1tre4ubq7vL2+vw==|g7YvPtRgWBfB+4jtdB/TB5SQ831CsvxQnO+dzZmnV2b8NpwtFao1RNnlD+b3HhbQlBG4zllLG+ySC4yDgIb1y9hBtrdTa4sogUd+6IuXwzU=|IR5KcTwNvHSOemV9iqaquCZHFLRjITFtndfHHMr/we0=",
+      "keyWrap": "Cleo, named by Ben",
       "refusedAt": "mac"
     }
   ],
@@ -747,76 +794,160 @@
   ],
   "pinRefusals": [
     {
-      "name": "Ben's pin of Cleo, against a helper key the server swapped in",
-      "pin": "person",
-      "entry": "Cleo, named by Ben",
-      "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
-      "otherId": "c1f4b7e0-3a6d-4c9f-8e2b-5d8a1c4f7e09",
-      "email": "cleo@example.test",
-      "keySha256": "9c2902fc7fe9ab622e64ec54ba29683573b6db939e06444fe35b95274860dd57"
-    },
-    {
-      "name": "Ben's pin of Cleo, against another email",
-      "pin": "person",
-      "entry": "Cleo, named by Ben",
-      "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
-      "otherId": "c1f4b7e0-3a6d-4c9f-8e2b-5d8a1c4f7e09",
-      "email": "dev@example.test",
-      "keySha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c"
-    },
-    {
-      "name": "Ben's pin of Cleo, read as Dev's entry",
-      "pin": "person",
-      "entry": "Cleo, named by Ben",
-      "entryId": "7a0d3f6c-9e2b-4c5a-a8f1-4b7e0a3d6c92",
-      "otherId": "c1f4b7e0-3a6d-4c9f-8e2b-5d8a1c4f7e09",
-      "email": "cleo@example.test",
-      "keySha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c"
-    },
-    {
-      "name": "Ben's pin of Cleo, against another helper",
-      "pin": "person",
-      "entry": "Cleo, named by Ben",
-      "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
-      "otherId": "d5a8c1f4-7e0b-4d3a-b6c9-2f5e8b1d4a76",
-      "email": "cleo@example.test",
-      "keySha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c"
-    },
-    {
       "name": "Cleo's pin of Ben, against Carl's key",
-      "pin": "helper",
       "entry": "Cleo, named by Ben",
       "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
-      "otherId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+      "personId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
       "email": "ben@example.test",
       "keySha256": "1567086c082b798fe173b90a565b4b252ac3799fac0319144c246cb79a18e570"
     },
     {
       "name": "Cleo's pin of Ben, relabeled as Carl",
-      "pin": "helper",
       "entry": "Cleo, named by Ben",
       "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
-      "otherId": "1e4b7d0a-3c6f-4e9b-b2d5-8a1c4f7e0b3d",
+      "personId": "1e4b7d0a-3c6f-4e9b-b2d5-8a1c4f7e0b3d",
       "email": "carl@example.test",
       "keySha256": "2f75c8e498fe9017782279a22327db6f2d24ae33a73767e61cb2e6af7ed16450"
     },
     {
       "name": "Cleo's pin of Ben, read as Carl's entry",
-      "pin": "helper",
       "entry": "Cleo, named by Ben",
       "entryId": "2f5c8e1b-4d7a-4f0c-83e6-9b2d5a8c1f4e",
-      "otherId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+      "personId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
       "email": "ben@example.test",
       "keySha256": "2f75c8e498fe9017782279a22327db6f2d24ae33a73767e61cb2e6af7ed16450"
     },
     {
       "name": "Cleo's pin of Ben, against another email",
-      "pin": "helper",
       "entry": "Cleo, named by Ben",
       "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
-      "otherId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+      "personId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
       "email": "carl@example.test",
       "keySha256": "2f75c8e498fe9017782279a22327db6f2d24ae33a73767e61cb2e6af7ed16450"
+    }
+  ],
+  "helperKeyChange": {
+    "name": "Cleo changes her account's key",
+    "entry": "Cleo, named by Ben",
+    "oldUserKey": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "newUserKey": "7475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3"
+  },
+  "lists": [
+    {
+      "name": "Ben's list after confirming Cleo, Dev, and Ana",
+      "personId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+      "counter": 3,
+      "userKey": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "entries": [
+        "Cleo, named by Ben",
+        "Dev, named by Ben",
+        "Ana, an owner of Ben's family"
+      ],
+      "plaintext": "7061737362756e646c652068656c706572206c6973742076310062336536613964322d356338662d346531622d613464372d30663263366539623361353800000000000000000336663963326535622d386431612d346234662d393765302d3361366439663263356238310063316634623765302d336136642d346339662d386532622d35643861316334663765303900636c656f406578616d706c652e74657374006e616d656400009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c37613064336636632d396532622d346335612d613866312d3462376530613364366339320064356138633166342d376530622d346433612d623663392d32663565386231643461373600646576406578616d706c652e74657374006e616d65640082c4cc20ef7e6a727a99e04e2d97d03889bbd23d2344fd5ac564ea666fa4c65f38623165346137642d306633632d346436622d623961322d3563386631623465376461330034643866356332612d366231652d346633612d396337642d32653562386131663063336400616e61406578616d706c652e746573740066616d696c7900374f888e2f5730b6a5ddca1fea0f58cc31884d054e0bf1651eb3f7c413e53534",
+      "iv": "c8c9cacbcccdcecfd0d1d2d3d4d5d6d7",
+      "sealed": "2.yMnKy8zNzs/Q0dLT1NXW1w==|xJepHXveKFH0HwYZu8aL2n7g5DXDqSPGtsefODDtiJuiXCr7NugqZeQZKTazc2noKYqLpIKhrws/gjabUBw0tIAVFHgp3WLZTafBzatYXbcdRoje8u51/1FKB6qPXfJ14k7phvwex2fxAEt9jv3saffJdabvkD/VybgpMOfIow+vkRgeRp4ZugScHd+Tzt5wtceQbZHtNQzqmzetdju+uPr50+KZoK9ocS47ncE+k85lE17RprFX8HhXyO/jlY3cFpsLpUwfiP5LiRNLTOZ4bx2Yy7Eg24073B+oyXFLYFTpXGABJH8IQMzkSc3FOuoo8lcTrWEJ4DNE44AmIS7qyFz8i7QmKAqyeorzomBvWbI0y/4Gp1v3sImD1KCMimlOJntlv+tC5443AARyLLzhartZyQLtum9IKy4vqOHeFhVUvh2NDMl3mVr908vklvvrVqz06VYGGBF/w4L9tGRViFZu2dl6qM/436Bt45STPvsKtxL9KBuVg56CIFWkg55vbxhN5hL86TSXbPriV6BvVfz7n6EqMQ7CuLXQJSLHi56GP6UBitcMZ8NQ6+VBlAoMT/YBAAFF1XQnJ+ZH9d/s3Bs7SfNB41/AaQf3XgzppPY=|HUUB1lwKqC3A9BcCYorwll+rBCa+AdXcV3dcq0BLFPs="
+    },
+    {
+      "name": "Ben's list after his key change",
+      "personId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+      "counter": 4,
+      "userKey": "2425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60616263",
+      "entries": [
+        "Cleo, after Ben's key change",
+        "Dev, named by Ben",
+        "Ana, an owner of Ben's family"
+      ],
+      "plaintext": "7061737362756e646c652068656c706572206c6973742076310062336536613964322d356338662d346531622d613464372d30663263366539623361353800000000000000000436663963326535622d386431612d346234662d393765302d3361366439663263356238310063316634623765302d336136642d346339662d386532622d35643861316334663765303900636c656f406578616d706c652e74657374006e616d656400009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c37613064336636632d396532622d346335612d613866312d3462376530613364366339320064356138633166342d376530622d346433612d623663392d32663565386231643461373600646576406578616d706c652e74657374006e616d65640082c4cc20ef7e6a727a99e04e2d97d03889bbd23d2344fd5ac564ea666fa4c65f38623165346137642d306633632d346436622d623961322d3563386631623465376461330034643866356332612d366231652d346633612d396337642d32653562386131663063336400616e61406578616d706c652e746573740066616d696c7900374f888e2f5730b6a5ddca1fea0f58cc31884d054e0bf1651eb3f7c413e53534",
+      "iv": "c9cacbcccdcecfd0d1d2d3d4d5d6d7d8",
+      "sealed": "2.ycrLzM3Oz9DR0tPU1dbX2A==|j4Z+Of0IQYDijfez9Q6rgfoY7IWjhREJdq3VOsKYJxSRFmmfNDdy8HMLhwHj42Ytj07J2+a9p5fDu7VISjwkpnq8P8DVXR8R47JzTO1Gen6CIE3LR78e+QfqlMHnlPCA0xfFaASzTi0om2SLAk6ejXDd9F5PE/8f+VuzKVZnMskXgvsDAMjy9AVIS7fEU9eboPRavOF6byhgpkJPCzZedmVzy419E+Tvch+/VUBm0dmBcM/oW77CpIxEpWgGQyX4d2Jb3BJYVyPS4tZRZJ19JSkm0DeuonXSahsoX5ZE895Jcfg6pgsxCnFYgNsSYmjJDJpmMisGvgwbWdbkZaA5VLfmO7GSUn3m7ZTPTONVGuHPBs9+lTZedacqLinVw8Slc0TrK+3r9UiVHrD8/4yg0OyVXNgEscw1LAtZbK6AcpNKdRHoz5bL/H1wgtDAS3wMEUq7vzb7eYQz2Ed5rhNi+/yqIxvOXC2GguNLHfg7m0PV5NPUbAXQcRXkqFWG7tb6q3CH4d+JTEU3yF/ZOPQgJY8GdDHWB6w+vmB6FZC9KiCDbsy8ntXOpzSPNeaTjXjDF/PyUdvEdydrjwRd9drmVPrJdyZQtSjoki1eAuWKNrw=|EqSEfZpeSf61bW6u1OE5omZoFAwlupedVDztNPs9IMo="
+    }
+  ],
+  "listRefusals": [
+    {
+      "name": "the list from before the key change, after seeing counter 4",
+      "list": "Ben's list after confirming Cleo, Dev, and Ana",
+      "remembered": 4,
+      "refusedAt": "older"
+    },
+    {
+      "name": "the current list, after seeing it",
+      "list": "Ben's list after his key change",
+      "remembered": 4,
+      "refusedAt": null
+    },
+    {
+      "name": "the current list, on a device that saw counter 3",
+      "list": "Ben's list after his key change",
+      "remembered": 3,
+      "refusedAt": null
+    }
+  ],
+  "listEntryRefusals": [
+    {
+      "name": "Cleo's entry with a helper key the server swapped in",
+      "list": "Ben's list after confirming Cleo, Dev, and Ana",
+      "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
+      "helperId": "c1f4b7e0-3a6d-4c9f-8e2b-5d8a1c4f7e09",
+      "helperEmail": "cleo@example.test",
+      "kind": "named",
+      "keySha256": "9c2902fc7fe9ab622e64ec54ba29683573b6db939e06444fe35b95274860dd57"
+    },
+    {
+      "name": "Cleo's entry with another email",
+      "list": "Ben's list after confirming Cleo, Dev, and Ana",
+      "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
+      "helperId": "c1f4b7e0-3a6d-4c9f-8e2b-5d8a1c4f7e09",
+      "helperEmail": "dev@example.test",
+      "kind": "named",
+      "keySha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c"
+    },
+    {
+      "name": "Cleo as Dev's entry",
+      "list": "Ben's list after confirming Cleo, Dev, and Ana",
+      "entryId": "7a0d3f6c-9e2b-4c5a-a8f1-4b7e0a3d6c92",
+      "helperId": "c1f4b7e0-3a6d-4c9f-8e2b-5d8a1c4f7e09",
+      "helperEmail": "cleo@example.test",
+      "kind": "named",
+      "keySha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c"
+    },
+    {
+      "name": "Cleo as a family owner",
+      "list": "Ben's list after confirming Cleo, Dev, and Ana",
+      "entryId": "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
+      "helperId": "c1f4b7e0-3a6d-4c9f-8e2b-5d8a1c4f7e09",
+      "helperEmail": "cleo@example.test",
+      "kind": "family",
+      "keySha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c"
+    }
+  ],
+  "sealTargets": [
+    {
+      "name": "the request key it took with the commitment",
+      "storedSha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+      "key": "request",
+      "sealed": true,
+      "refusedAt": null
+    },
+    {
+      "name": "a request key fetched later with the right hash's place taken by Eve's key",
+      "storedSha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+      "key": "eve",
+      "sealed": false,
+      "refusedAt": "key hash"
+    },
+    {
+      "name": "Cleo's helper key, as Ben's list holds it",
+      "storedSha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c",
+      "key": "cleo helper",
+      "sealed": true,
+      "refusedAt": null
+    },
+    {
+      "name": "another helper key offered for Cleo",
+      "storedSha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c",
+      "key": "cleo new helper",
+      "sealed": false,
+      "refusedAt": "key hash"
     }
   ],
   "keyChange": {
@@ -836,7 +967,6 @@
       "helperEmail": "cleo@example.test",
       "helperKey": "cleo helper",
       "helperKeySha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c",
-      "helperUserKey": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
       "helperHalf": "45464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f8081828384",
       "helperHalfWrap": {
         "purpose": 7,
@@ -875,15 +1005,11 @@
       "recoveryKey": "5ac84a710aede82776273fdc0bdc564d81f0bf5c2a08f2ce85da85360de63d6414c488a3fe4f6cdfb93c25338ad31484d170d23c0082f658adff0ef898e7b26a",
       "keyWrapIv": "b3b4b5b6b7b8b9babbbcbdbebfc0c1c2",
       "keyWrap": "2.s7S1tre4ubq7vL2+v8DBwg==|kGQO6RxIctMD4fB8x5qD8xTZpfVKcKRmpm0lHYr+8jFuR0aJmw6Smpk1fIwEnz877yhas651i7U9GR50l/g1enuq1tu14b+GI2KPum6OYuA=|2aP6kqH7KAJKD9WdiPlesQP0wCtJEO2X8LSbHvwbdFk=",
-      "personPin": {
-        "iv": "c3c4c5c6c7c8c9cacbcccdcecfd0d1d2",
-        "plaintext": "7061737362756e646c652068656c7065722070696e2076310036663963326535622d386431612d346234662d393765302d3361366439663263356238310063316634623765302d336136642d346339662d386532622d35643861316334663765303900636c656f406578616d706c652e7465737400009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c",
-        "sealed": "2.w8TFxsfIycrLzM3Oz9DR0g==|MMstXUORXnGLfstmy9cfz0RE0nJMWjuD1mqMINdrugE2wMAI4oSdadL1dXrK94v/riAA3MPx5TMZQO6bOYJcGPjVJOEupK11AHeB6QedagFpU7RszMInfgeEucRvcVB4nLGzHaNiJERh0JHyBKraBXOFOHv5sMDBLHU0brF82JhyTaZLhTivbJ77OLlfOCi3zIq/6AVgZF1U1zLxlJzs1g==|EHxiNW09aBG9vsw6EoAt/8Oo9NNxg34wJpMIoTW/QTs="
-      },
       "helperPin": {
+        "key": "0db80e5dc64f4b00ce1137f75d12f3f2ad98f4d016011c586587a2af8252830172d8a6f8cdd23192e6e08fd46d393f43ff3868fdf6a330c4f18896b02d07d23d",
         "iv": "d3d4d5d6d7d8d9dadbdcdddedfe0e1e2",
         "plaintext": "7061737362756e646c652068656c7065642070696e2076310036663963326535622d386431612d346234662d393765302d3361366439663263356238310062336536613964322d356338662d346531622d613464372d3066326336653962336135380062656e406578616d706c652e74657374002f75c8e498fe9017782279a22327db6f2d24ae33a73767e61cb2e6af7ed16450",
-        "sealed": "2.09TV1tfY2drb3N3e3+Dh4g==|RlNFVfrSubBUVkh0nP4hz5UAEBdMhqkv0+mUVxN8IDSMyj/p/esGhu4W9mNpnENIgiTr8vSgHcBkgsl//bz1FwlP45l3hLQPPl/RpPENeKJEC8o7UJlmA56xZLS4407H0hv/ge0rqW3Fv1Ysn5PF7guKqbhTc5IiEHYoDqnyIMap1QcB11m1WxsyQJnES4U3pbWv08KP4nmJPuHjgC4kHg==|BJFKM9TOdT/RmZ02Jjhg3895wtk8X20mL/ON1RQUUS0="
+        "sealed": "2.09TV1tfY2drb3N3e3+Dh4g==|Td1h5GtpM2cWGh1QwuDWib9VmYJZUUYMZ8torhQ5JImzKi0Naj06Li93Vf5zT7WWphGltXXLTdWEayDcmnnoudaOmsEG5vE5++khr+TmozcJCK/wG2nBtSPTRrTQqzBqohw59DKq849rYb9tLjKavwG7OOFsWETDBjkigtRpZ8EgSCgNbmCWRy2zEVkUmemjnxWsNaHRYbDbBjoL47VslA==|nhx3Q0onrlozywnWd0HcESDI63I8ULebnggUOtHUMFA="
       }
     },
     "refusals": [
@@ -921,7 +1047,6 @@
     "helperEmail": "cleo@example.test",
     "helperKey": "cleo new helper",
     "helperKeySha256": "4bb66066e7b573573c945d6cc0129c6396076e18df3fc0773ae4b7ad649357a8",
-    "helperUserKey": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
     "helperHalf": "4748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80818283848586",
     "helperHalfWrap": {
       "purpose": 7,
@@ -960,26 +1085,71 @@
     "recoveryKey": "569d10221b0db4b2d038e4bc38790b4019285ffa22046aae7b7be11ff0a61688a694a5f60af5266a1c95127a16e64dffb1cc769d18861f54599cb004d8042aa6",
     "keyWrapIv": "b4b5b6b7b8b9babbbcbdbebfc0c1c2c3",
     "keyWrap": "2.tLW2t7i5uru8vb6/wMHCww==|e3DXp+L8mUcrDyQjZBq/0Fiygbn+KBYSHNju3xH4Nl+CwTkajmCAKkQlCH6x87yKPuJ/TVigm3CJM32uZMm5DyDpB42QU2PxnnLbt+f/Svk=|3X2dsxVYs7Dy7xjmjYnhmGUTiQ+OoyskQBYZsbdzhEg=",
-    "personPin": {
-      "iv": "c4c5c6c7c8c9cacbcccdcecfd0d1d2d3",
-      "plaintext": "7061737362756e646c652068656c7065722070696e2076310036663963326535622d386431612d346234662d393765302d3361366439663263356238310063316634623765302d336136642d346339662d386532622d35643861316334663765303900636c656f406578616d706c652e74657374004bb66066e7b573573c945d6cc0129c6396076e18df3fc0773ae4b7ad649357a8",
-      "sealed": "2.xMXGx8jJysvMzc7P0NHS0w==|TNzZzC54AdPItoYFguU958FzDWqOsXbvW6SJmttrSxnhaBig8C0lbn5Yv0ug9yBVWclzF1emILXoxx4Hsid5DdmW/6zm9SUd72mxfR9Asf+xBskUYIQn0i5cYbhim5vslsDWTxOwc9iZiS1CqvUcuj7OC2MK2H1TDaKllu25Skp9wS5dA5/G6uKrdtM0aFL8OtrVIUqO8zas2xVifMYnSA==|1eBxLCfKWFuw1Wayb6DVz4pgVJxWLw0c273iZ0+cmz4="
-    },
     "helperPin": {
+      "key": "d071d47e3bacabc6f77aa1feefcfe5ed067e09872ba4c375d953fd93c75766eaceb5f0662ea695014b18d3d6e925a51f9178130061cc2fd7e860af2b52dccf41",
       "iv": "d4d5d6d7d8d9dadbdcdddedfe0e1e2e3",
       "plaintext": "7061737362756e646c652068656c7065642070696e2076310036663963326535622d386431612d346234662d393765302d3361366439663263356238310062336536613964322d356338662d346531622d613464372d3066326336653962336135380062656e406578616d706c652e74657374002f75c8e498fe9017782279a22327db6f2d24ae33a73767e61cb2e6af7ed16450",
-      "sealed": "2.1NXW19jZ2tvc3d7f4OHi4w==|wTEQgNjl9W8Fz/FEARkgR0ilHWAxXOBqokEyhX2NJVbX+t3QxX5cFClwBP3Z0cbaXM0CsiygbScg/qB7aTszZVyCJh89RdV8oPMbHJNTIPOIL+codRvL6CcbdgtnsmTuPyKZhU0EdneUFlMvbjLDR/zJPIuLJort1xjz1Sxagqcb6SiMvVbO03SNWghu7lN/TMcQ5BmoeZmeDENBxyxLeQ==|NrEycUuQW/6Au9oGvVtDRpe+7eW1htgs1ul91XqE/JM="
+      "sealed": "2.1NXW19jZ2tvc3d7f4OHi4w==|FWFJSEASW5EGlLeR0cmha6x25CQHdleu8HXDNDdN7sgLW1z4cJe51KUkwPxWHE+SIs12KS+rJCLYZ/DH720+MmHbs6PuYo9Z3U4w9oxX7tHct+DbkcT+oKLfqoDvfCSK7Gzp5qMOsjB3383BYxhV+PXQjyDY3ua/q8NwcpN2rR0r5ZSfcfmh+hNHYnFe0aZ6nz6rcVphddWZly7VaOczig==|4W6Pxf56uVZmBeoaAWiuuXDdcnoTQgoBo1OjBC8VCTI="
     }
   },
   "order": [
     {
-      "name": "three rounds, each revealed and its number typed in turn",
+      "name": "one round, in order",
       "events": [
         {
           "type": "commit",
           "round": 1,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "eI5MYXO15uk/VI0eLTyj1oG9SByrVhdZnvsEJOfL1Zw=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 1,
+          "expect": "ok"
+        },
+        {
+          "type": "reveal",
+          "round": 1,
+          "nonce": "ERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzA=",
+          "expect": "ok"
+        },
+        {
+          "type": "typed",
+          "round": 1,
+          "match": true,
+          "expect": "ok"
+        }
+      ],
+      "role": "typer",
+      "protocol": "approval",
+      "id": "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4"
+    },
+    {
+      "name": "three rounds, one after another",
+      "events": [
+        {
+          "type": "commit",
+          "round": 1,
+          "key": "request",
+          "commitment": "eI5MYXO15uk/VI0eLTyj1oG9SByrVhdZnvsEJOfL1Zw=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 1,
           "expect": "ok"
         },
         {
@@ -991,8 +1161,19 @@
         {
           "type": "commit",
           "round": 2,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "AAJdifHmK8KXCmneFbnIgAYJ0Tq/Mwz/RxOMcMoxueg=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 2,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 2,
           "expect": "ok"
         },
         {
@@ -1004,8 +1185,19 @@
         {
           "type": "commit",
           "round": 3,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "X8vPCTxHrUaP620hkQlQlQB9Z/Z4ALNyu1ni5fsPGTs=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 3,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 3,
           "expect": "ok"
         },
         {
@@ -1026,19 +1218,76 @@
       "id": "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4"
     },
     {
+      "name": "another helper takes the request over at round 2",
+      "events": [
+        {
+          "type": "commit",
+          "round": 2,
+          "key": "request",
+          "commitment": "AAJdifHmK8KXCmneFbnIgAYJ0Tq/Mwz/RxOMcMoxueg=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 2,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 2,
+          "expect": "ok"
+        },
+        {
+          "type": "reveal",
+          "round": 2,
+          "nonce": "EhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDE=",
+          "expect": "ok"
+        },
+        {
+          "type": "commit",
+          "round": 3,
+          "key": "request",
+          "commitment": "X8vPCTxHrUaP620hkQlQlQB9Z/Z4ALNyu1ni5fsPGTs=",
+          "expect": "ok"
+        },
+        {
+          "type": "commit",
+          "round": 4,
+          "key": "request",
+          "commitment": "VJ79Y7qAJKex4fhand51/QP+8pZb5d0cU1ntKzjby+g=",
+          "expect": "above 3"
+        }
+      ],
+      "role": "typer",
+      "protocol": "approval",
+      "id": "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4"
+    },
+    {
       "name": "a second commitment for round 1, after the nonce was made",
       "events": [
         {
           "type": "commit",
           "round": 1,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "eI5MYXO15uk/VI0eLTyj1oG9SByrVhdZnvsEJOfL1Zw=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 1,
           "expect": "ok"
         },
         {
           "type": "commit",
           "round": 1,
-          "keySha256": "9c2902fc7fe9ab622e64ec54ba29683573b6db939e06444fe35b95274860dd57",
+          "key": "eve",
           "commitment": "cnFpSE+y1k1ViDrRvu+Geh8sPMJmsZzNSs9dLqe85ZQ=",
           "expect": "second commitment"
         },
@@ -1054,13 +1303,31 @@
       "id": "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4"
     },
     {
-      "name": "round 2 before round 1",
+      "name": "a round skipped after taking one",
       "events": [
         {
           "type": "commit",
-          "round": 2,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
-          "commitment": "AAJdifHmK8KXCmneFbnIgAYJ0Tq/Mwz/RxOMcMoxueg=",
+          "round": 1,
+          "key": "request",
+          "commitment": "eI5MYXO15uk/VI0eLTyj1oG9SByrVhdZnvsEJOfL1Zw=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 1,
+          "expect": "ok"
+        },
+        {
+          "type": "commit",
+          "round": 3,
+          "key": "request",
+          "commitment": "X8vPCTxHrUaP620hkQlQlQB9Z/Z4ALNyu1ni5fsPGTs=",
           "expect": "not next"
         }
       ],
@@ -1074,28 +1341,61 @@
         {
           "type": "commit",
           "round": 1,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "eI5MYXO15uk/VI0eLTyj1oG9SByrVhdZnvsEJOfL1Zw=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 1,
           "expect": "ok"
         },
         {
           "type": "commit",
           "round": 2,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "AAJdifHmK8KXCmneFbnIgAYJ0Tq/Mwz/RxOMcMoxueg=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 2,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 2,
           "expect": "ok"
         },
         {
           "type": "commit",
           "round": 3,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "X8vPCTxHrUaP620hkQlQlQB9Z/Z4ALNyu1ni5fsPGTs=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 3,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 3,
           "expect": "ok"
         },
         {
           "type": "commit",
           "round": 4,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "VJ79Y7qAJKex4fhand51/QP+8pZb5d0cU1ntKzjby+g=",
           "expect": "above 3"
         }
@@ -1105,21 +1405,101 @@
       "id": "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4"
     },
     {
-      "name": "a round skipped",
+      "name": "the nonce asked for before the inputs are frozen",
       "events": [
         {
           "type": "commit",
           "round": 1,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "eI5MYXO15uk/VI0eLTyj1oG9SByrVhdZnvsEJOfL1Zw=",
           "expect": "ok"
         },
         {
+          "type": "nonce",
+          "round": 1,
+          "expect": "no inputs"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 1,
+          "expect": "ok"
+        }
+      ],
+      "role": "typer",
+      "protocol": "approval",
+      "id": "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4"
+    },
+    {
+      "name": "an input that changes after the nonce ends it",
+      "events": [
+        {
           "type": "commit",
-          "round": 3,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
-          "commitment": "X8vPCTxHrUaP620hkQlQlQB9Z/Z4ALNyu1ni5fsPGTs=",
-          "expect": "not next"
+          "round": 1,
+          "key": "request",
+          "commitment": "eI5MYXO15uk/VI0eLTyj1oG9SByrVhdZnvsEJOfL1Zw=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 1,
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "26a177161b268ba0b2691ce71e7b367908f7b6da30824e00ccfcb93ac2e5bca9",
+          "expect": "inputs changed"
+        },
+        {
+          "type": "reveal",
+          "round": 1,
+          "nonce": "ERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzA=",
+          "expect": "ended"
+        }
+      ],
+      "role": "typer",
+      "protocol": "approval",
+      "id": "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4"
+    },
+    {
+      "name": "a reveal before the nonce",
+      "events": [
+        {
+          "type": "commit",
+          "round": 1,
+          "key": "request",
+          "commitment": "eI5MYXO15uk/VI0eLTyj1oG9SByrVhdZnvsEJOfL1Zw=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "reveal",
+          "round": 1,
+          "nonce": "ERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzA=",
+          "expect": "no nonce"
         }
       ],
       "role": "typer",
@@ -1132,8 +1512,19 @@
         {
           "type": "commit",
           "round": 1,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "eI5MYXO15uk/VI0eLTyj1oG9SByrVhdZnvsEJOfL1Zw=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 1,
           "expect": "ok"
         },
         {
@@ -1159,15 +1550,37 @@
         {
           "type": "commit",
           "round": 1,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "eI5MYXO15uk/VI0eLTyj1oG9SByrVhdZnvsEJOfL1Zw=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 1,
           "expect": "ok"
         },
         {
           "type": "commit",
           "round": 2,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "AAJdifHmK8KXCmneFbnIgAYJ0Tq/Mwz/RxOMcMoxueg=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 2,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 2,
           "expect": "ok"
         },
         {
@@ -1187,8 +1600,19 @@
         {
           "type": "commit",
           "round": 1,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "eI5MYXO15uk/VI0eLTyj1oG9SByrVhdZnvsEJOfL1Zw=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 1,
           "expect": "ok"
         },
         {
@@ -1208,8 +1632,19 @@
         {
           "type": "commit",
           "round": 1,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "eI5MYXO15uk/VI0eLTyj1oG9SByrVhdZnvsEJOfL1Zw=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 1,
           "expect": "ok"
         },
         {
@@ -1227,7 +1662,7 @@
         {
           "type": "commit",
           "round": 2,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "AAJdifHmK8KXCmneFbnIgAYJ0Tq/Mwz/RxOMcMoxueg=",
           "expect": "ended"
         },
@@ -1248,8 +1683,19 @@
         {
           "type": "commit",
           "round": 1,
-          "keySha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
+          "key": "request",
           "commitment": "eI5MYXO15uk/VI0eLTyj1oG9SByrVhdZnvsEJOfL1Zw=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "4b2d02dd4313d20f8932a202dd9710068a3a007cc1a929d5e8ce64d60c013cad",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 1,
           "expect": "ok"
         },
         {
@@ -1284,8 +1730,19 @@
         {
           "type": "commit",
           "round": 1,
-          "keySha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c",
+          "key": "cleo helper",
           "commitment": "TLX4+7GWcYu9t3DRyhghdLDdtky2sMzQGyOC7AswcBM=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "2be5dfbec43cbae90492d9d073e6b55e1e4d0cf12f8736fbb710b872664413fa",
+          "expect": "ok"
+        },
+        {
+          "type": "nonce",
+          "round": 1,
           "expect": "ok"
         },
         {
@@ -1303,7 +1760,7 @@
       ]
     },
     {
-      "name": "reveal only after holding the typer's nonce",
+      "name": "reveal only after holding the typer's nonce and every input",
       "events": [
         {
           "type": "commit",
@@ -1324,6 +1781,17 @@
         {
           "type": "reveal",
           "round": 1,
+          "expect": "no inputs"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "8682c9578ba841b1466fb648a8cc2405e300e150f4a58c7b1131e168cfefe301",
+          "expect": "ok"
+        },
+        {
+          "type": "reveal",
+          "round": 1,
           "expect": "ok"
         },
         {
@@ -1335,7 +1803,7 @@
       "role": "shower"
     },
     {
-      "name": "a second typer nonce in one round",
+      "name": "a second, different typer nonce ends it",
       "events": [
         {
           "type": "commit",
@@ -1363,13 +1831,46 @@
         {
           "type": "reveal",
           "round": 1,
+          "expect": "ended"
+        }
+      ],
+      "role": "shower"
+    },
+    {
+      "name": "an input the server changes after the reveal ends it (another helper's id)",
+      "events": [
+        {
+          "type": "commit",
+          "round": 1,
           "expect": "ok"
         },
         {
           "type": "typerNonce",
           "round": 1,
-          "nonce": "ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVlc=",
-          "expect": "second nonce"
+          "nonce": "MzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVI=",
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "8682c9578ba841b1466fb648a8cc2405e300e150f4a58c7b1131e168cfefe301",
+          "expect": "ok"
+        },
+        {
+          "type": "reveal",
+          "round": 1,
+          "expect": "ok"
+        },
+        {
+          "type": "inputs",
+          "round": 1,
+          "value": "0c4a91331c01a2736ec600245550d3fbe7997a4ceeea344644d85ba584e15007",
+          "expect": "inputs changed"
+        },
+        {
+          "type": "commit",
+          "round": 2,
+          "expect": "ended"
         }
       ],
       "role": "shower"

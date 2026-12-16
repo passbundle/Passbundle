@@ -7,13 +7,16 @@
 // half (64 bytes each); the helper's half wrapped to the helper's own helper
 // key (a hybrid key, purpose 7, "recovery helper"); the server's half and the
 // approval key sealed with the helpers' seal key; the user key wrapped under
-// the key both halves make; the person's pin of the helper and the helper's
-// pin of the person. Then the two bound comparisons, each a six-digit number
-// from a commitment and both devices' nonces: confirming a helper, and a
-// helper approving a request; the approval's MAC; the helper's half handed to
+// the key both halves make; the helper's pin of the person, under a key from
+// the helper key's own seed (never a user key); the person's helper list
+// with its counter. Then the two bound comparisons, each a six-digit number
+// from a commitment and both devices' nonces, with every input frozen before
+// it's used: confirming a helper, and a helper approving a request; the MACs
+// on what a helper's device sends; the helper's half handed to
 // the request's key (purpose 8, "recovery hand-off"); the user key recovered
-// from them and checked against the person's key hash; a key change; a
-// helper replacing their helper key; the order rules each device keeps; what
+// from them and checked against the person's key hash; keys a device must
+// refuse to seal to; a key change on either side; a helper replacing their
+// helper key; the order rules each device keeps; what
 // must be refused; and the forms the server takes.
 //
 // The hybrid wrap is "Quantum-safe encryption"'s (MLKEM1024-P384, HKDF-SHA384,
@@ -236,6 +239,7 @@ const userKeys = {
   ben: bytes(0x20, 64),
   benAfterKeyChange: bytes(0x24, 64),
   cleo: bytes(0x70, 64),
+  cleoAfterKeyChange: bytes(0x74, 64),
   dev: bytes(0x60, 64),
   ana: bytes(0x30, 64),
 };
@@ -254,7 +258,7 @@ const privateForm = (seed) => Buffer.concat([Buffer.from([FORMAT]), u16(KEM), se
 const keys = keySpecs.map((k, i) => {
   const pub = publicKeyOf(k.part);
   const out = { name: k.name, kind: k.kind, id: k.id, seed: hex(k.part.seed), from: k.part.from, publicKey: b64(pub), sha256: hex(sha256(pub)) };
-  if (k.owner && userKeys[k.owner]) {
+  if (k.kind === "account" && userKeys[k.owner]) {
     out.privateFormKey = hex(userKeys[k.owner]);
     out.privateFormType2 = type2(userKeys[k.owner], bytes(0xa0 + i, 16), privateForm(k.part.seed));
   }
@@ -310,16 +314,34 @@ const recoveryKey = (helperHalf, serverHalf, entryId, userId) =>
   hkdf(Buffer.concat([helperHalf, serverHalf]), HELPER_SALT, idPair(entryId, userId), 64);
 const approvalKey = (helperHalf, entryId, userId) => hkdf(helperHalf, APPROVAL_SALT, idPair(entryId, userId), 32);
 
-// The pins. The person's pin of a helper: a type 2 string under the person's
-// user key of a label, the entry's id, the helper's id and email, and the
-// SHA-256 of the helper's helper key. The helper's pin of the person: under
-// the helper's user key, a label, the entry's id, the person's id and email,
-// and the SHA-256 of the person's account hybrid key. Fields joined with a
-// zero byte; emails in lowercase.
-const personPinText = (entryId, helperId, helperEmail, helperKeyHash) =>
-  Buffer.concat([utf8("passbundle helper pin v1"), zero, utf8(entryId), zero, utf8(helperId), zero, utf8(helperEmail), zero, helperKeyHash]);
+// The person's helper list: one type 2 string under the person's user key
+// of a label, the person's id, a counter (8 bytes, big-endian) that grows
+// with every change, then each entry, ordered by its id: the entry's id, the
+// helper's id, email, and kind, each followed by a zero byte, then the
+// SHA-256 of the helper key it was confirmed for. Each of the person's
+// devices remembers the highest counter it has seen and refuses a lower one.
+const LIST_LABEL = utf8("passbundle helper list v1");
+const u64 = (n) => {
+  const b = Buffer.alloc(8);
+  b.writeBigUInt64BE(BigInt(n));
+  return b;
+};
+const listItem = (entryId, helperId, helperEmail, kind, helperKeyHash) =>
+  Buffer.concat([utf8(entryId), zero, utf8(helperId), zero, utf8(helperEmail), zero, utf8(kind), zero, helperKeyHash]);
+function listText(personId, counter, items) {
+  const sorted = [...items].sort((a, b) => (a.entryId < b.entryId ? -1 : a.entryId > b.entryId ? 1 : 0));
+  return Buffer.concat([LIST_LABEL, zero, utf8(personId), zero, u64(counter), ...sorted.map((i) => listItem(i.entryId, i.helperId, i.helperEmail, i.kind, i.helperKeyHash))]);
+}
+// The helper's pin of the person: a type 2 string under a key from the
+// helper key's own seed (HKDF-SHA256, salt the label, info the helper's id,
+// 64 bytes), never under the helper's user key, of the label, the entry's
+// id, the person's id and email, each followed by a zero byte, then the
+// SHA-256 of the person's account hybrid key. Emails as the server keeps
+// them, in lowercase.
+const HELPED_LABEL = utf8("passbundle helped pin v1");
+const helperPinKey = (helperSeed, helperId) => hkdf(helperSeed, HELPED_LABEL, utf8(helperId), 64);
 const helperPinText = (entryId, personId, personEmail, personKeyHash) =>
-  Buffer.concat([utf8("passbundle helped pin v1"), zero, utf8(entryId), zero, utf8(personId), zero, utf8(personEmail), zero, personKeyHash]);
+  Buffer.concat([HELPED_LABEL, zero, utf8(entryId), zero, utf8(personId), zero, utf8(personEmail), zero, personKeyHash]);
 
 // The bound comparisons. Whoever's key is checked (the "shower") commits to
 // it and a 32-byte nonce first; the other device (the "typer") stores the
@@ -352,9 +374,19 @@ const confirmHash = (v) =>
   );
 // An approval's MAC, under the approval key, over the request, the entry,
 // the round, and the number's hash.
-const APPROVAL_LABEL = utf8("passbundle helper approval v1");
-const approvalMac = (key, requestId, entryId, round, numberHash) =>
-  hmac256(key, Buffer.concat([APPROVAL_LABEL, zero, utf8(requestId), zero, utf8(entryId), zero, Buffer.from([round]), numberHash]));
+// Every message a helper's device sends about a request carries a MAC under
+// the approval key, each kind with its own label: opening (over the
+// commitment it stored), approving and a wrong number (over the number's
+// hash), and denying (over nothing more).
+const MAC_LABELS = {
+  approve: "passbundle helper approval v1",
+  open: "passbundle helper open v1",
+  deny: "passbundle helper deny v1",
+  "wrong number": "passbundle helper wrong number v1",
+};
+const helperMac = (kind, key, requestId, entryId, round, tail) =>
+  hmac256(key, Buffer.concat([utf8(MAC_LABELS[kind]), zero, utf8(requestId), zero, utf8(entryId), zero, Buffer.from([round]), tail]));
+const approvalMac = (key, requestId, entryId, round, numberHash) => helperMac("approve", key, requestId, entryId, round, numberHash);
 
 // The entries: Cleo and Dev, named by Ben; Ana, an owner of Ben's family.
 const helperKeyOf = { cleo: "cleo helper", dev: "dev helper", ana: "ana helper" };
@@ -373,8 +405,8 @@ function makeEntry(e) {
   const sealedHalf = sealServer(sealKey, e.nonce, halfAad(e.id, ids.ben), e.serverHalf);
   const sealedApprovalKey = sealServer(sealKey, bytes(e.nonce[0] + 0x10, 12), approvalKeyAad(e.id, ids.ben), ak);
   if (!openServer(sealKey, halfAad(e.id, ids.ben), sealedHalf).equals(e.serverHalf)) throw new Error("the sealed half");
-  const pp = personPinText(e.id, helperId, emails[e.helper], keyHash(helperKey));
   const hp = helperPinText(e.id, ids.ben, emails.ben, benKeyHash);
+  const hpKey = helperPinKey(partNamed(helperKey).seed, helperId);
   return {
     name: e.name,
     id: e.id,
@@ -389,7 +421,6 @@ function makeEntry(e) {
     helperEmail: emails[e.helper],
     helperKey,
     helperKeySha256: hex(keyHash(helperKey)),
-    helperUserKey: hex(userKeys[e.helper]),
     helperHalf: hex(e.helperHalf),
     helperHalfWrap: {
       purpose: 7,
@@ -407,8 +438,7 @@ function makeEntry(e) {
     recoveryKey: hex(k),
     keyWrapIv: hex(e.iv),
     keyWrap,
-    personPin: { iv: hex(e.pinIvs[0]), plaintext: hex(pp), sealed: type2(e.userKey, e.pinIvs[0], pp) },
-    helperPin: { iv: hex(e.pinIvs[1]), plaintext: hex(hp), sealed: type2(userKeys[e.helper], e.pinIvs[1], hp) },
+    helperPin: { key: hex(hpKey), iv: hex(e.pinIvs[1]), plaintext: hex(hp), sealed: type2(hpKey, e.pinIvs[1], hp) },
   };
 }
 const entrySpecs = [
@@ -447,6 +477,7 @@ const confirmDiffers = [
   { name: "the person's key as the server told Cleo's device (Carl's)", field: "personKeySha256", value: hex(keyHash("carl account")) },
   { name: "another person's email", field: "personEmail", value: emails.carl },
   { name: "another helper's email", field: "helperEmail", value: emails.dev },
+  { name: "another helper", field: "helperId", value: ids.dev },
   { name: "another entry", field: "entryId", value: ids.devEntry },
   { name: "another person", field: "personId", value: ids.carl },
   { name: "another helper nonce", field: "helperNonce", value: b64(bytes(0x17, 32)) },
@@ -474,13 +505,17 @@ const approvalBase = {
 };
 const withApproval = (v, entry) => {
   const h = approvalHash(v);
-  const mac = approvalMac(H(entry.approvalKey), v.requestId, v.entryId, v.round, h);
+  const key = H(entry.approvalKey);
+  const c = approvalCommitment(v.requestId, v.round, H(v.requestKeySha256), Buffer.from(v.askerNonce, "base64"));
   return {
     ...v,
-    commitment: b64(approvalCommitment(v.requestId, v.round, H(v.requestKeySha256), Buffer.from(v.askerNonce, "base64"))),
+    commitment: b64(c),
     hash: hex(h),
     number: sixDigits(h),
-    approvalMac: b64(mac),
+    approvalMac: b64(approvalMac(key, v.requestId, v.entryId, v.round, h)),
+    openMac: b64(helperMac("open", key, v.requestId, v.entryId, v.round, c)),
+    denyMac: b64(helperMac("deny", key, v.requestId, v.entryId, v.round, Buffer.alloc(0))),
+    wrongNumberMac: b64(helperMac("wrong number", key, v.requestId, v.entryId, v.round, h)),
   };
 };
 const approvals = [
@@ -520,15 +555,22 @@ const commitmentRefusals = [
   }
   return { ...r, commitment: a1.commitment };
 });
-// Approval MACs the server must refuse.
+// MACs the server must refuse. Each names the entry whose approval key the
+// server would use, so the checker takes that key from the entry it checked.
 const macRefusals = [
-  { name: "round 1's MAC for round 2", mac: a1.approvalMac, requestId: ids.request, entryId: ids.cleoEntry, round: 2, hash: approvals[1].hash, approvalKey: cleoEntry.approvalKey },
-  { name: "the MAC for another request", mac: a1.approvalMac, requestId: ids.otherRequest, entryId: ids.cleoEntry, round: 1, hash: a1.hash, approvalKey: cleoEntry.approvalKey },
-  { name: "Cleo's MAC checked under Dev's entry", mac: a1.approvalMac, requestId: ids.request, entryId: ids.devEntry, round: 1, hash: a1.hash, approvalKey: devEntry.approvalKey },
-  { name: "a MAC made without the helper's half (a stolen session's guess)", mac: b64(hmac256(bytes(0x99, 32), Buffer.from("x"))), requestId: ids.request, entryId: ids.cleoEntry, round: 1, hash: a1.hash, approvalKey: cleoEntry.approvalKey },
-  { name: "the MAC under the server's half instead", mac: b64(approvalMac(approvalKey(H(cleoEntry.serverHalf), ids.cleoEntry, ids.ben), ids.request, ids.cleoEntry, 1, H(a1.hash))), requestId: ids.request, entryId: ids.cleoEntry, round: 1, hash: a1.hash, approvalKey: cleoEntry.approvalKey },
+  { name: "the approval's MAC sent as a denial", kind: "deny", mac: a1.approvalMac, entry: cleoEntry.name, requestId: ids.request, round: 1 },
+  { name: "the denial's MAC sent as an approval", kind: "approve", mac: a1.denyMac, entry: cleoEntry.name, requestId: ids.request, round: 1, hash: a1.hash },
+  { name: "the opening's MAC sent as a wrong number", kind: "wrong number", mac: a1.openMac, entry: cleoEntry.name, requestId: ids.request, round: 1, hash: a1.hash },
+  { name: "round 1's approval MAC for round 2", kind: "approve", mac: a1.approvalMac, entry: cleoEntry.name, requestId: ids.request, round: 2, hash: approvals[1].hash },
+  { name: "the approval MAC for another request", kind: "approve", mac: a1.approvalMac, entry: cleoEntry.name, requestId: ids.otherRequest, round: 1, hash: a1.hash },
+  { name: "Cleo's approval MAC checked under Dev's entry", kind: "approve", mac: a1.approvalMac, entry: devEntry.name, requestId: ids.request, round: 1, hash: a1.hash },
+  { name: "a denial made without the helper's half (a stolen session's guess)", kind: "deny", mac: b64(hmac256(bytes(0x99, 32), Buffer.from("x"))), entry: cleoEntry.name, requestId: ids.request, round: 1 },
+  { name: "an opening's MAC over another commitment", kind: "open", mac: a1.openMac, entry: cleoEntry.name, requestId: ids.request, round: 1, commitment: b64(bytes(0x55, 32)) },
 ].map((r) => {
-  if (b64(approvalMac(H(r.approvalKey), r.requestId, r.entryId, r.round, H(r.hash))) === r.mac) throw new Error(`${r.name} matches`);
+  const e = entryNamed(r.entry);
+  const tail = r.kind === "open" ? Buffer.from(r.commitment ?? a1.commitment, "base64") : r.kind === "deny" ? Buffer.alloc(0) : H(r.hash);
+  const entryId = e.id;
+  if (b64(helperMac(r.kind, H(e.approvalKey), r.requestId, entryId, r.round, tail)) === r.mac) throw new Error(`${r.name} matches`);
   return r;
 });
 
@@ -584,14 +626,18 @@ const fakeRecovery = {
 };
 
 // The key wrap refused under keys from the wrong halves or the wrong ids.
+// Each half named by its entry and which half it is, so the checker takes
+// them from the entries it checked.
+const halfOf = (entry, which) => ({ entry: entry.name, half: which });
+const halfBytes = (h) => H(entryNamed(h.entry)[h.half === "helper" ? "helperHalf" : "serverHalf"]);
 const halvesRefused = [
-  { name: "the halves in the wrong order", helperHalf: cleoEntry.serverHalf, serverHalf: cleoEntry.helperHalf, entryId: ids.cleoEntry, personId: ids.ben },
-  { name: "Dev's server half with Cleo's helper half", helperHalf: cleoEntry.helperHalf, serverHalf: devEntry.serverHalf, entryId: ids.cleoEntry, personId: ids.ben },
-  { name: "the right halves under Dev's entry id", helperHalf: cleoEntry.helperHalf, serverHalf: cleoEntry.serverHalf, entryId: ids.devEntry, personId: ids.ben },
-  { name: "the right halves for another person", helperHalf: cleoEntry.helperHalf, serverHalf: cleoEntry.serverHalf, entryId: ids.cleoEntry, personId: ids.carl },
+  { name: "the halves in the wrong order", first: halfOf(cleoEntry, "server"), second: halfOf(cleoEntry, "helper"), entryId: ids.cleoEntry, personId: ids.ben },
+  { name: "Dev's server half with Cleo's helper half", first: halfOf(cleoEntry, "helper"), second: halfOf(devEntry, "server"), entryId: ids.cleoEntry, personId: ids.ben },
+  { name: "the right halves under Dev's entry id", first: halfOf(cleoEntry, "helper"), second: halfOf(cleoEntry, "server"), entryId: ids.devEntry, personId: ids.ben },
+  { name: "the right halves for another person", first: halfOf(cleoEntry, "helper"), second: halfOf(cleoEntry, "server"), entryId: ids.cleoEntry, personId: ids.carl },
 ].map((r) => {
-  if (openType2(cleoEntry.keyWrap, recoveryKey(H(r.helperHalf), H(r.serverHalf), r.entryId, r.personId))) throw new Error(`${r.name} opens`);
-  return { ...r, keyWrap: cleoEntry.keyWrap, refusedAt: "mac" };
+  if (openType2(cleoEntry.keyWrap, recoveryKey(halfBytes(r.first), halfBytes(r.second), r.entryId, r.personId))) throw new Error(`${r.name} opens`);
+  return { ...r, keyWrap: cleoEntry.name, refusedAt: "mac" };
 });
 
 // Sealed values refused when anything they're bound to changes.
@@ -615,23 +661,25 @@ const sealRefusals = [
   return r;
 });
 
-// Pins that mustn't match what the server says now.
+// The helper's pins that mustn't match what a server might say now.
 const pinRefusals = [
-  { name: "Ben's pin of Cleo, against a helper key the server swapped in", pin: "person", entry: cleoEntry.name, entryId: ids.cleoEntry, otherId: ids.cleo, email: emails.cleo, keySha256: hex(keyHash("eve")) },
-  { name: "Ben's pin of Cleo, against another email", pin: "person", entry: cleoEntry.name, entryId: ids.cleoEntry, otherId: ids.cleo, email: emails.dev, keySha256: cleoEntry.helperKeySha256 },
-  { name: "Ben's pin of Cleo, read as Dev's entry", pin: "person", entry: cleoEntry.name, entryId: ids.devEntry, otherId: ids.cleo, email: emails.cleo, keySha256: cleoEntry.helperKeySha256 },
-  { name: "Ben's pin of Cleo, against another helper", pin: "person", entry: cleoEntry.name, entryId: ids.cleoEntry, otherId: ids.dev, email: emails.cleo, keySha256: cleoEntry.helperKeySha256 },
-  { name: "Cleo's pin of Ben, against Carl's key", pin: "helper", entry: cleoEntry.name, entryId: ids.cleoEntry, otherId: ids.ben, email: emails.ben, keySha256: hex(keyHash("carl account")) },
-  { name: "Cleo's pin of Ben, relabeled as Carl", pin: "helper", entry: cleoEntry.name, entryId: ids.cleoEntry, otherId: ids.carl, email: emails.carl, keySha256: hex(benKeyHash) },
-  { name: "Cleo's pin of Ben, read as Carl's entry", pin: "helper", entry: cleoEntry.name, entryId: ids.carlEntry, otherId: ids.ben, email: emails.ben, keySha256: hex(benKeyHash) },
-  { name: "Cleo's pin of Ben, against another email", pin: "helper", entry: cleoEntry.name, entryId: ids.cleoEntry, otherId: ids.ben, email: emails.carl, keySha256: hex(benKeyHash) },
+  { name: "Cleo's pin of Ben, against Carl's key", entry: cleoEntry.name, entryId: ids.cleoEntry, personId: ids.ben, email: emails.ben, keySha256: hex(keyHash("carl account")) },
+  { name: "Cleo's pin of Ben, relabeled as Carl", entry: cleoEntry.name, entryId: ids.cleoEntry, personId: ids.carl, email: emails.carl, keySha256: hex(benKeyHash) },
+  { name: "Cleo's pin of Ben, read as Carl's entry", entry: cleoEntry.name, entryId: ids.carlEntry, personId: ids.ben, email: emails.ben, keySha256: hex(benKeyHash) },
+  { name: "Cleo's pin of Ben, against another email", entry: cleoEntry.name, entryId: ids.cleoEntry, personId: ids.ben, email: emails.carl, keySha256: hex(benKeyHash) },
 ];
 for (const r of pinRefusals) {
-  const e = entryNamed(r.entry);
-  const want = r.pin === "person" ? personPinText(r.entryId, r.otherId, r.email, H(r.keySha256)) : helperPinText(r.entryId, r.otherId, r.email, H(r.keySha256));
-  const got = r.pin === "person" ? e.personPin.plaintext : e.helperPin.plaintext;
-  if (hex(want) === got) throw new Error(`${r.name} matches`);
+  if (hex(helperPinText(r.entryId, r.personId, r.email, H(r.keySha256))) === entryNamed(r.entry).helperPin.plaintext) throw new Error(`${r.name} matches`);
 }
+// A helper's own key change touches none of this: the pin's key comes from
+// the helper key's seed, which the helper's user key never wraps.
+const helperKeyChange = {
+  name: "Cleo changes her account's key",
+  entry: cleoEntry.name,
+  oldUserKey: hex(userKeys.cleo),
+  newUserKey: hex(userKeys.cleoAfterKeyChange),
+};
+if (openType2(cleoEntry.helperPin.sealed, userKeys.cleo) || openType2(cleoEntry.helperPin.sealed, userKeys.cleoAfterKeyChange)) throw new Error("a pin under a user key");
 
 // Ben's key change: new halves for Cleo, wrapped to her pinned helper key,
 // a key wrap of his new user key, and a new pin under it; the old values
@@ -654,30 +702,97 @@ const keyChange = {
 // confirm above), his device makes new halves for it.
 const afterReplace = makeEntry({ ...entrySpecs[0], name: "Cleo, after she replaced her helper key", helperKey: "cleo new helper", helperHalf: bytes(0x47, 64), serverHalf: bytes(0x87, 64), nonce: bytes(0xe4, 12), iv: bytes(0xb4, 16), pinIvs: [bytes(0xc4, 16), bytes(0xd4, 16)] });
 
-// The order each device keeps. The typer (the helper's device when
-// approving, the person's when confirming) stores the commitment before it
-// makes its nonce, takes one commitment per round, only the next round, and
-// no round above 3, opens only the current round's reveal, and ends
-// everything at a wrong number. The shower (the asking device, or the
-// helper's when confirming) shows its nonce only once it holds the typer's,
-// once a round, and takes one typer nonce a round.
+// Ben's helper lists: after confirming all three (counter 3), and after his
+// key change, under his new user key (counter 4).
+const itemOf = (e) => ({ entryId: e.id, helperId: e.helperId, helperEmail: e.helperEmail, kind: e.kind, helperKeyHash: H(e.helperKeySha256) });
+const makeList = (name, counter, userKey, iv, list) => {
+  const text = listText(ids.ben, counter, list.map(itemOf));
+  return { name, personId: ids.ben, counter, userKey: hex(userKey), entries: list.map((e) => e.name), plaintext: hex(text), iv: hex(iv), sealed: type2(userKey, iv, text) };
+};
+const lists = [
+  makeList("Ben's list after confirming Cleo, Dev, and Ana", 3, userKeys.ben, bytes(0xc8, 16), entries),
+  makeList("Ben's list after his key change", 4, userKeys.benAfterKeyChange, bytes(0xc9, 16), [afterKeyChange, devEntry, entryNamed("Ana, an owner of Ben's family")]),
+];
+// What the person's devices refuse: an older list than one they've seen, and
+// entries the server might offer that the list doesn't hold.
+const listRefusals = [
+  { name: "the list from before the key change, after seeing counter 4", list: lists[0].name, remembered: 4, refusedAt: "older" },
+  { name: "the current list, after seeing it", list: lists[1].name, remembered: 4, refusedAt: null },
+  { name: "the current list, on a device that saw counter 3", list: lists[1].name, remembered: 3, refusedAt: null },
+];
+const listEntryRefusals = [
+  { name: "Cleo's entry with a helper key the server swapped in", list: lists[0].name, entryId: ids.cleoEntry, helperId: ids.cleo, helperEmail: emails.cleo, kind: "named", keySha256: hex(keyHash("eve")) },
+  { name: "Cleo's entry with another email", list: lists[0].name, entryId: ids.cleoEntry, helperId: ids.cleo, helperEmail: emails.dev, kind: "named", keySha256: hex(keyHash("cleo helper")) },
+  { name: "Cleo as Dev's entry", list: lists[0].name, entryId: ids.devEntry, helperId: ids.cleo, helperEmail: emails.cleo, kind: "named", keySha256: hex(keyHash("cleo helper")) },
+  { name: "Cleo as a family owner", list: lists[0].name, entryId: ids.cleoEntry, helperId: ids.cleo, helperEmail: emails.cleo, kind: "family", keySha256: hex(keyHash("cleo helper")) },
+];
+for (const r of listEntryRefusals) {
+  const l = lists.find((x) => x.name === r.list);
+  if (Buffer.from(l.plaintext, "hex").includes(listItem(r.entryId, r.helperId, r.helperEmail, r.kind, H(r.keySha256)))) throw new Error(`${r.name} is in the list`);
+}
+
+// The helper's device seals a hand-off only to the request key it hashed
+// itself when it took the commitment; the person's device wraps a half only
+// to a helper key whose SHA-256 is the one its list holds.
+const sealTargets = [
+  { name: "the request key it took with the commitment", storedSha256: a1.requestKeySha256, key: "request", sealed: true },
+  { name: "a request key fetched later with the right hash's place taken by Eve's key", storedSha256: a1.requestKeySha256, key: "eve", sealed: false },
+  { name: "Cleo's helper key, as Ben's list holds it", storedSha256: cleoEntry.helperKeySha256, key: "cleo helper", sealed: true },
+  { name: "another helper key offered for Cleo", storedSha256: cleoEntry.helperKeySha256, key: "cleo new helper", sealed: false },
+].map((t) => {
+  if ((hex(keyHash(t.key)) === t.storedSha256) !== t.sealed) throw new Error(`${t.name}`);
+  return { ...t, refusedAt: t.sealed ? null : "key hash" };
+});
+
+// The order each device keeps, written as events and each device's answer.
+// The typer (the helper's device when approving, the person's when
+// confirming) takes the commitment with the full key it names and hashes
+// that key itself; a device that took no earlier round of this request takes
+// any round from 1 to 3 as its first (another helper taking a request over),
+// and after that only the next round, never above 3, and one commitment a
+// round. It freezes every input it doesn't make itself ("inputs") before it
+// makes its nonce, takes the reveal only after its nonce and only for the
+// current round, and a reveal that doesn't match, an input that changes, or
+// a wrong number ends everything. The shower (the asking device, or the
+// helper's when confirming) goes up one round at a time to 3, freezes the
+// typer's nonce and every input it doesn't make itself before it reveals,
+// reveals once a round, and a second, different nonce or a changed input
+// ends everything.
 function runTyper(c) {
-  const st = { last: 0, stored: {}, revealed: {}, typed: {}, ended: false };
+  const st = { last: 0, stored: {}, inputs: {}, made: {}, revealed: {}, typed: {}, ended: false };
   return c.events.map((ev) => {
     let result;
     if (st.ended) result = "ended";
     else if (ev.type === "commit") {
       if (st.stored[ev.round]) result = "second commitment";
-      else if (ev.round > 3) result = "above 3";
-      else if (ev.round !== st.last + 1) result = "not next";
+      else if (ev.round < 1 || ev.round > 3) result = "above 3";
+      else if (st.last !== 0 && ev.round !== st.last + 1) result = "not next";
       else {
-        st.stored[ev.round] = { keySha256: ev.keySha256, commitment: ev.commitment };
+        st.stored[ev.round] = { keySha256: hex(keyHash(ev.key)), commitment: ev.commitment };
         st.last = ev.round;
+        result = "ok";
+      }
+    } else if (ev.type === "inputs") {
+      if (ev.round !== st.last) result = "not current";
+      else if (st.inputs[ev.round] !== undefined && st.inputs[ev.round] !== ev.value) {
+        st.ended = true;
+        result = "inputs changed";
+      } else {
+        st.inputs[ev.round] = ev.value;
+        result = "ok";
+      }
+    } else if (ev.type === "nonce") {
+      if (ev.round !== st.last) result = "not current";
+      else if (st.inputs[ev.round] === undefined) result = "no inputs";
+      else if (st.made[ev.round]) result = "already made";
+      else {
+        st.made[ev.round] = true;
         result = "ok";
       }
     } else if (ev.type === "reveal") {
       const s = st.stored[ev.round];
       if (ev.round !== st.last || !s) result = "not current";
+      else if (!st.made[ev.round]) result = "no nonce";
       else if (st.revealed[ev.round]) result = "already revealed";
       else {
         const nonce = Buffer.from(ev.nonce, "base64");
@@ -707,10 +822,11 @@ function runTyper(c) {
   });
 }
 function runShower(c) {
-  const st = { last: 0, nonces: {}, revealed: {} };
+  const st = { last: 0, nonces: {}, inputs: {}, revealed: {}, ended: false };
   return c.events.map((ev) => {
     let result;
-    if (ev.type === "commit") {
+    if (st.ended) result = "ended";
+    else if (ev.type === "commit") {
       if (ev.round > 3) result = "above 3";
       else if (ev.round !== st.last + 1) result = "not next";
       else {
@@ -719,14 +835,26 @@ function runShower(c) {
       }
     } else if (ev.type === "typerNonce") {
       if (ev.round !== st.last) result = "not current";
-      else if (st.nonces[ev.round] && st.nonces[ev.round] !== ev.nonce) result = "second nonce";
-      else {
+      else if (st.nonces[ev.round] && st.nonces[ev.round] !== ev.nonce) {
+        st.ended = true;
+        result = "second nonce";
+      } else {
         st.nonces[ev.round] = ev.nonce;
+        result = "ok";
+      }
+    } else if (ev.type === "inputs") {
+      if (ev.round !== st.last) result = "not current";
+      else if (st.inputs[ev.round] !== undefined && st.inputs[ev.round] !== ev.value) {
+        st.ended = true;
+        result = "inputs changed";
+      } else {
+        st.inputs[ev.round] = ev.value;
         result = "ok";
       }
     } else if (ev.type === "reveal") {
       if (ev.round !== st.last) result = "not current";
       else if (!st.nonces[ev.round]) result = "no nonce";
+      else if (st.inputs[ev.round] === undefined) result = "no inputs";
       else if (st.revealed[ev.round]) result = "already revealed";
       else {
         st.revealed[ev.round] = true;
@@ -737,91 +865,113 @@ function runShower(c) {
     return ev;
   });
 }
-const rk = a1.requestKeySha256;
-const commitFor = (round, nonce) => b64(approvalCommitment(ids.request, round, H(rk), nonce));
+// The inputs a device freezes, written as the SHA-256 of what it took, so a
+// case only needs to say whether two sets are the same.
+const inputsOf = (...parts) => hex(sha256(utf8(parts.join("\u0000"))));
+const helperInputs = inputsOf(ids.request, a1.requestKeySha256);
+const askerInputs = inputsOf(a1.entryId, a1.personId, a1.personKeySha256, a1.helperId);
+const askerInputsLied = inputsOf(a1.entryId, a1.personId, a1.personKeySha256, ids.dev);
+const commitFor = (round, nonce, key = "request") => b64(approvalCommitment(ids.request, round, keyHash(key), nonce));
 const n = (x) => b64(bytes(x, 32));
+const opened = (round, nonceByte, extra = []) => [
+  { type: "commit", round, key: "request", commitment: commitFor(round, bytes(nonceByte, 32)), expect: "ok" },
+  { type: "inputs", round, value: helperInputs, expect: "ok" },
+  { type: "nonce", round, expect: "ok" },
+  ...extra,
+];
 const typerCases = [
   {
-    name: "three rounds, each revealed and its number typed in turn",
+    name: "one round, in order",
+    events: [...opened(1, 0x11), { type: "reveal", round: 1, nonce: n(0x11), expect: "ok" }, { type: "typed", round: 1, match: true, expect: "ok" }],
+  },
+  {
+    name: "three rounds, one after another",
     events: [
-      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
+      ...opened(1, 0x11),
       { type: "reveal", round: 1, nonce: n(0x11), expect: "ok" },
-      { type: "commit", round: 2, keySha256: rk, commitment: commitFor(2, bytes(0x12, 32)), expect: "ok" },
+      ...opened(2, 0x12),
       { type: "reveal", round: 2, nonce: n(0x12), expect: "ok" },
-      { type: "commit", round: 3, keySha256: rk, commitment: commitFor(3, bytes(0x13, 32)), expect: "ok" },
+      ...opened(3, 0x13),
       { type: "reveal", round: 3, nonce: n(0x13), expect: "ok" },
       { type: "typed", round: 3, match: true, expect: "ok" },
     ],
   },
   {
+    name: "another helper takes the request over at round 2",
+    events: [
+      ...opened(2, 0x12),
+      { type: "reveal", round: 2, nonce: n(0x12), expect: "ok" },
+      { type: "commit", round: 3, key: "request", commitment: commitFor(3, bytes(0x13, 32)), expect: "ok" },
+      { type: "commit", round: 4, key: "request", commitment: commitFor(4, bytes(0x14, 32)), expect: "above 3" },
+    ],
+  },
+  {
     name: "a second commitment for round 1, after the nonce was made",
     events: [
-      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
-      { type: "commit", round: 1, keySha256: hex(keyHash("eve")), commitment: b64(approvalCommitment(ids.request, 1, keyHash("eve"), bytes(0x18, 32))), expect: "second commitment" },
+      ...opened(1, 0x11),
+      { type: "commit", round: 1, key: "eve", commitment: commitFor(1, bytes(0x18, 32), "eve"), expect: "second commitment" },
       { type: "reveal", round: 1, nonce: n(0x18), expect: "commitment" },
     ],
   },
   {
-    name: "round 2 before round 1",
-    events: [{ type: "commit", round: 2, keySha256: rk, commitment: commitFor(2, bytes(0x12, 32)), expect: "not next" }],
+    name: "a round skipped after taking one",
+    events: [...opened(1, 0x11), { type: "commit", round: 3, key: "request", commitment: commitFor(3, bytes(0x13, 32)), expect: "not next" }],
   },
   {
     name: "a fourth round",
+    events: [...opened(1, 0x11), ...opened(2, 0x12), ...opened(3, 0x13), { type: "commit", round: 4, key: "request", commitment: commitFor(4, bytes(0x14, 32)), expect: "above 3" }],
+  },
+  {
+    name: "the nonce asked for before the inputs are frozen",
     events: [
-      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
-      { type: "commit", round: 2, keySha256: rk, commitment: commitFor(2, bytes(0x12, 32)), expect: "ok" },
-      { type: "commit", round: 3, keySha256: rk, commitment: commitFor(3, bytes(0x13, 32)), expect: "ok" },
-      { type: "commit", round: 4, keySha256: rk, commitment: commitFor(4, bytes(0x14, 32)), expect: "above 3" },
+      { type: "commit", round: 1, key: "request", commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
+      { type: "nonce", round: 1, expect: "no inputs" },
+      { type: "inputs", round: 1, value: helperInputs, expect: "ok" },
+      { type: "nonce", round: 1, expect: "ok" },
     ],
   },
   {
-    name: "a round skipped",
+    name: "an input that changes after the nonce ends it",
     events: [
-      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
-      { type: "commit", round: 3, keySha256: rk, commitment: commitFor(3, bytes(0x13, 32)), expect: "not next" },
-    ],
-  },
-  {
-    name: "a reveal that doesn't match its commitment ends the request",
-    events: [
-      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
-      { type: "reveal", round: 1, nonce: n(0x19), expect: "commitment" },
+      ...opened(1, 0x11),
+      { type: "inputs", round: 1, value: helperInputs, expect: "ok" },
+      { type: "inputs", round: 1, value: inputsOf(ids.otherRequest, a1.requestKeySha256), expect: "inputs changed" },
       { type: "reveal", round: 1, nonce: n(0x11), expect: "ended" },
     ],
   },
   {
-    name: "a reveal for an earlier round",
+    name: "a reveal before the nonce",
     events: [
-      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
-      { type: "commit", round: 2, keySha256: rk, commitment: commitFor(2, bytes(0x12, 32)), expect: "ok" },
-      { type: "reveal", round: 1, nonce: n(0x11), expect: "not current" },
+      { type: "commit", round: 1, key: "request", commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
+      { type: "inputs", round: 1, value: helperInputs, expect: "ok" },
+      { type: "reveal", round: 1, nonce: n(0x11), expect: "no nonce" },
     ],
   },
   {
+    name: "a reveal that doesn't match its commitment ends the request",
+    events: [...opened(1, 0x11), { type: "reveal", round: 1, nonce: n(0x19), expect: "commitment" }, { type: "reveal", round: 1, nonce: n(0x11), expect: "ended" }],
+  },
+  {
+    name: "a reveal for an earlier round",
+    events: [...opened(1, 0x11), ...opened(2, 0x12), { type: "reveal", round: 1, nonce: n(0x11), expect: "not current" }],
+  },
+  {
     name: "a number typed before the reveal",
-    events: [
-      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
-      { type: "typed", round: 1, match: true, expect: "not current" },
-    ],
+    events: [...opened(1, 0x11), { type: "typed", round: 1, match: true, expect: "not current" }],
   },
   {
     name: "a wrong number ends the request",
     events: [
-      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
+      ...opened(1, 0x11),
       { type: "reveal", round: 1, nonce: n(0x11), expect: "ok" },
       { type: "typed", round: 1, match: false, expect: "mismatch" },
-      { type: "commit", round: 2, keySha256: rk, commitment: commitFor(2, bytes(0x12, 32)), expect: "ended" },
+      { type: "commit", round: 2, key: "request", commitment: commitFor(2, bytes(0x12, 32)), expect: "ended" },
       { type: "typed", round: 1, match: true, expect: "ended" },
     ],
   },
   {
     name: "two numbers typed in one round",
-    events: [
-      { type: "commit", round: 1, keySha256: rk, commitment: commitFor(1, bytes(0x11, 32)), expect: "ok" },
-      { type: "reveal", round: 1, nonce: n(0x11), expect: "ok" },
-      { type: "typed", round: 1, match: true, expect: "ok" },
-      { type: "typed", round: 1, match: true, expect: "already typed" },
-    ],
+    events: [...opened(1, 0x11), { type: "reveal", round: 1, nonce: n(0x11), expect: "ok" }, { type: "typed", round: 1, match: true, expect: "ok" }, { type: "typed", round: 1, match: true, expect: "already typed" }],
   },
 ].map((c) => ({ ...c, role: "typer", protocol: "approval", id: ids.request, events: runTyper({ ...c, protocol: "approval", id: ids.request }) }));
 const confirmCase = {
@@ -830,7 +980,9 @@ const confirmCase = {
   protocol: "confirm",
   id: ids.cleoEntry,
   events: [
-    { type: "commit", round: 1, keySha256: confirmBase.helperKeySha256, commitment: confirms[0].commitment, expect: "ok" },
+    { type: "commit", round: 1, key: "cleo helper", commitment: confirms[0].commitment, expect: "ok" },
+    { type: "inputs", round: 1, value: inputsOf(ids.cleoEntry, ids.cleo, emails.cleo), expect: "ok" },
+    { type: "nonce", round: 1, expect: "ok" },
     { type: "reveal", round: 1, nonce: confirmBase.helperNonce, expect: "ok" },
     { type: "typed", round: 1, match: true, expect: "ok" },
   ],
@@ -838,24 +990,36 @@ const confirmCase = {
 confirmCase.events = runTyper(confirmCase);
 const showerCases = [
   {
-    name: "reveal only after holding the typer's nonce",
+    name: "reveal only after holding the typer's nonce and every input",
     events: [
       { type: "commit", round: 1, expect: "ok" },
       { type: "reveal", round: 1, expect: "no nonce" },
       { type: "typerNonce", round: 1, nonce: n(0x33), expect: "ok" },
+      { type: "reveal", round: 1, expect: "no inputs" },
+      { type: "inputs", round: 1, value: askerInputs, expect: "ok" },
       { type: "reveal", round: 1, expect: "ok" },
       { type: "reveal", round: 1, expect: "already revealed" },
     ],
   },
   {
-    name: "a second typer nonce in one round",
+    name: "a second, different typer nonce ends it",
     events: [
       { type: "commit", round: 1, expect: "ok" },
       { type: "typerNonce", round: 1, nonce: n(0x33), expect: "ok" },
       { type: "typerNonce", round: 1, nonce: n(0x33), expect: "ok" },
       { type: "typerNonce", round: 1, nonce: n(0x37), expect: "second nonce" },
+      { type: "reveal", round: 1, expect: "ended" },
+    ],
+  },
+  {
+    name: "an input the server changes after the reveal ends it (another helper's id)",
+    events: [
+      { type: "commit", round: 1, expect: "ok" },
+      { type: "typerNonce", round: 1, nonce: n(0x33), expect: "ok" },
+      { type: "inputs", round: 1, value: askerInputs, expect: "ok" },
       { type: "reveal", round: 1, expect: "ok" },
-      { type: "typerNonce", round: 1, nonce: n(0x38), expect: "second nonce" },
+      { type: "inputs", round: 1, value: askerInputsLied, expect: "inputs changed" },
+      { type: "commit", round: 2, expect: "ended" },
     ],
   },
   {
@@ -952,7 +1116,7 @@ for (const f of forms.thirtyTwoBytes) if (((strictB64(f.value) ?? Buffer.alloc(0
 
 const out = {
   description:
-    "Recovery helpers, version 1 (DESIGN.md, Getting back into a personal account): each entry's halves, the helper's half wrapped to the helper's helper key (purpose 7), the server's half and approval key sealed with the helpers' seal key, the key wrap, and both pins; the bound comparisons for confirming a helper and approving a request (six digits from a commitment and both nonces), with numbers that differ when one input changes and commitments that mustn't check; approval MACs; the hand-off (purpose 8); the user key recovered and checked against the bound key hash; a key change; a replaced helper key; each device's order rules; what must be refused; and the forms the server takes. Hybrid keys and KEM outputs from official/concrete-hybrid-kems-04-b3.json. Made by make-recovery-helpers-v1.mjs.",
+    "Recovery helpers, version 1 (DESIGN.md, Getting back into a personal account): each entry's halves, the helper's half wrapped to the helper's helper key (purpose 7), the server's half and approval key sealed with the helpers' seal key, the key wrap, and the helper's pin under a key from the helper key's seed; the person's helper lists with their counters; the bound comparisons for confirming a helper and approving a request (six digits from a commitment and both nonces), with numbers that differ when one input changes and commitments that mustn't check; the MACs on opening, approving, denying, and a wrong number; the hand-off (purpose 8); the user key recovered and checked against the bound key hash; keys a device must refuse to seal to; a key change on either side; a replaced helper key; each device's order rules; what must be refused; and the forms the server takes. Hybrid keys and KEM outputs from official/concrete-hybrid-kems-04-b3.json. Made by make-recovery-helpers-v1.mjs.",
   suite: { format: FORMAT, kem: KEM, kdf: KDF, aead: AEAD, wrapBytes: WRAP_LEN, prefix: "pq1." },
   purposes: [7, 8].map((p) => ({ purpose: p, name: PURPOSES[p], info: hex(infoFor(p)) })),
   derivation: {
@@ -961,8 +1125,9 @@ const out = {
     numberLabel: NUMBER_LABEL.toString("utf8"),
     confirmLabel: CONFIRM_LABEL.toString("utf8"),
     sealLabel: SEAL_LABEL,
-    personPinLabel: "passbundle helper pin v1",
-    helperPinLabel: "passbundle helped pin v1",
+    listLabel: LIST_LABEL.toString("utf8"),
+    helperPinLabel: HELPED_LABEL.toString("utf8"),
+    macLabels: MAC_LABELS,
     digits: 6,
     rounds: 3,
   },
@@ -981,6 +1146,11 @@ const out = {
   halvesRefused,
   sealRefusals,
   pinRefusals,
+  helperKeyChange,
+  lists,
+  listRefusals,
+  listEntryRefusals,
+  sealTargets,
   keyChange,
   replacedHelperKey: afterReplace,
   order,

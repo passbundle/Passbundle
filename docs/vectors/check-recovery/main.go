@@ -10,8 +10,9 @@
 //
 // checks every value in recovery-code-v1.json (the words made from random
 // bytes, typed forms read back or refused, the proof, its hash, the key and
-// the wrap of the user key, the user key verifier sealed and its
-// challenge-responses, and the two-step recovery code's hash) and in
+// the wrap of the user key, the user key's signing key and its signed
+// challenges, a biometric reset's signature, and the two-step recovery
+// code's hash) and in
 // recovery-helpers-v1.json (the hybrid keys from their seeds, each entry's
 // helper half opened with crypto/hpke and made again from its randomness,
 // the sealed server half and approval key, the recovery key, the key wrap,
@@ -26,6 +27,8 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/hpke"
@@ -33,12 +36,14 @@ import (
 	"crypto/mlkem/mlkemtest"
 	"crypto/sha256"
 	"crypto/sha3"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -260,7 +265,7 @@ type codeFile struct {
 		WrapInfo         string `json:"wrapInfo"`
 		WrapKeyBytes     int    `json:"wrapKeyBytes"`
 		UserKeyProofSalt string `json:"userKeyProofSalt"`
-		VerifierLabel    string `json:"verifierLabel"`
+		BiometricLabel   string `json:"biometricLabel"`
 		TwoStepLabel     string `json:"twoStepLabel"`
 	} `json:"derivation"`
 	Generation []struct {
@@ -306,41 +311,47 @@ type codeFile struct {
 		Proofs []form `json:"proofs"`
 		Wraps  []form `json:"wraps"`
 	} `json:"forms"`
-	Server struct {
-		Secret      string `json:"secret"`
-		VerifierKey string `json:"verifierKey"`
-	} `json:"server"`
-	UserKeyVerifiers []struct {
-		Name     string `json:"name"`
-		UserID   string `json:"userId"`
-		UserKey  string `json:"userKey"`
-		Verifier string `json:"verifier"`
-		Nonce    string `json:"nonce"`
-		Aad      string `json:"aad"`
-		Sealed   string `json:"sealed"`
-	} `json:"userKeyVerifiers"`
+	SigningKeys []struct {
+		Name      string `json:"name"`
+		UserID    string `json:"userId"`
+		UserKey   string `json:"userKey"`
+		Okm       string `json:"okm"`
+		D         string `json:"d"`
+		PublicKey string `json:"publicKey"`
+	} `json:"signingKeys"`
 	Challenges []struct {
-		Name      string `json:"name"`
-		Verifier  string `json:"verifier"`
-		UserID    string `json:"userId"`
-		Purpose   string `json:"purpose"`
-		Challenge string `json:"challenge"`
-		Response  string `json:"response"`
+		Name       string `json:"name"`
+		SigningKey string `json:"signingKey"`
+		UserID     string `json:"userId"`
+		Purpose    string `json:"purpose"`
+		Challenge  string `json:"challenge"`
+		Message    string `json:"message"`
+		Signature  string `json:"signature"`
 	} `json:"challenges"`
-	ResponseRefusals []struct {
-		Name      string `json:"name"`
-		Response  string `json:"response"`
-		Purpose   string `json:"purpose"`
-		Challenge string `json:"challenge"`
-		Verifier  string `json:"verifier"`
-		UserID    string `json:"userId"`
-	} `json:"responseRefusals"`
-	VerifierSealRefusals []struct {
-		Name   string `json:"name"`
-		Sealed string `json:"sealed"`
-		UserID string `json:"userId"`
-		Secret string `json:"secret"`
-	} `json:"verifierSealRefusals"`
+	SignatureRefusals []struct {
+		Name       string `json:"name"`
+		Signature  string `json:"signature"`
+		Purpose    string `json:"purpose"`
+		Challenge  string `json:"challenge"`
+		SigningKey string `json:"signingKey"`
+		UserID     string `json:"userId"`
+	} `json:"signatureRefusals"`
+	Biometric struct {
+		PrivateKey string `json:"privateKey"`
+		PublicKey  string `json:"publicKey"`
+		UserID     string `json:"userId"`
+		DeviceID   string `json:"deviceId"`
+		Challenge  string `json:"challenge"`
+		Message    string `json:"message"`
+		Signature  string `json:"signature"`
+		Refusals   []struct {
+			Name      string `json:"name"`
+			UserID    string `json:"userId"`
+			DeviceID  string `json:"deviceId"`
+			Challenge string `json:"challenge"`
+			Signature string `json:"signature"`
+		} `json:"refusals"`
+	} `json:"biometric"`
 	TwoStep struct {
 		Codes []struct {
 			Name      string `json:"name"`
@@ -486,7 +497,7 @@ func checkCode(dir, wordList string) {
 	d := v.Derivation
 	if d.Salt != "passbundle recovery code v1" || d.ProofInfo != "proof" || d.ProofBytes != 32 || d.WrapInfo != "wrap" ||
 		d.WrapKeyBytes != 64 || d.UserKeyProofSalt != "passbundle user key proof v1" ||
-		d.VerifierLabel != "passbundle user key verifiers v1" || d.TwoStepLabel != "passbundle two-step recovery code v1" {
+		d.BiometricLabel != "passbundle biometric reset v1" || d.TwoStepLabel != "passbundle two-step recovery code v1" {
 		fail("recovery code: the derivation's labels and sizes")
 	}
 
@@ -559,30 +570,25 @@ func checkCode(dir, wordList string) {
 		checks++
 	}
 
-	// The user key verifier, sealed with the key from the server's secret,
-	// and its challenge-responses.
-	secret := mustB64("the server's secret", v.Server.Secret)
-	verifierKey := must(hkdf.Key(sha256.New, secret, nil, d.VerifierLabel, 32))
-	same("the verifiers' seal key", verifierKey, unhex(v.Server.VerifierKey))
-	verifierAad := func(userID string) []byte { return []byte("user key verifier\x00user " + userID) }
-	verifiers := map[string][]byte{}
-	for _, u := range v.UserKeyVerifiers {
-		verifier := must(hkdf.Key(sha256.New, unhex(u.UserKey), []byte(d.UserKeyProofSalt), u.UserID, 32))
-		same(u.Name+" verifier", verifier, mustB64(u.Name+"'s verifier", u.Verifier))
-		same(u.Name+" verifier's associated data", verifierAad(u.UserID), unhex(u.Aad))
-		sameText(u.Name+" verifier sealed", sealGCM(verifierKey, unhex(u.Nonce), verifierAad(u.UserID), verifier), u.Sealed)
-		opened, ok := openGCM(verifierKey, verifierAad(u.UserID), u.Sealed)
-		if !ok {
-			fail("%s: the sealed verifier doesn't open", u.Name)
-		}
-		same(u.Name+" verifier opened", opened, verifier)
-		verifiers[u.Name] = verifier
+	// The user key's signing key: d from HKDF-SHA256 of the user key, 48
+	// bytes, modulo (n - 1), plus 1, on P-384; its public key from crypto/ecdh;
+	// each signed challenge verified with crypto/ecdsa.
+	n384 := elliptic.P384().Params().N
+	publicKeys := map[string][]byte{}
+	for _, k := range v.SigningKeys {
+		okm := must(hkdf.Key(sha256.New, unhex(k.UserKey), []byte(d.UserKeyProofSalt), k.UserID, 48))
+		same(k.Name+" signing key's HKDF output", okm, unhex(k.Okm))
+		dInt := new(big.Int).SetBytes(okm)
+		dInt.Mod(dInt, new(big.Int).Sub(n384, big.NewInt(1)))
+		dInt.Add(dInt, big.NewInt(1))
+		dBytes := dInt.FillBytes(make([]byte, 48))
+		same(k.Name+" signing key", dBytes, unhex(k.D))
+		pub := must(ecdh.P384().NewPrivateKey(dBytes)).PublicKey().Bytes()
+		same(k.Name+" signing key's public key", pub, mustB64(k.Name+"'s public key", k.PublicKey))
+		publicKeys[k.Name] = pub
 	}
-	respond := func(verifier []byte, purpose, userID string, challenge []byte) []byte {
-		m := hmac.New(sha256.New, verifier)
-		m.Write([]byte(d.UserKeyProofSalt + "\x00" + purpose + "\x00" + userID + "\x00"))
-		m.Write(challenge)
-		return m.Sum(nil)
+	proofMessage := func(purpose, userID string, challenge []byte) []byte {
+		return append([]byte(d.UserKeyProofSalt+"\x00"+purpose+"\x00"+userID+"\x00"), challenge...)
 	}
 	for _, c := range v.Challenges {
 		if c.Purpose != "finish" && c.Purpose != "without-current" {
@@ -592,23 +598,39 @@ func checkCode(dir, wordList string) {
 		if len(challenge) != 32 {
 			fail("%s: a challenge is 32 bytes", c.Name)
 		}
-		same(c.Name+": the response", respond(verifiers[c.Verifier], c.Purpose, c.UserID, challenge), mustB64(c.Name+"'s response", c.Response))
-	}
-	for _, r := range v.ResponseRefusals {
-		got := respond(verifiers[r.Verifier], r.Purpose, r.UserID, mustB64(r.Name+"'s challenge", r.Challenge))
-		if hmac.Equal(got, mustB64(r.Name+"'s response", r.Response)) {
-			fail("%s: matches", r.Name)
+		message := proofMessage(c.Purpose, c.UserID, challenge)
+		same(c.Name+": the message", message, unhex(c.Message))
+		if !verifyECDSA(elliptic.P384(), publicKeys[c.SigningKey], sha384(message), mustB64(c.Name+"'s signature", c.Signature)) {
+			fail("%s: the signature doesn't verify", c.Name)
 		}
 		checks++
 	}
-	otherVerifierKey := must(hkdf.Key(sha256.New, bytes.Repeat([]byte{0x11}, 32), nil, d.VerifierLabel, 32))
-	for _, r := range v.VerifierSealRefusals {
-		key := verifierKey
-		if r.Secret == "another" {
-			key = otherVerifierKey
+	for _, r := range v.SignatureRefusals {
+		message := proofMessage(r.Purpose, r.UserID, mustB64(r.Name+"'s challenge", r.Challenge))
+		if verifyECDSA(elliptic.P384(), publicKeys[r.SigningKey], sha384(message), mustB64(r.Name+"'s signature", r.Signature)) {
+			fail("%s: verifies", r.Name)
 		}
-		if _, ok := openGCM(key, verifierAad(r.UserID), r.Sealed); ok {
-			fail("%s: opened", r.Name)
+		checks++
+	}
+
+	// A reset at once from a device's biometrics: ECDSA P-256 with SHA-256.
+	bio := v.Biometric
+	bioPub := must(ecdh.P256().NewPrivateKey(unhex(bio.PrivateKey))).PublicKey().Bytes()
+	same("the biometric key's public key", bioPub, mustB64("biometric public key", bio.PublicKey))
+	bioMessage := func(userID, deviceID string, challenge []byte) []byte {
+		return append([]byte(d.BiometricLabel+"\x00"+userID+"\x00"+deviceID+"\x00"), challenge...)
+	}
+	message := bioMessage(bio.UserID, bio.DeviceID, mustB64("biometric challenge", bio.Challenge))
+	same("the biometric message", message, unhex(bio.Message))
+	digest := sha256.Sum256(message)
+	if !verifyECDSA(elliptic.P256(), bioPub, digest[:], mustB64("biometric signature", bio.Signature)) {
+		fail("the biometric signature doesn't verify")
+	}
+	checks++
+	for _, r := range bio.Refusals {
+		digest := sha256.Sum256(bioMessage(r.UserID, r.DeviceID, mustB64(r.Name+"'s challenge", r.Challenge)))
+		if verifyECDSA(elliptic.P256(), bioPub, digest[:], mustB64(r.Name+"'s signature", r.Signature)) {
+			fail("biometric: %s: verifies", r.Name)
 		}
 		checks++
 	}
@@ -636,6 +658,29 @@ func checkCode(dir, wordList string) {
 		}
 		checks++
 	}
+}
+
+func sha384(b []byte) []byte {
+	h := sha512.Sum384(b)
+	return h[:]
+}
+
+// verifyECDSA checks an r-then-s signature (each the curve's size) over a
+// digest with an uncompressed public key, refusing anything of the wrong size
+// or off the curve.
+func verifyECDSA(curve elliptic.Curve, publicKey, digest, signature []byte) bool {
+	size := (curve.Params().BitSize + 7) / 8
+	if len(publicKey) != 1+2*size || publicKey[0] != 4 || len(signature) != 2*size {
+		return false
+	}
+	x := new(big.Int).SetBytes(publicKey[1 : 1+size])
+	y := new(big.Int).SetBytes(publicKey[1+size:])
+	if !curve.IsOnCurve(x, y) {
+		return false
+	}
+	r := new(big.Int).SetBytes(signature[:size])
+	s := new(big.Int).SetBytes(signature[size:])
+	return ecdsa.Verify(&ecdsa.PublicKey{Curve: curve, X: x, Y: y}, digest, r, s)
 }
 
 // The KEM's shared secret, composed from crypto/mlkem and crypto/ecdh
@@ -778,6 +823,7 @@ type sealedValue struct {
 }
 
 type pin struct {
+	Key       string `json:"key"`
 	IV        string `json:"iv"`
 	Plaintext string `json:"plaintext"`
 	Sealed    string `json:"sealed"`
@@ -797,7 +843,6 @@ type entry struct {
 	HelperEmail       string      `json:"helperEmail"`
 	HelperKey         string      `json:"helperKey"`
 	HelperKeySha256   string      `json:"helperKeySha256"`
-	HelperUserKey     string      `json:"helperUserKey"`
 	HelperHalf        string      `json:"helperHalf"`
 	HelperHalfWrap    hybridWrap  `json:"helperHalfWrap"`
 	ServerHalf        string      `json:"serverHalf"`
@@ -807,7 +852,6 @@ type entry struct {
 	RecoveryKey       string      `json:"recoveryKey"`
 	KeyWrapIV         string      `json:"keyWrapIv"`
 	KeyWrap           string      `json:"keyWrap"`
-	PersonPin         pin         `json:"personPin"`
 	HelperPin         pin         `json:"helperPin"`
 }
 
@@ -832,6 +876,14 @@ type comparison struct {
 	Hash             string `json:"hash"`
 	Number           string `json:"number"`
 	ApprovalMac      string `json:"approvalMac"`
+	OpenMac          string `json:"openMac"`
+	DenyMac          string `json:"denyMac"`
+	WrongNumberMac   string `json:"wrongNumberMac"`
+}
+
+type halfRef struct {
+	Entry string `json:"entry"`
+	Half  string `json:"half"`
 }
 
 type differs struct {
@@ -844,7 +896,8 @@ type differs struct {
 type orderEvent struct {
 	Type       string `json:"type"`
 	Round      int    `json:"round"`
-	KeySha256  string `json:"keySha256"`
+	Key        string `json:"key"`
+	Value      string `json:"value"`
 	Commitment string `json:"commitment"`
 	Nonce      string `json:"nonce"`
 	Match      bool   `json:"match"`
@@ -871,9 +924,10 @@ type helpersFile struct {
 		NumberLabel    string `json:"numberLabel"`
 		ConfirmLabel   string `json:"confirmLabel"`
 		SealLabel      string `json:"sealLabel"`
-		PersonPinLabel string `json:"personPinLabel"`
-		HelperPinLabel string `json:"helperPinLabel"`
-		Digits         int    `json:"digits"`
+		ListLabel      string            `json:"listLabel"`
+		HelperPinLabel string            `json:"helperPinLabel"`
+		MacLabels      map[string]string `json:"macLabels"`
+		Digits         int               `json:"digits"`
 		Rounds         int    `json:"rounds"`
 	} `json:"derivation"`
 	Seal struct {
@@ -897,13 +951,14 @@ type helpersFile struct {
 	ApprovalDiffers    []differs    `json:"approvalDiffers"`
 	CommitmentRefusals []comparison `json:"commitmentRefusals"`
 	MacRefusals        []struct {
-		Name        string `json:"name"`
-		Mac         string `json:"mac"`
-		RequestID   string `json:"requestId"`
-		EntryID     string `json:"entryId"`
-		Round       int    `json:"round"`
-		Hash        string `json:"hash"`
-		ApprovalKey string `json:"approvalKey"`
+		Name       string `json:"name"`
+		Kind       string `json:"kind"`
+		Mac        string `json:"mac"`
+		Entry      string `json:"entry"`
+		RequestID  string `json:"requestId"`
+		Round      int    `json:"round"`
+		Hash       string `json:"hash"`
+		Commitment string `json:"commitment"`
 	} `json:"macRefusals"`
 	HandOff struct {
 		hybridWrap
@@ -931,13 +986,13 @@ type helpersFile struct {
 		RefusedAt            string `json:"refusedAt"`
 	} `json:"fakeRecovery"`
 	HalvesRefused []struct {
-		Name       string `json:"name"`
-		HelperHalf string `json:"helperHalf"`
-		ServerHalf string `json:"serverHalf"`
-		EntryID    string `json:"entryId"`
-		PersonID   string `json:"personId"`
-		KeyWrap    string `json:"keyWrap"`
-		RefusedAt  string `json:"refusedAt"`
+		Name      string  `json:"name"`
+		First     halfRef `json:"first"`
+		Second    halfRef `json:"second"`
+		EntryID   string  `json:"entryId"`
+		PersonID  string  `json:"personId"`
+		KeyWrap   string  `json:"keyWrap"`
+		RefusedAt string  `json:"refusedAt"`
 	} `json:"halvesRefused"`
 	SealRefusals []struct {
 		Name    string `json:"name"`
@@ -949,13 +1004,50 @@ type helpersFile struct {
 	} `json:"sealRefusals"`
 	PinRefusals []struct {
 		Name      string `json:"name"`
-		Pin       string `json:"pin"`
 		Entry     string `json:"entry"`
 		EntryID   string `json:"entryId"`
-		OtherID   string `json:"otherId"`
+		PersonID  string `json:"personId"`
 		Email     string `json:"email"`
 		KeySha256 string `json:"keySha256"`
 	} `json:"pinRefusals"`
+	HelperKeyChange struct {
+		Name       string `json:"name"`
+		Entry      string `json:"entry"`
+		OldUserKey string `json:"oldUserKey"`
+		NewUserKey string `json:"newUserKey"`
+	} `json:"helperKeyChange"`
+	Lists []struct {
+		Name      string   `json:"name"`
+		PersonID  string   `json:"personId"`
+		Counter   uint64   `json:"counter"`
+		UserKey   string   `json:"userKey"`
+		Entries   []string `json:"entries"`
+		Plaintext string   `json:"plaintext"`
+		IV        string   `json:"iv"`
+		Sealed    string   `json:"sealed"`
+	} `json:"lists"`
+	ListRefusals []struct {
+		Name       string  `json:"name"`
+		List       string  `json:"list"`
+		Remembered uint64  `json:"remembered"`
+		RefusedAt  *string `json:"refusedAt"`
+	} `json:"listRefusals"`
+	ListEntryRefusals []struct {
+		Name        string `json:"name"`
+		List        string `json:"list"`
+		EntryID     string `json:"entryId"`
+		HelperID    string `json:"helperId"`
+		HelperEmail string `json:"helperEmail"`
+		Kind        string `json:"kind"`
+		KeySha256   string `json:"keySha256"`
+	} `json:"listEntryRefusals"`
+	SealTargets []struct {
+		Name         string  `json:"name"`
+		StoredSha256 string  `json:"storedSha256"`
+		Key          string  `json:"key"`
+		Sealed       bool    `json:"sealed"`
+		RefusedAt    *string `json:"refusedAt"`
+	} `json:"sealTargets"`
 	KeyChange struct {
 		NewUserKey         string `json:"newUserKey"`
 		AccountPrivateForm string `json:"accountPrivateForm"`
@@ -1053,11 +1145,25 @@ func confirmHash(confirmLabel string, c comparison) []byte {
 		mustB64("helper's nonce", c.HelperNonce), mustB64("person's nonce", c.PersonNonce))
 }
 
-func approvalMac(approvalKey []byte, requestID, entryID string, round int, hash []byte) []byte {
+// The MACs a helper's device sends, each kind under its own label: approve
+// and a wrong number over the number's hash, open over the commitment it
+// stored, deny over nothing more.
+var macLabels = map[string]string{
+	"approve":      "passbundle helper approval v1",
+	"open":         "passbundle helper open v1",
+	"deny":         "passbundle helper deny v1",
+	"wrong number": "passbundle helper wrong number v1",
+}
+
+func helperMac(kind string, approvalKey []byte, requestID, entryID string, round int, tail []byte) []byte {
+	label, ok := macLabels[kind]
+	if !ok {
+		fail("no MAC kind %q", kind)
+	}
 	m := hmac.New(sha256.New, approvalKey)
-	m.Write([]byte("passbundle helper approval v1\x00" + requestID + "\x00" + entryID + "\x00"))
+	m.Write([]byte(label + "\x00" + requestID + "\x00" + entryID + "\x00"))
 	m.Write([]byte{byte(round)})
-	m.Write(hash)
+	m.Write(tail)
 	return m.Sum(nil)
 }
 
@@ -1095,10 +1201,17 @@ func with(c comparison, field string, value any) comparison {
 }
 
 // The typer's and the shower's order rules, written here from DESIGN.md.
-func runTyper(name, protocol, id string, events []orderEvent, numberLabel, confirmLabel string) {
+// The typer takes the full key with each commitment and hashes it itself; a
+// device that took no earlier round of a request takes any round from 1 to 3
+// as its first, then only the next; it freezes the inputs it doesn't make
+// before its nonce; a reveal that doesn't match, a changed input, or a wrong
+// number ends everything.
+func runTyper(name, protocol, id string, events []orderEvent, numberLabel, confirmLabel string, publicKeys map[string][]byte) {
 	type kept struct{ keySha256, commitment string }
 	last, ended := 0, false
 	stored := map[int]kept{}
+	inputs := map[int]string{}
+	made := map[int]bool{}
 	revealed := map[int]bool{}
 	typed := map[int]bool{}
 	for i, ev := range events {
@@ -1111,13 +1224,42 @@ func runTyper(name, protocol, id string, events []orderEvent, numberLabel, confi
 			switch {
 			case seen:
 				result = "second commitment"
-			case ev.Round > 3:
+			case ev.Round < 1 || ev.Round > 3:
 				result = "above 3"
-			case ev.Round != last+1:
+			case last != 0 && ev.Round != last+1:
 				result = "not next"
 			default:
-				stored[ev.Round] = kept{ev.KeySha256, ev.Commitment}
+				key, ok := publicKeys[ev.Key]
+				if !ok {
+					fail("%s: no key %q", name, ev.Key)
+				}
+				stored[ev.Round] = kept{hex.EncodeToString(sum(key)), ev.Commitment}
 				last = ev.Round
+				result = "ok"
+			}
+		case ev.Type == "inputs":
+			held, has := inputs[ev.Round]
+			switch {
+			case ev.Round != last:
+				result = "not current"
+			case has && held != ev.Value:
+				ended = true
+				result = "inputs changed"
+			default:
+				inputs[ev.Round] = ev.Value
+				result = "ok"
+			}
+		case ev.Type == "nonce":
+			_, has := inputs[ev.Round]
+			switch {
+			case ev.Round != last:
+				result = "not current"
+			case !has:
+				result = "no inputs"
+			case made[ev.Round]:
+				result = "already made"
+			default:
+				made[ev.Round] = true
 				result = "ok"
 			}
 		case ev.Type == "reveal":
@@ -1125,6 +1267,8 @@ func runTyper(name, protocol, id string, events []orderEvent, numberLabel, confi
 			switch {
 			case ev.Round != last || !seen:
 				result = "not current"
+			case !made[ev.Round]:
+				result = "no nonce"
 			case revealed[ev.Round]:
 				result = "already revealed"
 			default:
@@ -1164,14 +1308,20 @@ func runTyper(name, protocol, id string, events []orderEvent, numberLabel, confi
 	}
 }
 
+// The shower goes up one round at a time to 3, freezes the typer's nonce and
+// every input it doesn't make before it reveals, reveals once a round, and a
+// second, different nonce or a changed input ends everything.
 func runShower(name string, events []orderEvent) {
-	last := 0
+	last, ended := 0, false
 	nonces := map[int]string{}
+	inputs := map[int]string{}
 	revealed := map[int]bool{}
 	for i, ev := range events {
 		var result string
-		switch ev.Type {
-		case "commit":
+		switch {
+		case ended:
+			result = "ended"
+		case ev.Type == "commit":
 			switch {
 			case ev.Round > 3:
 				result = "above 3"
@@ -1181,24 +1331,40 @@ func runShower(name string, events []orderEvent) {
 				last = ev.Round
 				result = "ok"
 			}
-		case "typerNonce":
+		case ev.Type == "typerNonce":
 			held, has := nonces[ev.Round]
 			switch {
 			case ev.Round != last:
 				result = "not current"
 			case has && held != ev.Nonce:
+				ended = true
 				result = "second nonce"
 			default:
 				nonces[ev.Round] = ev.Nonce
 				result = "ok"
 			}
-		case "reveal":
-			_, has := nonces[ev.Round]
+		case ev.Type == "inputs":
+			held, has := inputs[ev.Round]
 			switch {
 			case ev.Round != last:
 				result = "not current"
-			case !has:
+			case has && held != ev.Value:
+				ended = true
+				result = "inputs changed"
+			default:
+				inputs[ev.Round] = ev.Value
+				result = "ok"
+			}
+		case ev.Type == "reveal":
+			_, hasNonce := nonces[ev.Round]
+			_, hasInputs := inputs[ev.Round]
+			switch {
+			case ev.Round != last:
+				result = "not current"
+			case !hasNonce:
 				result = "no nonce"
+			case !hasInputs:
+				result = "no inputs"
 			case revealed[ev.Round]:
 				result = "already revealed"
 			default:
@@ -1231,18 +1397,29 @@ func checkHelpers(dir string) {
 	d := v.Derivation
 	if d.HelperSalt != "passbundle recovery helper v1" || d.ApprovalSalt != "passbundle helper approval v1" ||
 		d.NumberLabel != "passbundle helper number v1" || d.ConfirmLabel != "passbundle helper confirm v1" ||
-		d.SealLabel != "passbundle recovery helper halves v1" || d.PersonPinLabel != "passbundle helper pin v1" ||
+		d.SealLabel != "passbundle recovery helper halves v1" || d.ListLabel != "passbundle helper list v1" ||
 		d.HelperPinLabel != "passbundle helped pin v1" || d.Digits != 6 || d.Rounds != 3 {
 		fail("helpers: the derivation's labels, digits, and rounds")
+	}
+	if len(d.MacLabels) != len(macLabels) {
+		fail("helpers: four MAC labels")
+	}
+	for kind, label := range macLabels {
+		sameText("the MAC label for "+kind, d.MacLabels[kind], label)
 	}
 
 	readers := map[string]reader{}
 	publicKeys := map[string][]byte{}
 	accountKeyHash := map[string]string{}
+	seeds := map[string][]byte{}
 	for _, k := range v.Keys {
 		seed := unhex(k.Seed)
 		me := readerFromSeed(seed)
 		readers[k.Name] = me
+		seeds[k.Name] = seed
+		if k.Kind == "helper key" && k.PrivateFormType2 != "" {
+			fail("%s: a helper key's seed is never kept under a user key", k.Name)
+		}
 		pub := mustB64(k.Name+"'s public key", k.PublicKey)
 		same(k.Name+"'s public key from its seed", pub, me.publicKey)
 		same(k.Name+"'s SHA-256", sum(pub), unhex(k.Sha256))
@@ -1271,8 +1448,11 @@ func checkHelpers(dir string) {
 	approvalKeyOf := func(helperHalf []byte, entryID, userID string) []byte {
 		return must(hkdf.Key(sha256.New, helperHalf, []byte(d.ApprovalSalt), entryID+"\x00"+userID, 32))
 	}
-	personPin := func(entryID, helperID, helperEmail string, helperKeyHash []byte) []byte {
-		return append([]byte(d.PersonPinLabel+"\x00"+entryID+"\x00"+helperID+"\x00"+helperEmail+"\x00"), helperKeyHash...)
+	pinKey := func(helperKey, helperID string) []byte {
+		return must(hkdf.Key(sha256.New, seeds[helperKey], []byte(d.HelperPinLabel), helperID, 64))
+	}
+	listItem := func(entryID, helperID, helperEmail, kind string, helperKeyHash []byte) []byte {
+		return append([]byte(entryID+"\x00"+helperID+"\x00"+helperEmail+"\x00"+kind+"\x00"), helperKeyHash...)
 	}
 	helperPin := func(entryID, personID, personEmail string, personKeyHash []byte) []byte {
 		return append([]byte(d.HelperPinLabel+"\x00"+entryID+"\x00"+personID+"\x00"+personEmail+"\x00"), personKeyHash...)
@@ -1323,15 +1503,12 @@ func checkHelpers(dir string) {
 		same(e.Name+": the key wrap opens to the user key", must(openType2(e.KeyWrap, k)), userKey)
 		sameText(e.Name+": the key wrap made again", makeType2(k, unhex(e.KeyWrapIV), userKey), e.KeyWrap)
 
-		pp := personPin(e.ID, e.HelperID, e.HelperEmail, unhex(e.HelperKeySha256))
-		same(e.Name+": the person's pin", pp, unhex(e.PersonPin.Plaintext))
-		same(e.Name+": the person's pin opens", must(openType2(e.PersonPin.Sealed, userKey)), pp)
-		sameText(e.Name+": the person's pin made again", makeType2(userKey, unhex(e.PersonPin.IV), pp), e.PersonPin.Sealed)
 		hp := helperPin(e.ID, e.PersonID, e.PersonEmail, unhex(e.PersonKeySha256))
 		same(e.Name+": the helper's pin", hp, unhex(e.HelperPin.Plaintext))
-		helperUserKey := unhex(e.HelperUserKey)
-		same(e.Name+": the helper's pin opens", must(openType2(e.HelperPin.Sealed, helperUserKey)), hp)
-		sameText(e.Name+": the helper's pin made again", makeType2(helperUserKey, unhex(e.HelperPin.IV), hp), e.HelperPin.Sealed)
+		pk := pinKey(e.HelperKey, e.HelperID)
+		same(e.Name+": the helper's pin key, from the helper key's seed", pk, unhex(e.HelperPin.Key))
+		same(e.Name+": the helper's pin opens", must(openType2(e.HelperPin.Sealed, pk)), hp)
+		sameText(e.Name+": the helper's pin made again", makeType2(pk, unhex(e.HelperPin.IV), hp), e.HelperPin.Sealed)
 		if (e.Kind == "family") != (e.Organization != nil) || (e.Kind != "family" && e.Kind != "named") {
 			fail("%s: a family entry names its family, and only it", e.Name)
 		}
@@ -1353,12 +1530,17 @@ func checkHelpers(dir string) {
 		if !ok {
 			fail("%s: no entry", c.Name)
 		}
+		sameText(c.Name+": the person", c.PersonID, e.PersonID)
+		sameText(c.Name+": the person's email", c.PersonEmail, e.PersonEmail)
 		sameText(c.Name+": the person's key", c.PersonKeySha256, e.PersonKeySha256)
+		sameText(c.Name+": the helper", c.HelperID, e.HelperID)
+		sameText(c.Name+": the helper's email", c.HelperEmail, e.HelperEmail)
 		same(c.Name+": the commitment", confirmCommitment(d.ConfirmLabel, c), mustB64("commitment", c.Commitment))
 		h := confirmHash(d.ConfirmLabel, c)
 		same(c.Name+": the number's hash", h, unhex(c.Hash))
 		sameText(c.Name+": the number", sixDigits(h), c.Number)
 	}
+	sameText("the first confirmation is for the entry's own helper key", v.Confirms[0].HelperKeySha256, byID[v.Confirms[0].EntryID].HelperKeySha256)
 	for _, x := range v.ConfirmDiffers {
 		got := sixDigits(confirmHash(d.ConfirmLabel, with(v.Confirms[0], x.Field, x.Value)))
 		sameText(x.Name, got, x.Number)
@@ -1383,7 +1565,11 @@ func checkHelpers(dir string) {
 		h := approvalHash(d.NumberLabel, a)
 		same(a.Name+": the number's hash", h, unhex(a.Hash))
 		sameText(a.Name+": the number", sixDigits(h), a.Number)
-		same(a.Name+": the approval's MAC", approvalMac(unhex(e.ApprovalKey), a.RequestID, a.EntryID, a.Round, h), mustB64("MAC", a.ApprovalMac))
+		ak := unhex(e.ApprovalKey)
+		same(a.Name+": the approval's MAC", helperMac("approve", ak, a.RequestID, a.EntryID, a.Round, h), mustB64("MAC", a.ApprovalMac))
+		same(a.Name+": the opening's MAC", helperMac("open", ak, a.RequestID, a.EntryID, a.Round, mustB64("commitment", a.Commitment)), mustB64("MAC", a.OpenMac))
+		same(a.Name+": the denial's MAC", helperMac("deny", ak, a.RequestID, a.EntryID, a.Round, nil), mustB64("MAC", a.DenyMac))
+		same(a.Name+": the wrong number's MAC", helperMac("wrong number", ak, a.RequestID, a.EntryID, a.Round, h), mustB64("MAC", a.WrongNumberMac))
 	}
 	first := v.Approvals[0]
 	for _, x := range v.ApprovalDiffers {
@@ -1400,7 +1586,22 @@ func checkHelpers(dir string) {
 		}
 	}
 	for _, r := range v.MacRefusals {
-		if hmac.Equal(approvalMac(unhex(r.ApprovalKey), r.RequestID, r.EntryID, r.Round, unhex(r.Hash)), mustB64("MAC", r.Mac)) {
+		e, ok := entries[r.Entry]
+		if !ok {
+			fail("%s: no entry", r.Name)
+		}
+		var tail []byte
+		switch r.Kind {
+		case "open":
+			tail = mustB64("commitment", first.Commitment)
+			if r.Commitment != "" {
+				tail = mustB64("commitment", r.Commitment)
+			}
+		case "deny":
+		default:
+			tail = unhex(r.Hash)
+		}
+		if hmac.Equal(helperMac(r.Kind, unhex(e.ApprovalKey), r.RequestID, e.ID, r.Round, tail), mustB64("MAC", r.Mac)) {
 			fail("%s: matches", r.Name)
 		}
 		checks++
@@ -1449,8 +1650,22 @@ func checkHelpers(dir string) {
 	}
 	checks++
 
+	halfBytes := func(h halfRef) []byte {
+		e, ok := entries[h.Entry]
+		if !ok {
+			fail("no entry %q", h.Entry)
+		}
+		switch h.Half {
+		case "helper":
+			return unhex(e.HelperHalf)
+		case "server":
+			return unhex(e.ServerHalf)
+		}
+		fail("no half %q", h.Half)
+		return nil
+	}
 	for _, x := range v.HalvesRefused {
-		_, err := openType2(x.KeyWrap, recoveryKey(unhex(x.HelperHalf), unhex(x.ServerHalf), x.EntryID, x.PersonID))
+		_, err := openType2(entries[x.KeyWrap].KeyWrap, recoveryKey(halfBytes(x.First), halfBytes(x.Second), x.EntryID, x.PersonID))
 		if x.RefusedAt != "mac" || !errors.Is(err, errMAC) {
 			fail("%s: not refused at its MAC", x.Name)
 		}
@@ -1476,19 +1691,78 @@ func checkHelpers(dir string) {
 		if !ok {
 			fail("%s: no entry", x.Name)
 		}
-		var want, got []byte
-		switch x.Pin {
-		case "person":
-			want = personPin(x.EntryID, x.OtherID, x.Email, unhex(x.KeySha256))
-			got = must(openType2(e.PersonPin.Sealed, unhex(e.UserKey)))
-		case "helper":
-			want = helperPin(x.EntryID, x.OtherID, x.Email, unhex(x.KeySha256))
-			got = must(openType2(e.HelperPin.Sealed, unhex(e.HelperUserKey)))
-		default:
-			fail("%s: no pin %q", x.Name, x.Pin)
-		}
-		if bytes.Equal(want, got) {
+		got := must(openType2(e.HelperPin.Sealed, pinKey(e.HelperKey, e.HelperID)))
+		if bytes.Equal(helperPin(x.EntryID, x.PersonID, x.Email, unhex(x.KeySha256)), got) {
 			fail("%s: matches", x.Name)
+		}
+		checks++
+	}
+	// A helper's own key change leaves the pin alone: no user key opens it.
+	hk := v.HelperKeyChange
+	hkEntry := entries[hk.Entry]
+	for _, uk := range []string{hk.OldUserKey, hk.NewUserKey} {
+		if _, err := openType2(hkEntry.HelperPin.Sealed, unhex(uk)); !errors.Is(err, errMAC) {
+			fail("%s: a user key opens the pin", hk.Name)
+		}
+		checks++
+	}
+
+	// The person's helper lists, and what their devices refuse.
+	lists := map[string][]byte{}
+	for _, l := range v.Lists {
+		type item struct {
+			id   string
+			body []byte
+		}
+		items := []item{}
+		for _, name := range l.Entries {
+			e, ok := entries[name]
+			if !ok {
+				e, ok = map[string]entry{v.KeyChange.Entry.Name: v.KeyChange.Entry}[name]
+			}
+			if !ok {
+				fail("%s: no entry %q", l.Name, name)
+			}
+			items = append(items, item{e.ID, listItem(e.ID, e.HelperID, e.HelperEmail, e.Kind, unhex(e.HelperKeySha256))})
+		}
+		for i := 1; i < len(items); i++ {
+			for j := i; j > 0 && items[j].id < items[j-1].id; j-- {
+				items[j], items[j-1] = items[j-1], items[j]
+			}
+		}
+		counter := make([]byte, 8)
+		binary.BigEndian.PutUint64(counter, l.Counter)
+		text := append([]byte(d.ListLabel+"\x00"+l.PersonID+"\x00"), counter...)
+		for _, it := range items {
+			text = append(text, it.body...)
+		}
+		same(l.Name, text, unhex(l.Plaintext))
+		userKey := unhex(l.UserKey)
+		same(l.Name+" opens", must(openType2(l.Sealed, userKey)), text)
+		sameText(l.Name+" made again", makeType2(userKey, unhex(l.IV), text), l.Sealed)
+		lists[l.Name] = text
+	}
+	counters := map[string]uint64{}
+	for _, l := range v.Lists {
+		counters[l.Name] = l.Counter
+	}
+	for _, x := range v.ListRefusals {
+		older := counters[x.List] < x.Remembered
+		if older != (x.RefusedAt != nil && *x.RefusedAt == "older") {
+			fail("%s: older is %v", x.Name, older)
+		}
+		checks++
+	}
+	for _, x := range v.ListEntryRefusals {
+		if bytes.Contains(lists[x.List], listItem(x.EntryID, x.HelperID, x.HelperEmail, x.Kind, unhex(x.KeySha256))) {
+			fail("%s: the list holds it", x.Name)
+		}
+		checks++
+	}
+	for _, t := range v.SealTargets {
+		ok := hex.EncodeToString(sum(publicKeys[t.Key])) == t.StoredSha256
+		if ok != t.Sealed || ok != (t.RefusedAt == nil) {
+			fail("%s: sealed is %v", t.Name, ok)
 		}
 		checks++
 	}
@@ -1515,7 +1789,7 @@ func checkHelpers(dir string) {
 	for _, o := range v.Order {
 		switch o.Role {
 		case "typer":
-			runTyper(o.Name, o.Protocol, o.ID, o.Events, d.NumberLabel, d.ConfirmLabel)
+			runTyper(o.Name, o.Protocol, o.ID, o.Events, d.NumberLabel, d.ConfirmLabel, publicKeys)
 		case "shower":
 			runShower(o.Name, o.Events)
 		default:
