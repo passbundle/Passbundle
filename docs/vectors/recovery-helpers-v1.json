@@ -34,6 +34,7 @@
       "deny": "passbundle helper deny v1",
       "wrong number": "passbundle helper wrong number v1"
     },
+    "aliveLabel": "passbundle helper alive v1",
     "digits": 6,
     "rounds": 3
   },
@@ -848,38 +849,62 @@
       "sealed": "2.yMnKy8zNzs/Q0dLT1NXW1w==|xJepHXveKFH0HwYZu8aL2n7g5DXDqSPGtsefODDtiJuiXCr7NugqZeQZKTazc2noKYqLpIKhrws/gjabUBw0tIAVFHgp3WLZTafBzatYXbcdRoje8u51/1FKB6qPXfJ14k7phvwex2fxAEt9jv3saffJdabvkD/VybgpMOfIow+vkRgeRp4ZugScHd+Tzt5wtceQbZHtNQzqmzetdju+uPr50+KZoK9ocS47ncE+k85lE17RprFX8HhXyO/jlY3cFpsLpUwfiP5LiRNLTOZ4bx2Yy7Eg24073B+oyXFLYFTpXGABJH8IQMzkSc3FOuoo8lcTrWEJ4DNE44AmIS7qyFz8i7QmKAqyeorzomBvWbI0y/4Gp1v3sImD1KCMimlOJntlv+tC5443AARyLLzhartZyQLtum9IKy4vqOHeFhVUvh2NDMl3mVr908vklvvrVqz06VYGGBF/w4L9tGRViFZu2dl6qM/436Bt45STPvsKtxL9KBuVg56CIFWkg55vbxhN5hL86TSXbPriV6BvVfz7n6EqMQ7CuLXQJSLHi56GP6UBitcMZ8NQ6+VBlAoMT/YBAAFF1XQnJ+ZH9d/s3Bs7SfNB41/AaQf3XgzppPY=|HUUB1lwKqC3A9BcCYorwll+rBCa+AdXcV3dcq0BLFPs="
     },
     {
-      "name": "Ben's list after his key change",
+      "name": "Ben's list after Dev stopped helping",
       "personId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
       "counter": 4,
+      "userKey": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "entries": [
+        "Cleo, named by Ben",
+        "Ana, an owner of Ben's family"
+      ],
+      "plaintext": "7061737362756e646c652068656c706572206c6973742076310062336536613964322d356338662d346531622d613464372d30663263366539623361353800000000000000000436663963326535622d386431612d346234662d393765302d3361366439663263356238310063316634623765302d336136642d346339662d386532622d35643861316334663765303900636c656f406578616d706c652e74657374006e616d656400009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c38623165346137642d306633632d346436622d623961322d3563386631623465376461330034643866356332612d366231652d346633612d396337642d32653562386131663063336400616e61406578616d706c652e746573740066616d696c7900374f888e2f5730b6a5ddca1fea0f58cc31884d054e0bf1651eb3f7c413e53534",
+      "iv": "cacbcccdcecfd0d1d2d3d4d5d6d7d8d9",
+      "sealed": "2.ysvMzc7P0NHS09TV1tfY2Q==|d0a/IBGkOEepBDYKlOTNTrmiKGrGuTNMOKtv3jW9cvmijttBN39rNU5/9aaczrheXKqJIukYBdtfi1QVY7kb5jxWeAZQWpUOMIxi9uZZj7CnmrXG99WYWl1dd/H1e+MkcbSSDC6Ie6gYYrbRXAo3B+preW8kJu7YeIcOSNaWAfomTKogggQ2FhZZ1BXe2CCSRpE401Z+9dSlJhj9I3O+V8sMoeLYGGNh5Myc8cjqMUOyOgQeTsa4TZ/eW3ABYCLZLzYGQACwJME/ScyGmFy1aEBnnIYmcp/vMDJH/X60gVtFsffTL6Mbu79p27oJzlGXVnLRALcbDqw43qAgMTAkEBPM/3bNWxO2ZeKtoBVHlRQvyrN2xSIvrnaCPeAw18XC4PKwXcUWAdWygDAiEmQRNGlXl8+6CpHkprffgG0iswYlrV6ACmTdU5qd7rtUY8Hr|RK2isJ8OTGywFFlbo7Lz+IABGkofGDF9PPyHuziOPj0="
+    },
+    {
+      "name": "Ben's list after his key change",
+      "personId": "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+      "counter": 5,
       "userKey": "2425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60616263",
       "entries": [
         "Cleo, after Ben's key change",
-        "Dev, named by Ben",
         "Ana, an owner of Ben's family"
       ],
-      "plaintext": "7061737362756e646c652068656c706572206c6973742076310062336536613964322d356338662d346531622d613464372d30663263366539623361353800000000000000000436663963326535622d386431612d346234662d393765302d3361366439663263356238310063316634623765302d336136642d346339662d386532622d35643861316334663765303900636c656f406578616d706c652e74657374006e616d656400009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c37613064336636632d396532622d346335612d613866312d3462376530613364366339320064356138633166342d376530622d346433612d623663392d32663565386231643461373600646576406578616d706c652e74657374006e616d65640082c4cc20ef7e6a727a99e04e2d97d03889bbd23d2344fd5ac564ea666fa4c65f38623165346137642d306633632d346436622d623961322d3563386631623465376461330034643866356332612d366231652d346633612d396337642d32653562386131663063336400616e61406578616d706c652e746573740066616d696c7900374f888e2f5730b6a5ddca1fea0f58cc31884d054e0bf1651eb3f7c413e53534",
+      "plaintext": "7061737362756e646c652068656c706572206c6973742076310062336536613964322d356338662d346531622d613464372d30663263366539623361353800000000000000000536663963326535622d386431612d346234662d393765302d3361366439663263356238310063316634623765302d336136642d346339662d386532622d35643861316334663765303900636c656f406578616d706c652e74657374006e616d656400009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c38623165346137642d306633632d346436622d623961322d3563386631623465376461330034643866356332612d366231652d346633612d396337642d32653562386131663063336400616e61406578616d706c652e746573740066616d696c7900374f888e2f5730b6a5ddca1fea0f58cc31884d054e0bf1651eb3f7c413e53534",
       "iv": "c9cacbcccdcecfd0d1d2d3d4d5d6d7d8",
-      "sealed": "2.ycrLzM3Oz9DR0tPU1dbX2A==|j4Z+Of0IQYDijfez9Q6rgfoY7IWjhREJdq3VOsKYJxSRFmmfNDdy8HMLhwHj42Ytj07J2+a9p5fDu7VISjwkpnq8P8DVXR8R47JzTO1Gen6CIE3LR78e+QfqlMHnlPCA0xfFaASzTi0om2SLAk6ejXDd9F5PE/8f+VuzKVZnMskXgvsDAMjy9AVIS7fEU9eboPRavOF6byhgpkJPCzZedmVzy419E+Tvch+/VUBm0dmBcM/oW77CpIxEpWgGQyX4d2Jb3BJYVyPS4tZRZJ19JSkm0DeuonXSahsoX5ZE895Jcfg6pgsxCnFYgNsSYmjJDJpmMisGvgwbWdbkZaA5VLfmO7GSUn3m7ZTPTONVGuHPBs9+lTZedacqLinVw8Slc0TrK+3r9UiVHrD8/4yg0OyVXNgEscw1LAtZbK6AcpNKdRHoz5bL/H1wgtDAS3wMEUq7vzb7eYQz2Ed5rhNi+/yqIxvOXC2GguNLHfg7m0PV5NPUbAXQcRXkqFWG7tb6q3CH4d+JTEU3yF/ZOPQgJY8GdDHWB6w+vmB6FZC9KiCDbsy8ntXOpzSPNeaTjXjDF/PyUdvEdydrjwRd9drmVPrJdyZQtSjoki1eAuWKNrw=|EqSEfZpeSf61bW6u1OE5omZoFAwlupedVDztNPs9IMo="
+      "sealed": "2.ycrLzM3Oz9DR0tPU1dbX2A==|j4Z+Of0IQYDijfez9Q6rgfoY7IWjhREJdq3VOsKYJxSRFmmfNDdy8HMLhwHj42Ytj07J2+a9p5fDu7VISjwkpibx0KD4Yt3NAcNdRdtDcv13RtFM4P04cFNWK7Xt09IV/EQEGOMOjLgLuhG8hutGCuDNTU81aJTABl4vUSGq+5w5uKGtL7iD9mSCjh4jvPw7ywX4tAskbMUBhjG4rFZr1IOYccLc1r5Ba4FhdZpHDmYKtz9KGzj9bv2hBbV2xG3PnH2GN6L7OJ+sGVotzh92omWhUSpKL6pKCTgQ5wOXM4B2WemCzw8EHB1jRhrSevNu1uQdLAW7sicCImoGFMABIbAMxctvGNTI3oI9hZFC/KiiFg0cCUYGD/JZQwtLPiXBbPOpaVLVgjODr+/JvMcJi3RqHP6Gb/7WeBC9e1Vjx5SrvDDBhyvzfegu+Ch7wSmX|76mNpZzs1wFjazUzoWa33u7GYU02VFZbA+hNF/4UcjY="
     }
   ],
   "listRefusals": [
     {
-      "name": "the list from before the key change, after seeing counter 4",
+      "name": "the list from before Dev stopped, under the same key, after seeing counter 4",
       "list": "Ben's list after confirming Cleo, Dev, and Ana",
       "remembered": 4,
       "refusedAt": "older"
     },
     {
-      "name": "the current list, after seeing it",
-      "list": "Ben's list after his key change",
+      "name": "the list after Dev stopped, after seeing it",
+      "list": "Ben's list after Dev stopped helping",
       "remembered": 4,
       "refusedAt": null
     },
     {
-      "name": "the current list, on a device that saw counter 3",
+      "name": "the list after the key change, on a device that saw counter 3",
       "list": "Ben's list after his key change",
       "remembered": 3,
       "refusedAt": null
+    },
+    {
+      "name": "the list after Dev stopped, after seeing the key change's",
+      "list": "Ben's list after Dev stopped helping",
+      "remembered": 5,
+      "refusedAt": "older"
+    },
+    {
+      "name": "no list, after seeing counter 4",
+      "list": null,
+      "remembered": 4,
+      "refusedAt": "no list"
     }
   ],
   "listEntryRefusals": [
@@ -918,38 +943,98 @@
       "helperEmail": "cleo@example.test",
       "kind": "family",
       "keySha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c"
+    },
+    {
+      "name": "Dev, after he stopped helping",
+      "list": "Ben's list after Dev stopped helping",
+      "entryId": "7a0d3f6c-9e2b-4c5a-a8f1-4b7e0a3d6c92",
+      "helperId": "d5a8c1f4-7e0b-4d3a-b6c9-2f5e8b1d4a76",
+      "helperEmail": "dev@example.test",
+      "kind": "named",
+      "keySha256": "82c4cc20ef7e6a727a99e04e2d97d03889bbd23d2344fd5ac564ea666fa4c65f"
     }
   ],
   "sealTargets": [
     {
-      "name": "the request key it took with the commitment",
+      "name": "the hand-off, to the request key the helper's device kept",
       "storedSha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
       "key": "request",
+      "purpose": 8,
+      "context": [
+        "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4",
+        "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
+        "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+        "c1f4b7e0-3a6d-4c9f-8e2b-5d8a1c4f7e09",
+        "2f75c8e498fe9017782279a22327db6f2d24ae33a73767e61cb2e6af7ed16450"
+      ],
+      "wrap": "pq1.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",
       "sealed": true,
       "refusedAt": null
     },
     {
-      "name": "a request key fetched later with the right hash's place taken by Eve's key",
+      "name": "a hand-off to a key fetched later, against the hash the device kept",
       "storedSha256": "1c5321bd3dfb7fb7f49d91f34973afe844e85ef226c5514a55d1093cf2861126",
       "key": "eve",
+      "purpose": 8,
+      "context": [
+        "9c2f5b8e-1a4d-4e7c-8ab3-6d9a2c5f8eb4",
+        "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
+        "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+        "c1f4b7e0-3a6d-4c9f-8e2b-5d8a1c4f7e09",
+        "2f75c8e498fe9017782279a22327db6f2d24ae33a73767e61cb2e6af7ed16450"
+      ],
+      "wrap": "pq1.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",
       "sealed": false,
       "refusedAt": "key hash"
     },
     {
-      "name": "Cleo's helper key, as Ben's list holds it",
+      "name": "Cleo's half, to the helper key Ben's list holds",
       "storedSha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c",
       "key": "cleo helper",
+      "purpose": 7,
+      "context": [
+        "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
+        "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+        "c1f4b7e0-3a6d-4c9f-8e2b-5d8a1c4f7e09",
+        "2f75c8e498fe9017782279a22327db6f2d24ae33a73767e61cb2e6af7ed16450"
+      ],
+      "wrap": "pq1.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",
       "sealed": true,
       "refusedAt": null
     },
     {
-      "name": "another helper key offered for Cleo",
+      "name": "Cleo's half, to another key offered for Cleo",
       "storedSha256": "009849965181cf8ce0575fcbd6c3451c63feefa74dea242fa5ef65325600739c",
       "key": "cleo new helper",
+      "purpose": 7,
+      "context": [
+        "6f9c2e5b-8d1a-4b4f-97e0-3a6d9f2c5b81",
+        "b3e6a9d2-5c8f-4e1b-a4d7-0f2c6e9b3a58",
+        "c1f4b7e0-3a6d-4c9f-8e2b-5d8a1c4f7e09",
+        "2f75c8e498fe9017782279a22327db6f2d24ae33a73767e61cb2e6af7ed16450"
+      ],
+      "wrap": "pq1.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",
       "sealed": false,
       "refusedAt": "key hash"
     }
   ],
+  "alive": {
+    "entry": "Cleo, named by Ben",
+    "challenge": "cXJzdHV2d3h5ent8fX5/gIGCg4SFhoeIiYqLjI2Oj5A=",
+    "mac": "9vDUy/P61OwUTd3h7+FdKxnpkwEaxKC5mkwlLog05n4=",
+    "refusals": [
+      {
+        "name": "for another challenge",
+        "entry": "Cleo, named by Ben",
+        "challenge": "cnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJE="
+      },
+      {
+        "name": "checked under Dev's entry",
+        "entry": "Dev, named by Ben",
+        "challenge": "cXJzdHV2d3h5ent8fX5/gIGCg4SFhoeIiYqLjI2Oj5A="
+      }
+    ]
+  },
   "keyChange": {
     "newUserKey": "2425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60616263",
     "accountPrivateForm": "2.r7CxsrO0tba3uLm6u7y9vg==|SSwlhRIBV3TfpZQZiHqYLBlguv5PBlTOWYC4rvjlHXXT+5U2xdH8tYEmO87nl/ht|Oh4UFH61P0EmqYSy9X4Q3oUZb6iWVAXI5VVTn+m/plw=",

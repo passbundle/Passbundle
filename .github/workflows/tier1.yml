@@ -1276,6 +1276,12 @@ jobs:
           fi
           cd docs/vectors/check-recovery
           go version
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Not as gofmt writes it: $unformatted"
+            gofmt -d .
+            exit 1
+          fi
           go run . .. "$GITHUB_WORKSPACE/passbundle-apps/core/src/words/eff-large.txt"
       # Each repo's copy of each file is the meta repo's: the server's
       # (src/keykeeper_recovery/vectors), the web clients'

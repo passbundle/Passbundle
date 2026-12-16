@@ -709,22 +709,33 @@ const makeList = (name, counter, userKey, iv, list) => {
   const text = listText(ids.ben, counter, list.map(itemOf));
   return { name, personId: ids.ben, counter, userKey: hex(userKey), entries: list.map((e) => e.name), plaintext: hex(text), iv: hex(iv), sealed: type2(userKey, iv, text) };
 };
+const anaEntry = entryNamed("Ana, an owner of Ben's family");
 const lists = [
   makeList("Ben's list after confirming Cleo, Dev, and Ana", 3, userKeys.ben, bytes(0xc8, 16), entries),
-  makeList("Ben's list after his key change", 4, userKeys.benAfterKeyChange, bytes(0xc9, 16), [afterKeyChange, devEntry, entryNamed("Ana, an owner of Ben's family")]),
+  makeList("Ben's list after Dev stopped helping", 4, userKeys.ben, bytes(0xca, 16), [cleoEntry, anaEntry]),
+  makeList("Ben's list after his key change", 5, userKeys.benAfterKeyChange, bytes(0xc9, 16), [afterKeyChange, anaEntry]),
 ];
-// What the person's devices refuse: an older list than one they've seen, and
-// entries the server might offer that the list doesn't hold.
+// What the person's devices refuse: a list older than one they've seen,
+// read from the sealed list itself (an older list under the same user key
+// included), and entries a server might offer that the list doesn't hold.
 const listRefusals = [
-  { name: "the list from before the key change, after seeing counter 4", list: lists[0].name, remembered: 4, refusedAt: "older" },
-  { name: "the current list, after seeing it", list: lists[1].name, remembered: 4, refusedAt: null },
-  { name: "the current list, on a device that saw counter 3", list: lists[1].name, remembered: 3, refusedAt: null },
+  { name: "the list from before Dev stopped, under the same key, after seeing counter 4", list: lists[0].name, remembered: 4, refusedAt: "older" },
+  { name: "the list after Dev stopped, after seeing it", list: lists[1].name, remembered: 4, refusedAt: null },
+  { name: "the list after the key change, on a device that saw counter 3", list: lists[2].name, remembered: 3, refusedAt: null },
+  { name: "the list after Dev stopped, after seeing the key change's", list: lists[1].name, remembered: 5, refusedAt: "older" },
+  { name: "no list, after seeing counter 4", list: null, remembered: 4, refusedAt: "no list" },
 ];
+for (const x of listRefusals) {
+  const l = lists.find((y) => y.name === x.list);
+  const want = !l ? (x.remembered > 0 ? "no list" : null) : l.counter < x.remembered ? "older" : null;
+  if (want !== x.refusedAt) throw new Error(`${x.name}: ${want}`);
+}
 const listEntryRefusals = [
   { name: "Cleo's entry with a helper key the server swapped in", list: lists[0].name, entryId: ids.cleoEntry, helperId: ids.cleo, helperEmail: emails.cleo, kind: "named", keySha256: hex(keyHash("eve")) },
   { name: "Cleo's entry with another email", list: lists[0].name, entryId: ids.cleoEntry, helperId: ids.cleo, helperEmail: emails.dev, kind: "named", keySha256: hex(keyHash("cleo helper")) },
   { name: "Cleo as Dev's entry", list: lists[0].name, entryId: ids.devEntry, helperId: ids.cleo, helperEmail: emails.cleo, kind: "named", keySha256: hex(keyHash("cleo helper")) },
   { name: "Cleo as a family owner", list: lists[0].name, entryId: ids.cleoEntry, helperId: ids.cleo, helperEmail: emails.cleo, kind: "family", keySha256: hex(keyHash("cleo helper")) },
+  { name: "Dev, after he stopped helping", list: lists[1].name, entryId: ids.devEntry, helperId: ids.dev, helperEmail: emails.dev, kind: "named", keySha256: hex(keyHash("dev helper")) },
 ];
 for (const r of listEntryRefusals) {
   const l = lists.find((x) => x.name === r.list);
@@ -733,16 +744,42 @@ for (const r of listEntryRefusals) {
 
 // The helper's device seals a hand-off only to the request key it hashed
 // itself when it took the commitment; the person's device wraps a half only
-// to a helper key whose SHA-256 is the one its list holds.
+// to a helper key whose SHA-256 is the one its list holds. Each case is a
+// real wrap: the ones to another key name that key, not the one kept.
+const eveHandOff = seal({ recipient: "eve", purpose: 8, context: handOffContext, key: H(cleoEntry.helperHalf) });
+const cleoNewKeyHalf = seal({ recipient: "cleo new helper", purpose: 7, context: cleoEntry.helperHalfWrap.context, key: H(cleoEntry.helperHalf) });
 const sealTargets = [
-  { name: "the request key it took with the commitment", storedSha256: a1.requestKeySha256, key: "request", sealed: true },
-  { name: "a request key fetched later with the right hash's place taken by Eve's key", storedSha256: a1.requestKeySha256, key: "eve", sealed: false },
-  { name: "Cleo's helper key, as Ben's list holds it", storedSha256: cleoEntry.helperKeySha256, key: "cleo helper", sealed: true },
-  { name: "another helper key offered for Cleo", storedSha256: cleoEntry.helperKeySha256, key: "cleo new helper", sealed: false },
+  { name: "the hand-off, to the request key the helper's device kept", storedSha256: a1.requestKeySha256, key: "request", purpose: 8, context: handOffContext, wrap: handOffWrap.text, sealed: true },
+  { name: "a hand-off to a key fetched later, against the hash the device kept", storedSha256: a1.requestKeySha256, key: "eve", purpose: 8, context: handOffContext, wrap: eveHandOff.text, sealed: false },
+  { name: "Cleo's half, to the helper key Ben's list holds", storedSha256: cleoEntry.helperKeySha256, key: "cleo helper", purpose: 7, context: cleoEntry.helperHalfWrap.context, wrap: cleoEntry.helperHalfWrap.wrap, sealed: true },
+  { name: "Cleo's half, to another key offered for Cleo", storedSha256: cleoEntry.helperKeySha256, key: "cleo new helper", purpose: 7, context: cleoEntry.helperHalfWrap.context, wrap: cleoNewKeyHalf.text, sealed: false },
 ].map((t) => {
-  if ((hex(keyHash(t.key)) === t.storedSha256) !== t.sealed) throw new Error(`${t.name}`);
+  const raw = Buffer.from(t.wrap.slice(4), "base64");
+  const named = hex(raw.subarray(8, HEADER_LEN));
+  if (named !== hex(keyHash(t.key))) throw new Error(`${t.name}: the wrap names another key`);
+  if ((named === t.storedSha256) !== t.sealed) throw new Error(`${t.name}`);
+  if (!open(t.wrap, t.key, t.purpose, t.context).key) throw new Error(`${t.name}: doesn't open for its own key`);
   return { ...t, refusedAt: t.sealed ? null : "key hash" };
 });
+
+// A helping device shows now and then that it still holds its key: a MAC
+// under the approval key (which only opening its half gives) over a label
+// and the entry's id, each followed by a zero byte, then a 32-byte
+// challenge from the server.
+const ALIVE_LABEL = utf8("passbundle helper alive v1");
+const aliveMac = (key, entryId, challenge) => hmac256(key, Buffer.concat([ALIVE_LABEL, zero, utf8(entryId), zero, challenge]));
+const alive = {
+  entry: cleoEntry.name,
+  challenge: b64(bytes(0x71, 32)),
+  mac: b64(aliveMac(H(cleoEntry.approvalKey), ids.cleoEntry, bytes(0x71, 32))),
+  refusals: [
+    { name: "for another challenge", entry: cleoEntry.name, challenge: b64(bytes(0x72, 32)) },
+    { name: "checked under Dev's entry", entry: devEntry.name, challenge: b64(bytes(0x71, 32)) },
+  ],
+};
+for (const r of alive.refusals) {
+  if (b64(aliveMac(H(entryNamed(r.entry).approvalKey), entryNamed(r.entry).id, Buffer.from(r.challenge, "base64"))) === alive.mac) throw new Error(`${r.name} matches`);
+}
 
 // The order each device keeps, written as events and each device's answer.
 // The typer (the helper's device when approving, the person's when
@@ -1128,6 +1165,7 @@ const out = {
     listLabel: LIST_LABEL.toString("utf8"),
     helperPinLabel: HELPED_LABEL.toString("utf8"),
     macLabels: MAC_LABELS,
+    aliveLabel: ALIVE_LABEL.toString("utf8"),
     digits: 6,
     rounds: 3,
   },
@@ -1151,6 +1189,7 @@ const out = {
   listRefusals,
   listEntryRefusals,
   sealTargets,
+  alive,
   keyChange,
   replacedHelperKey: afterReplace,
   order,
