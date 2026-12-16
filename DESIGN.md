@@ -2377,7 +2377,7 @@ A vault that never needs an account or a server. Someone installs the app, choos
 | 5 | A forgotten master password | **A:** say nobody can recover it. **B:** A, and a printable sheet the person fills in by hand. **C:** a printed recovery code that opens the vault too. | **B.** The sheet holds nothing secret until the person writes on it. C is a second key to the vault and changes the format, so it's for later, if at all. |
 | 6 | Checking for app updates | **A:** on, as today. **B:** off until turned on in Settings. **C:** asked while making the vault, with nothing sent before the answer. | **C.** Updates are how security fixes arrive, and a check tells GitHub someone here uses PassBundle, so the person decides knowing both. |
 | 7 | On Android, asking a website whether an app may use its logins and passkeys | **A:** as for accounts. **B:** a choice, off at first. **C:** never. | **B.** The check is a request to that website. Off, websites in browsers, and logins saved for an app itself, still fill. |
-| 8 | Website icons | **A:** a choice, off at first. **B:** none. | **B.** An icon request tells a server which sites are in the vault. Each item shows its letter. |
+| 8 | Website icons | **A:** a choice, off at first. **B:** none. | **A,** the owner's answer (December 6, 2026, D44), where the pick was B. Where the icons come from with no server of ours, and picking one by hand, are designed in "Website icons for a local vault (D44)", with the owner's questions; nothing is built until they're answered, so each item shows its letter. |
 | 9 | Two-step codes and attachments, with no plan | **A:** both work. **B:** kept for Premium. | **A.** No server checks a plan here, and checking one would mean contacting a server. Both work today on a server that doesn't enforce plans. |
 | 10 | On a computer or phone an organization manages | **A:** allowed unless the organization turns it off. **B:** off unless the organization allows it. | **B.** A company doesn't expect a place for passwords it can't manage, and shouldn't need a policy to avoid one. |
 | 11 | The iPhone's and the Mac's own backups (iCloud, a computer, Time Machine) | **A:** the vault is in them, still encrypted. **B:** it isn't. **C:** a choice. | **B on the iPhone,** as Android already has it: "On this device only" should mean that, so PassBundle's backup is the copy. **A on the Mac,** where Time Machine is the person's own drive and they can leave the folder out. |
@@ -2665,7 +2665,7 @@ Nothing in a file is trusted before step 8, and after it only as far as the pers
 | Sync and refreshing the session; the generator's synced settings; password counts for organizations; the two-step nudge; account recovery at unlock | the server | Nothing |
 | Saving, importing, trashing, archiving, moving, and favoriting items; folders; version history | the server | Nothing: done on the device |
 | Attachments and Sends (an attachment's download may come from another HTTPS address the server names) | the server | Attachments are on the device. There's no Send. |
-| Website icons, and finding a site's "change password" page | the server | Nothing. "Change password" uses the list that comes with the app, then the site itself, in the browser, on a click. |
+| Website icons, and finding a site's "change password" page | the server | Nothing today. Icons will be a setting of the vault's, off at first, once their design is settled ("Website icons for a local vault (D44)"). "Change password" uses the list that comes with the app, then the site itself, in the browser, on a click. |
 | Sign-in requests and new-device checks, every 10 seconds while the app is open; where one comes from is worked out by the server, with no request of its own | the server | Nothing |
 | Push: registering with the server, and asking what's waiting when a message arrives (Android, with a UnifiedPush distributor) | the server; the distributor makes its own connection | Nothing. The vault never registers. |
 | Whether an Android app may use a site's logins and passkeys (`/.well-known/assetlinks.json`, `asset_links.rs`), asked **even while PassBundle is locked** | that site | Off, a choice (choice 7). With only local vaults here and it off, it isn't asked at all. With an account here, the account's rules decide whether it's asked, and the answer is used for a local vault only while its own choice is on. |
@@ -2692,6 +2692,61 @@ Nothing in a file is trusted before step 8, and after it only as far as the pers
    - **Linux:** CI runs the real app through the same steps under `strace`, following its threads, and fails on any internet socket or any lookup through the system's resolver. Saving a backup and restoring one are among the steps (piece 7).
    - **Android:** while the emulator test runs (saving a backup and restoring one among its steps), with the network on, the kernel counts every packet an app sends anywhere but loopback (iptables, through `su`), a name lookup included, since Android's resolver sends it as the app's uid; there must be none. Not Android's own count for the app (`TrafficStats.getUidTxBytes`): it takes in loopback, where `flutter test` talks to the app through adb, so it grew by 780 KB in a run that sent nothing else (piece 7).
    - **iPhone, Mac, and Windows:** nothing automatic yet beyond the list in step 2. By hand at each release: App Privacy Report on an iPhone, and a firewall that asks on a Mac and on Windows. That's the weakest part of the proof.
+
+### Website icons for a local vault (D44)
+
+**Design only: nothing here is built.** The owner's answer to D44 (December 6, 2026) kept every pick but one: website icons become a setting, off at first, rather than none (choice 8). This says where a local vault's icons could come from with no server of ours, what each way sends and to whom, what it costs, how the setting reads, and how someone could pick an icon by hand. It ends with the owner's questions. Until they're answered, a local vault shows each item's letter, as today.
+
+**Why it's a question at all.** An account's icons come from its own server (`GET /icons/<host>/icon.png`, docs/core.md, "Website icons"): the server learns which sites the vault has logins for, which it can already tell from nothing else, since the items are encrypted. A local vault has no server, and its promise is that nothing about it leaves the device ("Nothing on the network"). Any icon that isn't already on the device has to be asked for from somebody, and the asking says "this device has a login at this site". So the setting is about who gets to learn that, how often, and for how many sites at once.
+
+**Where icons could come from:**
+
+| | Where | What it sends, and to whom | What it costs |
+|---|---|---|---|
+| **A** | **Each site itself:** the app asks `https://<site>/favicon.ico`, and where there's none, reads the site's home page for the icon it names (`<link rel="icon">`), as the icon service in the server does today, but from the device | One or two requests to each site in the vault, from this device's address. Each site learns only about itself, and only what it learns whenever the person visits it. Whoever sees the device's traffic (the network it's on, its internet provider, its name lookups) sees the list of sites, as they would if the person visited each. | A request per site, a few seconds for a big vault the first time. Some sites answer slowly, refuse apps, or have no icon; those keep their letter. Reading a home page means reading text a site wrote, so the core takes only an image, small, from that site or one under its domain, never a page on the local network, and checks it as it checks the server's icons today. |
+| **B** | **A company's icon service** (Google's or DuckDuckGo's, which hand out any site's icon by name) | One request per site, all to that one company, from this device's address. That company learns every site in the vault, together, and when the vault was opened. | Simple and reliable. But it's the opposite of what a local vault is for: one outside company holds the whole list. Their terms also decide whether an app may use the service this way, and they can stop. |
+| **C** | **A set that comes with the app:** icons for the most used sites (a few thousand), inside the app itself | Nothing, ever. | Only popular sites have one; the rest keep their letter. The app grows by a few megabytes. The set has to be kept up to date with releases. Logos belong to their companies: shipping them in the app is a legal question for the owner, not a technical one (the browsers' own new-tab pages show them; a password manager shipping them is less settled). |
+| **D** | **An account on the same device** (its server's icon service) | Every site in the local vault, to that account's server. | It ties the local vault to an account on the server's side, which is what keeping them apart is for ("Beside accounts"). Not offered. |
+
+**Keeping them.** An account keeps icons in memory only while it's open, and asks again at the next unlock (docs/core.md, "What's kept where"), since a file of them would say which sites are in the vault. With A or B, asking again at every unlock would tell each site (or the company) each time the vault opens. Kept on the device, encrypted with the vault's key in its folder, they're asked for once, then again only when one is missing or a month old; the file says nothing without the master password. C needs neither.
+
+**The setting** (with A, the recommended source; the words change with the owner's pick):
+
+- **Where:** the vault's own Settings ("This vault"), on computers and Android, as "Show website icons". It's the vault's, not the device's: each local vault decides for itself, and an account's "Show website icons" never turns it on.
+- **Off at first,** and the first screen, making a vault, and every check in "Nothing on the network" stay as they are: those tests run with it off, as people start.
+- **Its words:** "Show website icons", "Off: each login shows its first letter." On: "PassBundle asks each site in this vault for its icon, once, and keeps the icons in this vault. Each site, and anyone who can see this device's internet traffic, can tell that this device has a login there." Turning it on asks first, with the same sentence and "Show icons" or "Cancel".
+- **How it's checked:** the requests go through the core's one way out (`net.rs`), told they're for this vault's icons; the network walk then expects requests only to the vault's own sites with it on, and none with it off; on Linux, the strace check runs once more with it on, allowing only the sites' addresses.
+- **Managed devices:** an organization doesn't reach a local vault ("Organizations"), and a device where an administrator allows local vaults could still want no icons fetched; that would be one more value beside `LocalVaults`, and isn't proposed until someone asks.
+
+**Picking an icon by hand** (whatever the setting): an item's editor gets "Icon", with the letter as it is now, and:
+
+- **One of PassBundle's own symbols and colors,** the set the apps already draw folders and kinds with (a bank, a card, mail, a key, a house, and the rest, in the ten tones): the same on every device, light or dark, with nothing to fetch or check. Kept in the item, in the vault's encrypted body, as a short name and a color.
+- **A picture from the person's files** (later, if wanted): picked with the system's picker, shrunk to 64 by 64, and kept in the vault's body like an attachment's small cousin. Pictures are where the risks are (a huge file, a file made to crash a decoder), so the core would take only PNG and JPEG under 256 KB, decode them itself, and keep only its own re-drawn copy.
+- **A picked icon wins** over a fetched one, and stays if the setting is turned off.
+- **Moving into an account** ("Moving into an account"): accounts have no icon per item in the web vault or the extension. A picked symbol could travel in a hidden field the apps read and the web vault ignores, or be dropped, said before the move.
+
+**What it touches when built:** the vault's file only gains its icon cache next to it (a new name in the folder, piece 3's rules) and, for a picked icon, a member in an item's text that older versions keep as it is ("A local vault in the core (piece 4)", "An edit is put into the stored text"); no key, KDF, or vector changes. Its tests would be the network walk and strace check with the setting on and off, a site whose icon is too large, isn't an image, redirects elsewhere, or names a local address, the cache read only with the vault's key, and a picked icon surviving a save by an older version.
+
+**The owner's questions** (each needs one answer; the recommendation is first):
+
+1. **When "Show website icons" is on, where should a local vault's icons come from?**
+   - **A. From each site itself** (recommended). Each site only learns about itself, which it mostly knows anyway, and nobody gets the whole list.
+   - B. From a big company's icon service (Google or DuckDuckGo). Simplest, but that one company learns every site in the vault.
+   - C. Only from a set built into the app, with nothing sent. Works for popular sites only, makes the app bigger, and ships other companies' logos.
+   - A and C together: the built-in set first, with nothing sent, and each site itself only for the rest.
+2. **Should fetched icons be kept on the device, so they're asked for once instead of at every unlock?**
+   - **A. Keep them, encrypted in the vault, and ask again only after a month** (recommended). It sends far fewer requests, and sites can't tell when the vault is opened.
+   - B. Don't keep them: ask again each time the vault is unlocked, as accounts do.
+3. **Should people be able to choose an icon for a login themselves?**
+   - **A. Yes, from PassBundle's own symbols and colors** (recommended). There's nothing to fetch, and they look the same on every device.
+   - B. Yes, and also a picture from their own files. More personal, more to get right.
+   - C. No.
+4. **If someone moves their offline vault into an account, what happens to icons they chose?**
+   - **A. They're dropped, and the move says so first** (recommended). The web vault and the extension can't show them anyway.
+   - B. They're kept in a hidden field, so PassBundle's own apps still show them.
+5. **Is the setting for each vault, or for the whole device?**
+   - **A. Each vault** (recommended). A vault kept for private things can stay quiet while another shows icons.
+   - B. The device: one switch for every local vault.
 
 ### What works and what doesn't
 
@@ -3075,7 +3130,7 @@ Starts after the first (an account, a local vault, or `last` here) do as the app
 - **Syncing:** no sync as it opens, no Sync button (a phone's header) or pull to refresh, no offline or signed-out banner, and no sync of the generator's settings (`vault.dart`, `generator.dart` through `Core.syncSettings`).
 - **Send:** not in a computer's menu, and no Send tab on a phone (`vault.dart`).
 - **Sharing and organizations:** none to show; `pb_places` has no organizations, so no shared folders, no New folder in an organization, and no move to one.
-- **Website icons** (choice 8): never asked for (`icons.dart`), so each item shows its letter, and Settings has no "Show website icons" for it.
+- **Website icons** (choice 8): never asked for (`icons.dart`), so each item shows its letter, and Settings has no "Show website icons" for it. D44 makes it a setting, off at first, whose design and questions are "Website icons for a local vault (D44)"; nothing changes here until it's built.
 - **Version history** (`pb_item` says no `viewHistory` for a local vault's item) and **attachments** (`changesAttachments` false: piece 12).
 - **"Edit in web vault":** for SSH keys and the newer kinds, the item says "PassBundle can't edit this kind of item yet." (`cantEditKind`).
 - **Signing in with a device and sign-in requests:** never asked for; Settings has no "Confirm before approving".
