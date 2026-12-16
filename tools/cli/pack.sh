@@ -53,7 +53,7 @@ trap cleanup EXIT
 # end-to-end tests check the packed program (e2e/tests/cli/cli-tls.spec.ts).
 "$here/node_modules/.bin/pkg" "$clients/apps/cli" \
   --targets "node24-$platform" \
-  --options no-deprecation \
+  --options no-deprecation,tls-max-v1.2 \
   --output "$out/$program"
 
 # What it says about itself: the version, and no upstream name in its help.
