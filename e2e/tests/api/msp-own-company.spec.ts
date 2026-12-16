@@ -351,8 +351,13 @@ test.describe("where plans are enforced", () => {
   });
 });
 
-/** Nothing of it on a server: the routes are 404 for the MSP's own admin, and the report and CSV don't mention it. */
-async function isOff(api: Api) {
+/**
+ * Nothing of it on a server: the routes are 404 for the MSP's own admin, and
+ * the report and CSV don't mention it. Where plans are enforced, each client
+ * in the report also says whether it pays directly (DESIGN.md, "Who pays for
+ * a client"), which has nothing to do with an MSP's own company.
+ */
+async function isOff(api: Api, plansEnforced: boolean) {
   const admin = await api.account("own-company-off");
   const mspId = await api.msp(admin, "Northwind IT");
   const orgId = await api.client(admin, mspId, "Northwind");
@@ -362,13 +367,17 @@ async function isOff(api: Api) {
   }
   const report = await seats(api, admin, mspId);
   expect(Object.keys(report).sort()).toEqual(["clients", "daysInMonth", "month", "months", "thisMonth", "through", "totals"]);
-  expect(Object.keys(report.clients[0]).sort()).toEqual(["current", "id", "most", "name", "prorated", "seatDays", "today"]);
+  expect(Object.keys(report.clients[0]).sort()).toEqual(
+    plansEnforced
+      ? ["current", "id", "most", "name", "paysDirectly", "prorated", "seatDays", "today"]
+      : ["current", "id", "most", "name", "prorated", "seatDays", "today"],
+  );
   const csv = await api.call(admin, "GET", `/api/keykeeper/msp/${mspId}/seats?format=csv`);
   expect(String(csv.body).replace("﻿", "").split("\r\n")[0]).toBe(CSV);
 }
 
 test("where plans aren't enforced, there's nothing to mark, and the seats report and its CSV are what they were", async ({ request }) => {
-  await isOff(new Api(request));
+  await isOff(new Api(request), false);
 });
 
 test.describe("where plans are enforced and the number of seats is 0", () => {
@@ -386,6 +395,6 @@ test.describe("where plans are enforced and the number of seats is 0", () => {
   });
 
   test("there's nothing to mark there either", async ({ request }) => {
-    await isOff(new Api(request));
+    await isOff(new Api(request), true);
   });
 });
