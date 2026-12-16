@@ -58,7 +58,7 @@ test("an install command's token is kept hashed and sealed, shown again to admin
     for (const t of [first, token]) {
       expect(db("SELECT COUNT(*) FROM msp_clients WHERE enrollment_token = ? OR instr(enrollment_token, ?) > 0", t, t)).toBe(0);
     }
-    expect(db("SELECT COUNT(*) FROM msp_clients WHERE enrollment_token_hash = ? AND enrollment_token LIKE 'v1.%'", sha256(token))).toBe(1);
+    expect(db("SELECT COUNT(*) FROM msp_clients WHERE enrollment_token_hash = ? AND enrollment_token LIKE 'v2.%'", sha256(token))).toBe(1);
   }
   // The old one stops working; the new one finds the client.
   const joiner = await api.account("rest-joiner");
