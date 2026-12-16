@@ -72,8 +72,11 @@ struct Key {
 
 impl Key {
     fn from_parts(seed: &[u8; 32], scalar: &[u8; 48]) -> Option<Key> {
-        let ec = p384::ecdsa::SigningKey::from_bytes(&p384::FieldBytes::clone_from_slice(scalar))
-            .ok()?;
+        let mut bytes = p384::FieldBytes::default();
+        bytes.copy_from_slice(scalar);
+        let ec = p384::ecdsa::SigningKey::from_bytes(&bytes).ok();
+        zeroize::Zeroize::zeroize(&mut bytes[..]);
+        let ec = ec?;
         Some(Key {
             seed: Zeroizing::new(*seed),
             scalar: Zeroizing::new(*scalar),

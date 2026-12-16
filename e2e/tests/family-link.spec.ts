@@ -7,11 +7,15 @@
 // code and nothing that unlocks a vault, and the suggestion to add a legacy
 // contact shows until No thanks.
 //
-// A family is an organization whose plan is Families, which the operator sets
-// on the admin page, so this starts a server of its own that enforces plans.
+// The first test's family is on Families, which the operator sets on the
+// admin page, so it starts a server of its own that enforces plans. The
+// second is on the default test server, which doesn't, as every self-hosted
+// server unless its operator turns plans on: there a family made with New
+// organization has the link too (the owner's answer D39; DESIGN.md, "Made as
+// a family").
 import { type Browser, expect, type Page, test } from "@playwright/test";
 
-import { brand, familyLinkUiServerPort } from "../paths.mjs";
+import { brand, familyLinkUiServerPort, port } from "../paths.mjs";
 
 import { fingerprintPhrase } from "./support/fingerprint";
 import { DAY, fromNow, type PlansServer, startPlansServer } from "./support/plans";
@@ -32,10 +36,10 @@ test.afterAll(async () => {
 
 const FAMILY = "Rivera family";
 
-/** A new account in a browser of its own, signed in and in its vault. */
-async function person(browser: Browser, prefix: string, repeat: number) {
+/** A new account in a browser of its own, signed in and in its vault: on the plans server unless told otherwise. */
+async function person(browser: Browser, prefix: string, repeat: number, baseURL = server.url) {
   const user: WebUser = { ...webUserFor(prefix, repeat), email: `${prefix}-${repeat}-${Date.now()}@example.test` };
-  const context = await browser.newContext({ baseURL: server.url, ignoreHTTPSErrors: true });
+  const context = await browser.newContext({ baseURL, ignoreHTTPSErrors: true });
   const page = await context.newPage();
   await signUp(page, user);
   return { user, context, page };
@@ -195,6 +199,62 @@ test("a family's owner shares the link: one person gets in with one tap, the nex
   await expect(ben.page.getByTestId("legacy-contact-suggestion")).toHaveCount(0);
 
   for (const someone of [owner, ben, cy]) {
+    await someone.context.close();
+  }
+});
+
+test("on a server that doesn't enforce plans, a family made with New organization shares the link, and one tap lets someone in", async ({
+  browser,
+}, testInfo) => {
+  test.setTimeout(300_000);
+  const repeat = testInfo.repeatEachIndex;
+  const url = `https://127.0.0.1:${port}`;
+  const family = "Okafor family";
+  const owner = await person(browser, "self-family-owner", repeat, url);
+
+  // New organization says a family or a group can invite with a link.
+  await owner.page.goto("/#/create-organization");
+  await expect(owner.page.getByText("invite people with a link or QR code, or by email")).toBeVisible();
+  const orgId = await createFamily(owner.page, family);
+
+  // The link's card is on Joining and security, as on Families.
+  await owner.page.goto(`/#/organizations/${orgId}/settings/joining`);
+  const card = owner.page.getByTestId("family-link");
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  await expect(card.getByRole("radio", { name: /one tap/ })).toBeChecked();
+  await card.getByTestId("family-link-make").click();
+  await expect(card.getByTestId("family-link-qr")).toBeVisible();
+  const link = await card.getByTestId("family-link-address").inputValue();
+  expect(link).toMatch(
+    new RegExp(`^${url.replace(/[.]/g, "\\.")}/#/family-join\\?o=${orgId}&t=[A-Za-z0-9_-]{43}&s=[A-Za-z0-9_-]{43}$`),
+  );
+
+  // Ada opens it, joins, and waits for a tap.
+  const ada = await person(browser, "self-family-ada", repeat, url);
+  await ada.page.goto(link);
+  await expect(ada.page.getByTestId("family-join-invited")).toHaveText(`self-family-owner invited you to join ${family}.`);
+  await ada.page.getByTestId("family-join-button").click();
+  const phrase = ada.page.getByTestId("family-join-phrase");
+  await expect(phrase).toHaveText(fingerprintPhrase);
+  const adaPhrase = (await phrase.textContent())!;
+  await expect(ada.page.getByTestId("family-join-done")).toContainText("An owner or admin lets you in.");
+
+  // The owner's Members page points to the link and lists her with the same
+  // phrase; one tap lets her in.
+  await owner.page.goto(`/#/organizations/${orgId}/members`);
+  await expect(owner.page.getByTestId("family-invite-pointer")).toBeVisible();
+  const waiting = owner.page.getByTestId("family-waiting").locator(`[data-email="${ada.user.email}"]`);
+  await expect(waiting.getByTestId("family-waiting-phrase")).toHaveText(adaPhrase);
+  await waiting.getByTestId("family-waiting-confirm").click();
+  await expect(owner.page.getByText(`${ada.user.email} is in ${family}`)).toBeVisible();
+  await expect(waiting).toHaveCount(0);
+
+  // Ada has the family's key now: the family shows in her vault.
+  await ada.page.goto("/#/vault");
+  await reloadVault(ada.page);
+  await expect(ada.page.getByRole("navigation").getByText(family).first()).toBeVisible();
+
+  for (const someone of [owner, ada]) {
     await someone.context.close();
   }
 });
