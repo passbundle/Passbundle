@@ -200,8 +200,14 @@ async function addSecurityKey(context: BrowserContext, page: Page, user: WebUser
   await dialog.getByRole("textbox", { name: /^Name/ }).fill("Test key");
   await dialog.getByRole("button", { name: "Read key" }).click();
   await expect(dialog.getByText('Use the "Save" button below to activate this security key')).toBeVisible();
-  // Saved, the dialog closes and the list says it's on.
+  // Saved, it's the account's first method, so its two-step recovery code
+  // shows, once (the server keeps only its hash). Closed, the dialog closes
+  // and the list says it's on.
   await dialog.getByRole("button", { name: "Save" }).click();
+  const recovery = page.getByRole("dialog").filter({ has: page.getByTestId("two-step-recovery-shown-once") });
+  await expect(recovery.locator("code")).toHaveText(/^\s*([A-Z2-7]{4} ){7}[A-Z2-7]{4}\s*$/);
+  await recovery.getByRole("button", { name: "Close" }).first().click();
+  await expect(recovery).toBeHidden();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("heading", { name: /^Passkey\s+Turned on/ })).toBeVisible();
   return key.credential();

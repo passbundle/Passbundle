@@ -149,6 +149,10 @@ export const keyChangeServerPort = process.env.KK_KEY_CHANGE_SERVER_PORT ?? "821
 // organization, and whose files' folder the tests of an item's files make
 // fail, which they start themselves (tests/api/attachment-uploads.spec.ts).
 export const attachmentUploadsServerPort = process.env.KK_ATTACHMENT_UPLOADS_SERVER_PORT ?? "8215";
+// A server with the admin page on, which the two-step recovery code's tests
+// start themselves to show the page can't turn anyone's two-step login off
+// (tests/api/two-step-recovery-code.spec.ts).
+export const twoStepAdminServerPort = process.env.KK_TWO_STEP_ADMIN_SERVER_PORT ?? "8220";
 // The site rules tests (tests/site-rules.spec.ts): a feed of their own, over
 // plain HTTP on 127.0.0.1, signed with the test vectors' key, and two servers
 // of their own that mirror it as an operator's feed (SITE_RULES_FEED): one
