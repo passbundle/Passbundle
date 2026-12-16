@@ -503,7 +503,7 @@ Do each step on all three unless it names one.
 - [ ] (changes the seed) In an organization that keeps items out of Personal, the screen says so first, with what to do, and offers no Import. Turn the policy off afterwards.
 
 **Several accounts**
-- [ ] As Alex, then add Tom: the account menu (the email at the sidebar's foot) has "Add account" and "Sign out of <email>". Up to five; at five, add can't be chosen. Each keeps its own lock and settings; "Lock" locks only the one shown. "All accounts" lists every unlocked account's items with a colored label; Settings, "This account" names and colors each (more than one signed in). A new item asks "Save it in which account?". Re-adding the same email signs it in again in its place.
+- [ ] As Alex, then add Tom: the account menu (the email at the sidebar's foot) has "Add account" and "Sign out of <email>". Up to five; at five, add can't be chosen. Each keeps its own lock and settings; "Lock" locks only the one shown. "All accounts" lists every unlocked account's items with a colored label; Settings, "This account" names and colors each (more than one signed in). From "All accounts", a new item asks "Save it in which account?"; in one account's own items it goes there without asking. Re-adding the same email signs it in again in its place.
 - [ ] As Tom with Alex's account locked, a sign-in request for Alex shows once Alex is unlocked.
 
 **Screenshots, updates, the agent, and the window**
