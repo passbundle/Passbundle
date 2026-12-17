@@ -1,6 +1,7 @@
 // Checks docs/vectors/core-v1.json (the core's vectors, docs/core.md) with
 // upstream's own crypto, the SDK's public PureCrypto API, from a checkout of
-// the clients repo: the master keys derive, the user key (with the master key
+// the clients repo: the master keys derive (PBKDF2, Argon2id, and a new
+// account's Argon2id settings), the user key (with the master key
 // stretched here, as upstream does, and with the master password), private key,
 // organization keys, and item key open, every item's strings open to what the
 // vectors say (a card's and an identity's details too), every attachment
@@ -46,11 +47,14 @@ const expand32 = (prk, info) =>
 const stretch = (masterKey) =>
   new Uint8Array(Buffer.concat([expand32(masterKey, "enc"), expand32(masterKey, "mac")]));
 const utf8 = (text) => new Uint8Array(Buffer.from(text, "utf8"));
+const argon2id = (p) => ({
+  argon2id: { iterations: p.kdfIterations, memory: p.kdfMemory, parallelism: p.kdfParallelism },
+});
 const kdfs = {
   pbkdf2: (p) => ({ pBKDF2: { iterations: p.kdfIterations } }),
-  argon2id: (p) => ({
-    argon2id: { iterations: p.kdfIterations, memory: p.kdfMemory, parallelism: p.kdfParallelism },
-  }),
+  argon2id,
+  // A new account's settings (DESIGN.md, "Password KDFs"): Argon2id too.
+  signUp: argon2id,
 };
 for (const [name, toKdf] of Object.entries(kdfs)) {
   const a = account[name];
