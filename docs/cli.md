@@ -306,7 +306,7 @@ From a passbundle-clients checkout with its dependencies installed (`npm ci`), a
 tools/cli/pack.sh ../passbundle-clients 0.1.0-local macos-arm64 out
 ```
 
-It applies the brand with that version (`BRAND_CLI_VERSION`, for `brand/apply.mjs`), builds `apps/cli` for production, packs it with Node.js 24 for the platform (with pkg, as upstream packs its open-source build, at a version pinned in `tools/cli/package-lock.json`; pkg downloads its Node.js build from its own GitHub releases and checks its SHA-256), checks the program's version and help, and puts the brand back. Platforms are `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`, and `win-x64`, each built on a computer of that kind. Without packing, `npm run build:oss:prod` in `apps/cli` after `node brand/apply.mjs` gives `apps/cli/build/bw.js`, which runs with `node`.
+It applies the brand with that version (`BRAND_CLI_VERSION`, for `brand/apply.mjs`), builds `apps/cli` for production, packs it with Node.js 24 for the platform (with pkg, as upstream packs its open-source build, at a version pinned in `tools/cli/package-lock.json`; pkg downloads its Node.js build from its own GitHub releases and checks its SHA-256; Node 24.20.0 with pkg-fetch 3.6.6, and it must stay 24.5 or later, whose OpenSSL offers post-quantum key agreement, X25519MLKEM768, first: `e2e/tests/cli/cli-tls.spec.ts` checks the packed program), checks the program's version and help, and puts the brand back. Platforms are `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`, and `win-x64`, each built on a computer of that kind. Without packing, `npm run build:oss:prod` in `apps/cli` after `node brand/apply.mjs` gives `apps/cli/build/bw.js`, which runs with `node`.
 
 ## Releases
 

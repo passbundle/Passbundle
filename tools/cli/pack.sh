@@ -47,6 +47,10 @@ trap cleanup EXIT
 (cd "$clients" && BRAND_CLI_VERSION="$version" node brand/apply.mjs)
 (cd "$clients/apps/cli" && npm run build:oss:prod)
 # Deprecation warnings would go to every script's stderr; pkg bakes the flag in.
+# The Node inside is pkg-fetch's newest Node 24 at the version package-lock.json
+# pins (24.20.0 with pkg-fetch 3.6.6). It has to stay 24.5 or later, whose
+# OpenSSL offers post-quantum key agreement (X25519MLKEM768) first: the
+# end-to-end tests check the packed program (e2e/tests/cli/cli-tls.spec.ts).
 "$here/node_modules/.bin/pkg" "$clients/apps/cli" \
   --targets "node24-$platform" \
   --options no-deprecation \
