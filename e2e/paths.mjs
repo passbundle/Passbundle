@@ -153,6 +153,10 @@ export const attachmentUploadsServerPort = process.env.KK_ATTACHMENT_UPLOADS_SER
 // and start again, with its secret's file as it was and changed
 // (tests/api/server-secret.spec.ts).
 export const serverSecretServerPort = process.env.KK_SERVER_SECRET_SERVER_PORT ?? "8220";
+// A server with the admin page on, which the two-step recovery code's tests
+// start themselves to show the page can't turn anyone's two-step login off
+// (tests/api/two-step-recovery-code.spec.ts).
+export const twoStepAdminServerPort = process.env.KK_TWO_STEP_ADMIN_SERVER_PORT ?? "8225";
 // The site rules tests (tests/site-rules.spec.ts): a feed of their own, over
 // plain HTTP on 127.0.0.1, signed with the test vectors' key, and two servers
 // of their own that mirror it as an operator's feed (SITE_RULES_FEED): one

@@ -453,15 +453,17 @@ test("a setup session can only set up two-step login, setting it up ends the ses
   });
   expectSignedIn(signedIn);
   const session = { token: signedIn.body.access_token as string };
-  // The recovery code the setup answer carried is the account's.
-  const recover = await api.call(session, "POST", "/api/two-factor/get-recover", { masterPasswordHash: owner.password });
-  expect(recover.body.code).toBe(recoveryCode);
   // A signed-in session asks whether its methods count, as the web vault
   // does before someone takes on a role that needs them.
   const counted = await api.call(session, "GET", "/api/keykeeper/two-step-setup");
   expect(counted.status, JSON.stringify(counted.body)).toBe(200);
   expect(counted.body).toMatchObject({ qualifying: true, requiredBy: [] });
   expect((await api.call(session, "GET", orgSetting(orgId))).body.required).toBe(true);
+  // The recovery code the setup answer carried is the account's. The server
+  // keeps only its hash and never shows it again, so the way to tell is to
+  // use it: it turns two-step login off, so this sign-in sets up a method
+  // again (two-step-recovery-code.spec.ts has the rest).
+  expectSetup(await api.signIn(owner.email, owner.password, { twoFactorProvider: "8", twoFactorToken: recoveryCode }));
 });
 
 test("the two-step recovery code still works, ends the person's other sessions, and leads straight to setting up a new method", async ({

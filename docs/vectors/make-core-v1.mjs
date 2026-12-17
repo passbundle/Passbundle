@@ -70,6 +70,20 @@ const masterKeyArgon2 = argon2Sync("argon2id", {
 const loginHash = (masterKey) => b64(pbkdf2Sync(masterKey, Buffer.from(password, "utf8"), 1, 32, "sha256"));
 const stretch = (masterKey) => Buffer.concat([hkdfExpand(masterKey, "enc", 32), hkdfExpand(masterKey, "mac", 32)]);
 
+// What a new account is made with (DESIGN.md, "Password KDFs"): Argon2id at
+// 64 MiB, 6 passes, 4 lanes, the same as a local vault writes.
+const signUp = { kdf: 1, kdfIterations: 6, kdfMemory: 64, kdfParallelism: 4 };
+const masterKeySignUp = argon2Sync("argon2id", {
+  message: Buffer.from(password, "utf8"),
+  nonce: sha256(Buffer.from(salt, "utf8")),
+  parallelism: signUp.kdfParallelism,
+  tagLength: 32,
+  memory: signUp.kdfMemory * 1024,
+  passes: signUp.kdfIterations,
+});
+// An IV of its own, so adding this left every other string as it was.
+const signUpIv = Buffer.alloc(16, 0xe0);
+
 const userKey = bytes(0x40, 64);
 const organizationKey = bytes(0x00, 64);
 const itemKey = bytes(0xc0, 64);
@@ -336,6 +350,7 @@ const encLogin = (key, item, fido2Credentials) => ({
 
 const protectedUserKeyPbkdf2 = enc2(stretch(masterKeyPbkdf2), userKey);
 const protectedUserKeyArgon2 = enc2(stretch(masterKeyArgon2), userKey);
+const protectedUserKeySignUp = enc2(stretch(masterKeySignUp), userKey, signUpIv);
 const encryptedPrivateKey = enc2(userKey, privateKeyDer);
 const encryptedOrganizationKey = `4.${b64(rsa("sha1", organizationKey))}`;
 const encryptedOrganizationKeySha256 = `3.${b64(rsa("sha256", organizationKey))}`;
@@ -510,6 +525,16 @@ const vectors = {
       loginHash: loginHash(masterKeyArgon2),
       stretchedKey: b64(stretch(masterKeyArgon2)),
       protectedUserKey: protectedUserKeyArgon2,
+    },
+    // A new account as the apps and the web vault make one: these settings,
+    // and the user key sealed under them.
+    signUp: {
+      prelogin: signUp,
+      masterKey: b64(masterKeySignUp),
+      loginHash: loginHash(masterKeySignUp),
+      stretchedKey: b64(stretch(masterKeySignUp)),
+      protectedUserKey: protectedUserKeySignUp,
+      userKeyIv: b64(signUpIv),
     },
   },
   keys: {
