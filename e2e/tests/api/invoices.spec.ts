@@ -675,7 +675,8 @@ test.describe("where plans are enforced, Stripe is the payment provider, and bil
     const due = await planOf(api, admin, `?msp=${mspId}`);
     const firstFailed = failed.status_transitions.finalized_at! * SECOND;
     expect(new Date(due.until).getTime()).toBe(firstFailed);
-    expect(new Date(due.endsAt).getTime()).toBe(firstFailed + 14 * DAY);
+    // PLAN_GRACE_DAYS as the server ships it: 7 (the owner's answer, December 6, 2026).
+    expect(new Date(due.endsAt).getTime()).toBe(firstFailed + 7 * DAY);
     expect(due.renews).toBe(true);
     // The clients keep everything through grace.
     const client = (await api.call(admin, "GET", "/api/sync?excludeDomains=true")).body.profile.organizations.find(
