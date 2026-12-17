@@ -33,6 +33,8 @@ import {
 import { brand, connectorServerPort, hostResolverRules, port } from "../paths.mjs";
 
 import { extensionIdOf, launchWithExtension, openPopup } from "./support/extension";
+// The master password hash the apps send, from the account's own KDF settings.
+import { masterPasswordHash } from "./support/two-step";
 import { signUp, webUserFor, type WebUser } from "./support/web";
 
 const e2eDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -89,17 +91,6 @@ test.use({ launchOptions: { args: [rules] }, baseURL: vault, ignoreHTTPSErrors: 
 
 async function apiClient(): Promise<APIRequestContext> {
   return apiRequest.newContext({ baseURL: serverAddress, ignoreHTTPSErrors: true });
-}
-
-/** The master password hash the apps send, from the account's own KDF settings. */
-async function masterPasswordHash(http: APIRequestContext, user: WebUser): Promise<string> {
-  const prelogin = await http.post("/identity/accounts/prelogin", { data: { email: user.email } });
-  expect(prelogin.status(), await prelogin.text()).toBe(200);
-  const kdf = await prelogin.json();
-  expect(kdf.kdf, "these tests derive PBKDF2 keys only").toBe(0);
-  const salt = user.email.trim().toLowerCase();
-  const masterKey = crypto.pbkdf2Sync(user.password, salt, kdf.kdfIterations, 32, "sha256");
-  return crypto.pbkdf2Sync(masterKey, user.password, 1, 32, "sha256").toString("base64");
 }
 
 function signInForm(user: WebUser, hash: string) {
