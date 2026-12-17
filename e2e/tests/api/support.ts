@@ -410,13 +410,26 @@ export class Api {
     return created.body.id;
   }
 
-  /** A new client organization of an MSP, created by one of its admins. */
+  /**
+   * A new client organization of an MSP, created by one of its admins. Where
+   * plans are enforced, a client names one of its own people as its owner
+   * (DESIGN.md, "Every client names one of its own people as an owner"): the
+   * one given, or else someone with no account yet, who stays invited.
+   */
   async client(
     admin: Account,
     mspId: string,
     name: string,
     preset?: "business",
+    owner?: string,
   ): Promise<string> {
+    let named = owner;
+    if (named === undefined) {
+      const msp = await this.call(admin, "GET", `/api/keykeeper/msp/${mspId}`);
+      if (msp.status === 200 && msp.body.clientOwnerRequired === true) {
+        named = `client-owner-${randomUUID().slice(0, 8)}@api.example.test`;
+      }
+    }
     const created = await this.call(
       admin,
       "POST",
@@ -431,6 +444,7 @@ export class Api {
           publicKey: publicKey(`org-${name}`),
           encryptedPrivateKey: encString(`org-private-${name}`),
         },
+        owner: named,
       },
     );
     expect(created.status, JSON.stringify(created.body)).toBe(200);

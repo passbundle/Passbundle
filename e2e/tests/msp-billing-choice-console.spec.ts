@@ -102,6 +102,8 @@ test("an MSP admin chooses who pays for a client, is told what it means, and the
   await page.getByRole("textbox", { name: "Your MSP's name" }).fill("Northwind IT");
   await page.getByRole("button", { name: "Create MSP" }).click();
   await page.getByRole("textbox", { name: "New client's name" }).fill("Acme Dental");
+  // Where plans are enforced, a client names one of its own people as its owner.
+  await page.getByRole("textbox", { name: "Client's own owner" }).fill(`owner-acme-${Date.now()}@example.test`);
   await page.getByRole("button", { name: "Add client" }).click();
   await expect(page.getByText("Added Acme Dental", { exact: true })).toBeVisible();
 

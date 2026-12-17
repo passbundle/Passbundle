@@ -60,7 +60,7 @@ test("landing page carries our brand and no Bitwarden branding", async ({ page }
   expect(text).not.toContain("Bitwarden");
 });
 
-test("create an account", async ({ page }) => {
+test("create an account", async ({ page, request }) => {
   await page.goto("/#/login");
   await page.getByRole("link", { name: "Create account" }).click();
   await page.getByLabel(/Email address/).fill(user.email);
@@ -78,6 +78,16 @@ test("create an account", async ({ page }) => {
   await page.getByRole("button", { name: "Skip for now" }).click();
   await expectNoNags(page);
   await expect(page).toHaveTitle(/^Items/);
+  // Made with a new account's KDF settings (DESIGN.md, "Password KDFs"), which
+  // the server answers at prelogin: Argon2id at 64 MiB, 6 passes, 4 lanes.
+  const prelogin = await request.post("/identity/accounts/prelogin", { data: { email: user.email } });
+  expect(prelogin.status(), await prelogin.text()).toBe(200);
+  expect(await prelogin.json()).toMatchObject({
+    kdf: 1,
+    kdfIterations: 6,
+    kdfMemory: 64,
+    kdfParallelism: 4,
+  });
   // Skipped means skipped: the vault doesn't send it back.
   await page.goto("/#/sends");
   await page.goto("/#/vault");

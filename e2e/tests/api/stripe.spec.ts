@@ -640,7 +640,8 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     const due = await planOf(api, person);
     expect(due).toMatchObject({ plan: "premium", renews: true });
     expect(moment(due.until)).toBe(start * SECOND);
-    expect(moment(due.endsAt)).toBe(start * SECOND + 14 * DAY);
+    // PLAN_GRACE_DAYS as the server ships it: 7 (the owner's answer, December 6, 2026).
+    expect(moment(due.endsAt)).toBe(start * SECOND + 7 * DAY);
     // Premium's features stay through grace.
     expect((await api.call(person, "GET", "/api/sync?excludeDomains=true")).body.profile.premium).toBe(true);
     // In grace, paying again is the portal, to fix the card.
