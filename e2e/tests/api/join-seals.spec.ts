@@ -343,10 +343,11 @@ test("a company's own owners and admins seal their organization; an MSP's client
   );
 
   // The browser derives the fingerprint from the organization's private key,
-  // encrypted with the organization key owners and admins already hold.
+  // encrypted with the organization key owners and admins already hold: the
+  // one it was made with (api.orgCreation).
   const privateKey = `/api/keykeeper/organizations/${orgId}/private-key`;
   expect((await api.call(owner, "GET", privateKey)).body.encryptedPrivateKey).toBe(
-    encString("private"),
+    encString("org-private-Sealed Co"),
   );
 
   const member = await api.account("own-member");

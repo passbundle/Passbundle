@@ -225,6 +225,10 @@ test.describe("changing the key of a member of an organization that removes the 
     const { body: vault } = await api.call(member, "GET", "/api/sync?excludeDomains=true");
     const { publicKey } = await ok(api.call(member, "GET", `/api/organizations/${who.org.id}/keys`));
     const { stretched } = masterKeys(member.email, member.password);
+    // The hybrid key's private form: the same seed under the new key,
+    // encrypted once, since the copy at the top and the one in accountKeys
+    // must be the same.
+    const kemPrivateKey = again(vault.profile.keykeeperKemPrivateKey);
     return {
       oldMasterKeyAuthenticationHash: member.passwordHash,
       accountUnlockData: {
@@ -248,12 +252,11 @@ test.describe("changing the key of a member of an organization that removes the 
           },
         ],
       },
-      // The hybrid key's private form: the same seed under the new key.
-      keykeeperKemPrivateKey: again(vault.profile.keykeeperKemPrivateKey),
+      keykeeperKemPrivateKey: kemPrivateKey,
       accountKeys: {
         userKeyEncryptedAccountPrivateKey: again(vault.profile.privateKey),
         accountPublicKey: member.publicKey.toString("base64"),
-        keykeeperKemPrivateKey: again(vault.profile.keykeeperKemPrivateKey),
+        keykeeperKemPrivateKey: kemPrivateKey,
         keykeeperKemPublicKey: member.kem.publicKey.toString("base64"),
       },
       accountData: {

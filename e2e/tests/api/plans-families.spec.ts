@@ -615,8 +615,16 @@ test.describe("where plans aren't enforced", () => {
       expect(org.seats).toBe(20);
       expect(org.keykeeperPlan).toEqual({ enforced: false });
     }
-    // Apart from whose it is, the two entries are the same.
-    const apart = (org: any) => ({ ...org, id: null, name: null, organizationUserId: null });
+    // Apart from whose it is, the two entries are the same. Each one's key
+    // is its own organization key wrapped to the owner, a new wrap each time
+    // (api.orgKeyFor), so only its form is compared: quantum-safe in both.
+    const apart = (org: any) => ({
+      ...org,
+      id: null,
+      name: null,
+      organizationUserId: null,
+      key: String(org.key).startsWith("pq1."),
+    });
     expect(apart(family)).toEqual(apart(plain));
     await compare("GET", () => "/groups");
 
