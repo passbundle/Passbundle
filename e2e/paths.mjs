@@ -153,6 +153,10 @@ export const attachmentUploadsServerPort = process.env.KK_ATTACHMENT_UPLOADS_SER
 // and start again, with its secret's file as it was and changed
 // (tests/api/server-secret.spec.ts).
 export const serverSecretServerPort = process.env.KK_SERVER_SECRET_SERVER_PORT ?? "8220";
+// A server with the admin page on, which the two-step recovery code's tests
+// start themselves to show the page can't turn anyone's two-step login off
+// (tests/api/two-step-recovery-code.spec.ts).
+export const twoStepAdminServerPort = process.env.KK_TWO_STEP_ADMIN_SERVER_PORT ?? "8225";
 // Perks, referral codes and the price lock (DESIGN.md, "Perks, referral codes
 // and the price lock"): a server that enforces plans, with the billing
 // stand-in as its provider on ports of its own, which the API tests start
