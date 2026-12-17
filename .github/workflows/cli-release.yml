@@ -16,8 +16,8 @@
 #   build    the program on each platform, packed; no secrets, read-only
 #   sign     the only job that may hold the key: checks the archives, writes
 #            their manifest and SHA256SUMS with jq and coreutils, and signs
-#            the manifest with OpenSSL and this file's own shell, running
-#            nothing from any repository; read-only
+#            the manifest with Node (setup-node's) and this file's own shell
+#            and script, running nothing from any repository; read-only
 #   publish  the only job that can write: gh release create; no secrets
 #
 # Tagged cli-v<major>.<minor>.<build>: the major and minor are
@@ -26,14 +26,18 @@
 # add an offset to BUILD then, or the versions go backwards. A release is
 # never marked as the latest release of this repository.
 #
-# The manifest is signed with the CLI release key, an Ed25519 key of its own
-# (not the desktop apps' update key), over "PassBundle CLI release v1\n" and
-# the manifest's bytes. Its private half is the PASSBUNDLE_CLI_RELEASE_KEY
-# secret of this repository, and its public half is pinned below
-# (CLI_RELEASE_PUBLIC_KEY); the owner makes both (docs/cli.md, "The CLI
-# release key"). Until the secret is there, releases carry the manifest and
-# SHA256SUMS without manifest.json.sig, and say so. A secret with no pinned
-# public key, or another key, stops the release. `passbundle update` checks
+# The manifest is signed with the CLI release key, a composite ML-DSA-87 and
+# ECDSA P-384 key of its own (RFC 10073; not the desktop apps' update key),
+# over the manifest's exact bytes with the ctx "PassBundle CLI release v2"
+# (manifest.json.csig; DESIGN.md, "Quantum-safe encryption", "Signatures").
+# Its private half is the PASSBUNDLE_CLI_RELEASE_COMPOSITE_KEY secret of this
+# repository, and its public half is pinned below (CLI_RELEASE_PUBLIC_KEY);
+# the owner makes the key with tools/release-signing/make-key.sh cli
+# (docs/cli.md, "Making the signing keys"). Until the secret is there,
+# releases carry the manifest and SHA256SUMS without manifest.json.csig, and
+# say so. A secret with no pinned public key, or another key, stops the
+# release. The signing script is written out below; tier 1 runs it with a
+# test key on every pull request (signed-releases). `passbundle update` checks
 # the signature with the same public key, compiled into the tool from
 # passbundle-clients' brand.json (cli.releaseKeys; tier 1 checks the two
 # agree), and installs nothing unsigned; people checking a download use it
@@ -60,10 +64,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # The CLI release key's public half (the PASSBUNDLE_CLI_RELEASE_KEY
-  # secret's), as 64 hex digits: a manifest is signed only with the key it
-  # names. Empty until the owner makes the key (docs/cli.md, "The CLI release
-  # key"); docs/cli.md lists the same value for checking downloads, and
+  # The CLI release key's public half (the
+  # PASSBUNDLE_CLI_RELEASE_COMPOSITE_KEY secret's), a composite public key in
+  # standard base64: a manifest is signed only with the key it names. Empty
+  # until the owner makes the key (docs/cli.md, "Making the signing keys");
+  # docs/cli.md lists the same value for checking downloads, and
   # passbundle-clients' brand.json (cli.releaseKeys) compiles it into the
   # tool for `passbundle update` (tier 1's tests/cli checks they agree).
   CLI_RELEASE_PUBLIC_KEY: ""
@@ -350,45 +355,100 @@ jobs:
         # Never for a pull request's check.
         if: needs.plan.outputs.publish == 'true'
         env:
-          RELEASE_KEY: ${{ secrets.PASSBUNDLE_CLI_RELEASE_KEY }}
+          RELEASE_KEY: ${{ secrets.PASSBUNDLE_CLI_RELEASE_COMPOSITE_KEY }}
         run: |
           if [ -z "$RELEASE_KEY" ]; then
-            echo "::notice::No CLI release key in this repository's secrets: the manifest goes out unsigned, with SHA256SUMS."
+            echo "::notice::No CLI release key in this repository's secrets (PASSBUNDLE_CLI_RELEASE_COMPOSITE_KEY): the manifest goes out unsigned, with SHA256SUMS, and passbundle update installs nothing from it."
             echo "signed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if ! [[ "$CLI_RELEASE_PUBLIC_KEY" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "The CLI release key is in the secrets, but this workflow pins no public key for it (CLI_RELEASE_PUBLIC_KEY): see docs/cli.md, \"The CLI release key\"." >&2
-            exit 1
-          fi
-          umask 077
-          printf '%s\n' "$RELEASE_KEY" > "$RUNNER_TEMP/release-key.pem"
-          # The pinned key, and no other.
-          public=$(openssl pkey -in "$RUNNER_TEMP/release-key.pem" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
-          if [ "$public" != "$CLI_RELEASE_PUBLIC_KEY" ]; then
-            rm -f "$RUNNER_TEMP/release-key.pem"
-            echo "The secret isn't the CLI release key this workflow pins." >&2
+          if [ -z "$CLI_RELEASE_PUBLIC_KEY" ]; then
+            echo "The CLI release key is in the secrets, but this workflow pins no public key for it (CLI_RELEASE_PUBLIC_KEY): see docs/cli.md, \"Making the signing keys\"." >&2
             exit 1
           fi
           echo "signed=true" >> "$GITHUB_OUTPUT"
-      - name: Sign the manifest, and check the signature
+      # The composite signature: Node's own crypto, from the pinned
+      # setup-node (the runner's OpenSSL has no ML-DSA), and this file's own
+      # script, which checks the secret is the pinned key, and checks the
+      # signature with the pinned key alone before writing it.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.key.outputs.signed == 'true'
+        with:
+          node-version: 24.21.0
+      - name: Sign the manifest with the composite release key, and check it
+        if: steps.key.outputs.signed == 'true'
+        env:
+          COMPOSITE_KEY: ${{ secrets.PASSBUNDLE_CLI_RELEASE_COMPOSITE_KEY }}
+          PINNED: ${{ env.CLI_RELEASE_PUBLIC_KEY }}
+          CTX: PassBundle CLI release v2
+          MANIFEST: dist/manifest.json
+          OUT: dist/manifest.json.csig
         run: |
-          { printf 'PassBundle CLI release v1\n'; cat dist/manifest.json; } > "$RUNNER_TEMP/signed"
-          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/release-key.pem" -rawin -in "$RUNNER_TEMP/signed" -out "$RUNNER_TEMP/signature"
-          rm -f "$RUNNER_TEMP/release-key.pem"
-          openssl base64 -A -in "$RUNNER_TEMP/signature" > dist/manifest.json.sig
-          # Checked with the pinned public key alone, as docs/cli.md says to.
-          printf "$(printf '302a300506032b6570032100%s' "$CLI_RELEASE_PUBLIC_KEY" | sed 's/../\\x&/g')" > "$RUNNER_TEMP/public.der"
-          openssl base64 -d -A -in dist/manifest.json.sig > "$RUNNER_TEMP/check"
-          openssl pkeyutl -verify -pubin -keyform DER -inkey "$RUNNER_TEMP/public.der" -rawin \
-            -in "$RUNNER_TEMP/signed" -sigfile "$RUNNER_TEMP/check"
-      - name: Remove the key
-        if: always()
-        run: rm -f "$RUNNER_TEMP/release-key.pem"
+          node <<'SIGN'
+          // RFC 10073's composite signature (id-MLDSA87-ECDSA-P384-SHA512) of
+          // MANIFEST's exact bytes for CTX, with COMPOSITE_KEY (RFC 10073's
+          // private key in base64: ML-DSA-87's 32-byte seed, then P-384's
+          // ECPrivateKey, as the meta repo's tools/release-signing writes
+          // it), written to OUT in base64: only if the key is the one PINNED
+          // names, and only once both halves check with PINNED alone. Node's
+          // own crypto (OpenSSL). Nothing secret is printed.
+          const crypto = require("node:crypto");
+          const fs = require("node:fs");
+          const { COMPOSITE_KEY, PINNED, CTX, MANIFEST, OUT } = process.env;
+          const fail = (why) => {
+            console.error(why);
+            process.exit(1);
+          };
+          const LABEL = Buffer.from("COMPSIG-MLDSA87-ECDSA-P384-SHA512");
+          const MLDSA_SPKI = Buffer.from("30820a32300b060960864801650304031303820a2100", "hex");
+          const P384_SPKI = Buffer.from("3076301006072a8648ce3d020106052b81040022036200", "hex");
+          const key = Buffer.from((COMPOSITE_KEY || "").trim(), "base64");
+          let ml;
+          let ec;
+          try {
+            ml = crypto.createPrivateKey({ key: key.subarray(0, 32), format: "raw-seed", asymmetricKeyType: "ml-dsa-87" });
+            ec = crypto.createPrivateKey({ key: key.subarray(32), format: "der", type: "sec1" });
+          } catch {
+            fail("The secret isn't a composite private key (RFC 10073's, in base64).");
+          }
+          if (ec.asymmetricKeyDetails.namedCurve !== "secp384r1") {
+            fail("The secret's ECDSA key isn't on P-384.");
+          }
+          const tail = (k, n) => crypto.createPublicKey(k).export({ format: "der", type: "spki" }).subarray(-n);
+          if (Buffer.concat([tail(ml, 2592), tail(ec, 97)]).toString("base64") !== PINNED) {
+            fail("The secret isn't the composite key this workflow pins.");
+          }
+          const manifest = fs.readFileSync(MANIFEST);
+          const ctx = Buffer.from(CTX);
+          const m = Buffer.concat([
+            Buffer.from("CompositeAlgorithmSignatures2025"),
+            LABEL,
+            Buffer.from([ctx.length]),
+            ctx,
+            crypto.createHash("sha512").update(manifest).digest(),
+          ]);
+          const signature = Buffer.concat([
+            crypto.sign(null, m, { key: ml, context: LABEL }),
+            crypto.sign("sha384", m, { key: ec, dsaEncoding: "der" }),
+          ]);
+          // Checked as the apps check it: both halves, with the pinned public key alone.
+          const pinned = Buffer.from(PINNED, "base64");
+          const mlPublic = crypto.createPublicKey({ key: Buffer.concat([MLDSA_SPKI, pinned.subarray(0, 2592)]), format: "der", type: "spki" });
+          const ecPublic = crypto.createPublicKey({ key: Buffer.concat([P384_SPKI, pinned.subarray(2592)]), format: "der", type: "spki" });
+          if (
+            signature.length <= 4627 ||
+            signature.length > 4627 + 104 ||
+            !crypto.verify(null, m, { key: mlPublic, context: LABEL }, signature.subarray(0, 4627)) ||
+            !crypto.verify("sha384", m, { key: ecPublic, dsaEncoding: "der" }, signature.subarray(4627))
+          ) {
+            fail("The signature doesn't check with the pinned key.");
+          }
+          fs.writeFileSync(OUT, signature.toString("base64"));
+          console.log(`Signed ${MANIFEST} for "${CTX}": ${OUT}.`);
+          SIGN
       - name: SHA256SUMS
         run: |
-          (cd dist && sha256sum passbundle-* manifest.json $(ls manifest.json.sig 2>/dev/null) > SHA256SUMS && cat SHA256SUMS)
+          (cd dist && sha256sum passbundle-* manifest.json $(ls manifest.json.csig 2>/dev/null) > SHA256SUMS && cat SHA256SUMS)
           ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -429,7 +489,7 @@ jobs:
             printf '%s\n' "$NOTES"
             echo
             if [ "$SIGNED" = true ]; then
-              echo "manifest.json.sig is the manifest's Ed25519 signature with the CLI release key (public key $CLI_RELEASE_PUBLIC_KEY), over \"PassBundle CLI release v1\" and a newline, then the manifest: docs/cli.md, \"Checking a download\"."
+              echo "manifest.json.csig is the manifest's signature with the CLI release key, ML-DSA-87 and ECDSA P-384 together (RFC 10073, ctx \"PassBundle CLI release v2\"): docs/cli.md, \"Checking a download\", has the key and how to check it."
             else
               echo "This release's manifest isn't signed: the CLI release key isn't made yet. Check a download against SHA256SUMS."
             fi
