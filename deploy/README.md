@@ -55,6 +55,19 @@ With a release, use `ghcr.io/passbundle/passbundle:<version>` in place of `passb
 
 The apps refuse a server that isn't HTTPS, so put it behind something that serves HTTPS: a reverse proxy, or a Cloudflare tunnel, as the hosted service does. This example is for a reverse proxy that sets `X-Real-IP`, running as a container on the same network at the fixed address 172.30.53.2 (`--ip 172.30.53.2`), outside the range Docker hands out, and reaching the server at `http://passbundle:8080`. Requests that come in through a published port arrive from an address Docker chooses, so a proxy outside Docker is best trusted only if nothing else can reach the server. The hosted service runs its tunnel the same way, in its Compose stack (the private ops repo's `hosting/`).
 
+### Post-quantum key agreement
+
+A recording of today's traffic could be opened later by a quantum computer unless both ends of each connection agree on a post-quantum key: X25519MLKEM768, the hybrid of ML-KEM-768 and X25519 (DESIGN.md, "Quantum-safe encryption", "TLS"). Our apps and current browsers offer it first, and so does every connection the server makes itself (its HTTPS requests, email, and syslog to event destinations), with nothing to set. Each falls back to a classical group where the other end doesn't take it, so whether a connection is post-quantum is up to what's on the other end. For the connections that are yours to host:
+
+- **What serves HTTPS to people:** one of these, never the server's own TLS (`ROCKET_TLS`), which Rocket 0.5 builds with ring and which offers X25519 only.
+  - Cloudflare, as the hosted service: a Cloudflare tunnel, or proxied DNS with origin pulls. Cloudflare's edge takes X25519MLKEM768 from browsers and apps, and the tunnel and origin pulls offer it to your side. Nothing to set.
+  - Caddy 2.10 or later (built with Go 1.24 or later), which takes X25519MLKEM768 by default.
+  - Anything built on OpenSSL 3.5 or later (nginx, HAProxy, Apache) with X25519MLKEM768 among its groups: nginx's `ssl_ecdh_curve` and HAProxy's `curves` replace OpenSSL's list when they're set, so put it first there, as in `X25519MLKEM768:X25519:prime256v1:secp384r1`.
+  - Behind Cloudflare with origin pulls, the origin's own TLS needs one of the two above, too. A tunnel connects out from your side, so it doesn't.
+- **Between the proxy and the server:** on the same host or a private network, as in the example above (`http://passbundle:8080`), not across one anyone else can record.
+- **PostgreSQL:** on the same host or a private network. If its traffic crosses any other network, use TLS with OpenSSL 3.5 or later at both ends (the image's `libpq5` is Debian 13's, on OpenSSL 3.5) and X25519MLKEM768 among the database's groups (PostgreSQL 18's `ssl_groups`; earlier versions take a single elliptic curve, so they can't).
+- **To check a proxy:** `openssl s_client -groups X25519MLKEM768 -connect vault.example.com:443 < /dev/null`, with OpenSSL 3.5 or later, finishes its handshake only where X25519MLKEM768 is taken.
+
 ### The client's address
 
 Login limits, a script token's allowed networks, the address a sign-in request shows, and every log and event record the visitor's address. Behind a proxy, the server sees only the proxy's, so it reads the visitor's from a header the proxy sets. A header is only as good as the proxy that sets it: one a client sends itself must never get through.
