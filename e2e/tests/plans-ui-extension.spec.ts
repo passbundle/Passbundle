@@ -134,11 +134,13 @@ test("the extension tells whoever pays that a payment is due, and an owner that 
 
   // A payment for their Premium is due, and the organization's plan has ended.
   const lapsed = fromNow(-2 * DAY);
-  const graceEnds = new Date(new Date(lapsed).getTime() + 14 * DAY).toISOString();
+  // PLAN_GRACE_DAYS as the server ships it: 7.
+  const graceEnds = new Date(new Date(lapsed).getTime() + 7 * DAY).toISOString();
   await enforced.operator.setPersonsPlan(user.email, { plan: "premium", standing: "until", until: lapsed, renews: true });
+  const offerEnded = fromNow(-DAY);
   await enforced.operator.setPlan("organizations", orgId, {
     plan: "families",
-    freeUntil: fromNow(-DAY),
+    freeUntil: offerEnded,
     freeWhy: "offer",
     standing: "none",
     renews: false,
@@ -162,8 +164,10 @@ test("the extension tells whoever pays that a payment is due, and an owner that 
 
   const ended = popup.locator(`[data-testid="keykeeper-plan-banner"][data-whose="organization:${orgId}"]`);
   await expect(ended).toHaveAttribute("data-kind", "ended");
+  // From 30 days after it ended (PLAN_OWNERS_ONLY_DAYS), only its owners open its shared items.
+  const ownersOnly = new Date(new Date(offerEnded).getTime() + 30 * DAY).toISOString();
   await expect(ended).toContainText(
-    "The plan for Harbor Family has ended, so nothing new can be added to it. Everything in it can still be opened, changed, exported, and deleted.",
+    `The plan for Harbor Family has ended, so nothing new can be added to it. From ${inWords(ownersOnly)}, only its owners can open its shared items until it's paid for. Nothing is deleted.`,
   );
   await expect(ended.getByRole("link", { name: "See plan" })).toHaveAttribute(
     "href",

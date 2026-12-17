@@ -15,7 +15,7 @@ test("a server that mirrors no feed says so, and has no files", async ({ request
   const source = await api.call(person, "GET", "/api/keykeeper/site-rules");
   expect(source.status).toBe(200);
   expect(source.body).toEqual({ feed: "none" });
-  for (const name of ["manifest.json", "manifest.json.sig", "forms-0123456789abcdef.json", "..%2Fconfig.json"]) {
+  for (const name of ["manifest.json", "manifest.json.csig", "forms-0123456789abcdef.json", "..%2Fconfig.json"]) {
     expect((await api.call(person, "GET", `/api/keykeeper/site-rules/${name}`)).status, name).toBe(404);
   }
 });
