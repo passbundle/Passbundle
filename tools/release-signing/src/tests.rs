@@ -163,18 +163,34 @@ fn a_key_file_reads_back_as_the_same_key_and_nothing_else_reads_as_one() {
     let again = Key::from_file_text(&text).unwrap();
     assert_eq!(again.public(), test.public());
     // RFC 10073's form: the seed, then the ECPrivateKey without a public key.
+    // For P-384 that's 64 bytes (RFC 5915): the SEQUENCE's 2-byte header,
+    // then 62 bytes of version (3), the 48-byte scalar (50), and the named
+    // curve (9). The same bytes Tier 1 and the e2e site rules test write.
     let raw = STANDARD.decode(text.trim()).unwrap();
-    assert_eq!(raw.len(), 94);
+    assert_eq!(raw.len(), 32 + 64);
     assert_eq!(
         &raw[..32],
         &unhex(v["keys"]["test"]["mldsaSeed"].as_str().unwrap())[..]
+    );
+    assert_eq!(
+        &raw[32..],
+        &[
+            unhex("303e0201010430"),
+            unhex(v["keys"]["test"]["ecdsaPrivate"].as_str().unwrap()),
+            unhex("a00706052b81040022"),
+        ]
+        .concat()[..]
     );
     for bad in [
         String::new(),
         "not base64".to_owned(),
         STANDARD.encode(&raw[..93]),
+        // One byte short.
+        STANDARD.encode(&raw[..95]),
         STANDARD.encode([&raw[..32], &[0x31], &raw[33..]].concat()),
         STANDARD.encode([&raw[..90], &[0x23], &raw[91..]].concat()),
+        // The same scalar on another curve (P-521's name, secp521r1).
+        STANDARD.encode([&raw[..95], &[0x23]].concat()),
     ] {
         assert!(Key::from_file_text(&bad).is_err(), "{bad}");
     }
