@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
 
-import { type Account, Api, encString, hasTotp, nextTotp, publicKey } from "./support";
+import { type Account, Api, encString, hasTotp, nextTotp } from "./support";
 
 const INVENTORY_ON = 1677;
 const INVENTORY_OFF = 1678;
@@ -163,8 +163,7 @@ async function businessOrg(api: Api, owner: Account, name: string) {
     collectionName: encString(`everyone-${name}`),
     adminsCollectionName: encString(`admins-${name}`),
     preset: "business",
-    key: encString(`org-key-for-${owner.email}`),
-    keys: { publicKey: publicKey(`org-${name}`), encryptedPrivateKey: encString(`org-private-${name}`) },
+    ...(await api.orgCreation(owner, name)),
   });
   expect(created.status, JSON.stringify(created.body)).toBe(200);
   return created.body.id as string;
