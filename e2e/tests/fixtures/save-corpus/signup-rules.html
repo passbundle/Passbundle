@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Open an account</title>
+  </head>
+  <body>
+    <!-- A sign-up whose password fields say what they take, the standard
+         way: 12 to 16 characters, with a lowercase and an uppercase letter,
+         a digit, and one of - ! # $. The generator's usual password is too
+         long here. -->
+    <form id="join" method="post">
+      <h1>Open an account</h1>
+      <p id="error" role="alert">{{error}}</p>
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="email" />
+      <label for="new-password">Password</label>
+      <input
+        id="new-password"
+        name="password"
+        type="password"
+        autocomplete="new-password"
+        minlength="12"
+        maxlength="16"
+        passwordrules="minlength: 12; maxlength: 16; required: lower; required: upper; required: digit; required: [-!#$];"
+      />
+      <label for="confirm-password">Confirm password</label>
+      <input
+        id="confirm-password"
+        name="confirm"
+        type="password"
+        autocomplete="new-password"
+        minlength="12"
+        maxlength="16"
+        passwordrules="minlength: 12; maxlength: 16; required: lower; required: upper; required: digit; required: [-!#$];"
+      />
+      <button type="submit">Open account</button>
+    </form>
+    <script>
+      document.getElementById("join").action = "/save/sign-up" + location.search;
+    </script>
+  </body>
+</html>

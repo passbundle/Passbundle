@@ -15,11 +15,15 @@
 //   role="alert" box, as a 200, the way most sites answer.
 // - /save/api/sign-in is the same for a single-page app's fetch, in JSON: 200
 //   or 401.
+// - /save/sign-up?next=<file>&again=<file> and /save/api/sign-up are where
+//   sign-up forms send: the next page, unless the site turns sign-ups down
+//   (its state's `refuse`), then the again page with an error, or a 409.
 // - /save/api/remembered answers, two and a half seconds later, the username
 //   a site remembers (its ?username=), as a site that fills it in itself
 //   after the page loads.
-// - /save/state?site=<host> is the tests' own door: POST {"password": "..."}
-//   sets a site's password, GET reads what the site was sent.
+// - /save/state?site=<host> is the tests' own door: POST {"password": "...",
+//   "refuse": true} sets a site's password and whether it turns sign-ups
+//   down, GET reads what the site was sent.
 //
 // Our own markup, as small as each pattern needs: no real site's code.
 import fs from "node:fs";
@@ -32,7 +36,7 @@ const sites = new Map();
 
 function site(host) {
   if (!sites.has(host)) {
-    sites.set(host, { password: null, signIns: [] });
+    sites.set(host, { password: null, refuse: false, signIns: [] });
   }
   return sites.get(host);
 }
@@ -114,8 +118,12 @@ export async function handleSaveCorpus(req, res) {
   if (url.pathname === "/save/state") {
     const name = url.searchParams.get("site") ?? "";
     if (req.method === "POST") {
-      const { password } = JSON.parse(body || "{}");
-      sites.set(name, { password: password == null ? null : String(password), signIns: [] });
+      const { password, refuse } = JSON.parse(body || "{}");
+      sites.set(name, {
+        password: password == null ? null : String(password),
+        refuse: refuse === true,
+        signIns: [],
+      });
       return (send(res, 200, "{}", "application/json"), true);
     }
     return (send(res, 200, JSON.stringify(site(name)), "application/json"), true);
@@ -127,6 +135,23 @@ export async function handleSaveCorpus(req, res) {
       ? render(url.searchParams.get("next") ?? "welcome.html", fields)
       : render(url.searchParams.get("again") ?? "sign-in.html", fields, "That password isn't right. Try again.");
     return (page == null ? send(res, 404, "not found") : send(res, 200, page), true);
+  }
+
+  if (url.pathname === "/save/sign-up" && req.method === "POST") {
+    const ok = !site(host).refuse;
+    const page = ok
+      ? render(url.searchParams.get("next") ?? "welcome.html", fields)
+      : render(
+          url.searchParams.get("again") ?? "signup-generated.html",
+          fields,
+          "That email address already has an account.",
+        );
+    return (page == null ? send(res, 404, "not found") : send(res, 200, page), true);
+  }
+
+  if (url.pathname === "/save/api/sign-up" && req.method === "POST") {
+    const ok = !site(host).refuse;
+    return (send(res, ok ? 200 : 409, JSON.stringify({ ok }), "application/json"), true);
   }
 
   if (url.pathname === "/save/api/sign-in" && req.method === "POST") {

@@ -26,7 +26,13 @@ import path from "node:path";
 import type { APIRequestContext, BrowserContext, Page, TestInfo } from "@playwright/test";
 
 import { fixturePort, paths } from "../paths.mjs";
-import { hasNotificationBar, waitForExtensionScan } from "./support/autofill";
+import {
+  chooseFirstInlineMenuItem,
+  extensionFrame,
+  hasElementDeep,
+  hasNotificationBar,
+  waitForExtensionScan,
+} from "./support/autofill";
 import {
   createAccount,
   expect,
@@ -43,7 +49,9 @@ import {
 // Every *.test host goes to the fixture server, so each flow can have a base
 // domain of its own (the browsers of the other tests map only
 // *.example.test and *.elsewhere.test there). Nothing else resolves.
-const hostRules = `--host-resolver-rules=MAP *.test 127.0.0.1:${fixturePort}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`;
+// www.airfrance.com too: a site with published password rules (see
+// site-password-rules.spec.ts), for adding a login by hand on it.
+const hostRules = `--host-resolver-rules=MAP *.test 127.0.0.1:${fixturePort}, MAP www.airfrance.com 127.0.0.1:${fixturePort}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`;
 const fixtureServer = `https://127.0.0.1:${fixturePort}`;
 
 type Website = { uri: string; /** Upstream's match detection: 1 is Host. */ match?: number };
@@ -68,6 +76,13 @@ const items: Item[] = [
   },
   { name: "Spruce School", username: "sky", password: "spruce-old-1", websites: [{ uri: "https://www.spruce-school.test", match: 1 }] },
   { name: "Tamarack Tickets", username: "tam", password: "tamarack-1", websites: [{ uri: "https://www.tamarack-tickets.test" }] },
+  { name: "Cobalt ISP", username: "cy-cobalt", password: "cobalt-old-1", websites: [{ uri: "https://account.cobalt-isp.test" }] },
+  {
+    name: "Sienna ISP",
+    username: "sid@sienna-isp.test",
+    password: "sienna-old-1",
+    websites: [{ uri: "https://account.sienna-isp.test" }],
+  },
 ];
 
 /** What must happen when a flow ends. */
@@ -454,7 +469,16 @@ async function tabIdOf(context: BrowserContext, page: Page): Promise<number> {
   return id;
 }
 
-type Login = { id: string; name: string; username: string | null; password: string | null; uris: string[] };
+type Login = {
+  id: string;
+  name: string;
+  username: string | null;
+  password: string | null;
+  uris: string[];
+  /** Keykeeper's own notes on the item: the sign-up note and the password change marker. */
+  notes: Record<string, string>;
+  history: string[];
+};
 
 /** Every login in the vault, as the extension has it. */
 async function vault(context: BrowserContext): Promise<Login[]> {
@@ -479,6 +503,14 @@ async function vault(context: BrowserContext): Promise<Login[]> {
         password: c.login?.password ?? null,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         uris: (c.login?.uris ?? []).map((u: any) => u.uri),
+        notes: Object.fromEntries(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (c.fields ?? [])
+            .filter((f: any) => ["keykeeper.signup", "keykeeper.password-change"].includes(f.name))
+            .map((f: any) => [f.name, f.value]),
+        ),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        history: (c.passwordHistory ?? []).map((h: any) => h.password),
       }));
   });
 }
@@ -624,6 +656,52 @@ function judgeVault(flow: Flow, before: Login[], after: Login[]): { saved?: Save
   return { wrong };
 }
 
+/**
+ * What a person does in a flow's tab. A person takes a moment between fields
+ * and before sending; so do these. `opened` hears of each page opened.
+ */
+function stepsFor(
+  context: BrowserContext,
+  page: Page,
+  site: string,
+  opened: () => Promise<void>,
+): Steps {
+  return {
+    open: async (where, field) => {
+      if (where) {
+        await page.goto(`${site}${where}`);
+      }
+      await opened();
+      await waitForExtensionScan(context, page, field);
+    },
+    type: async (selector, text) => {
+      await page.locator(selector).click();
+      await page.locator(selector).pressSequentially(text, { delay: 20 });
+    },
+    paste: async (selector, text) => {
+      const field = page.locator(selector);
+      await field.click();
+      const copied = await page
+        .evaluate((t) => navigator.clipboard.writeText(t), text)
+        .then(() => true)
+        .catch(() => false);
+      if (copied) {
+        await page.keyboard.press("ControlOrMeta+V");
+      }
+      // Where the browser's clipboard doesn't reach the page, the text goes
+      // in as a paste does: one input, no keys.
+      if ((await field.inputValue()) !== text) {
+        await field.fill("");
+        await page.keyboard.insertText(text);
+      }
+    },
+    submit: async (selector) => {
+      await page.waitForTimeout(300);
+      await Promise.all([page.waitForEvent("load"), page.locator(selector).click()]);
+    },
+  };
+}
+
 /** Runs one flow in a tab of its own and says whether it ended as it must. */
 async function run(context: BrowserContext, flow: Flow): Promise<Result> {
   const result: Result = {
@@ -648,41 +726,9 @@ async function run(context: BrowserContext, flow: Flow): Promise<Result> {
       ids.set(login.name, login.id);
     }
 
-    // A person takes a moment between fields and before sending; so do these.
-    const steps: Steps = {
-      open: async (where, field) => {
-        if (where) {
-          await page.goto(`${flow.site}${where}`);
-        }
-        tabId ??= await tabIdOf(context, page);
-        await waitForExtensionScan(context, page, field);
-      },
-      type: async (selector, text) => {
-        await page.locator(selector).click();
-        await page.locator(selector).pressSequentially(text, { delay: 20 });
-      },
-      paste: async (selector, text) => {
-        const field = page.locator(selector);
-        await field.click();
-        const copied = await page
-          .evaluate((t) => navigator.clipboard.writeText(t), text)
-          .then(() => true)
-          .catch(() => false);
-        if (copied) {
-          await page.keyboard.press("ControlOrMeta+V");
-        }
-        // Where the browser's clipboard doesn't reach the page, the text goes
-        // in as a paste does: one input, no keys.
-        if ((await field.inputValue()) !== text) {
-          await field.fill("");
-          await page.keyboard.insertText(text);
-        }
-      },
-      submit: async (selector) => {
-        await page.waitForTimeout(300);
-        await Promise.all([page.waitForEvent("load"), page.locator(selector).click()]);
-      },
-    };
+    const steps = stepsFor(context, page, flow.site, async () => {
+      tabId ??= await tabIdOf(context, page);
+    });
     await flow.steps(page, steps);
     if (tabId == null) {
       throw new Error("the flow opened no page");
@@ -732,6 +778,529 @@ async function run(context: BrowserContext, flow: Flow): Promise<Result> {
   return result;
 }
 
+// Generated passwords and logins added by hand (DESIGN.md, "Generated
+// passwords are saved at once"). These flows check more than what the save
+// prompt offers: what the vault holds before the form is sent, the note a
+// login saved early carries, and the "Login saved" a finished one shows
+// instead of a question. Each says what's wrong, if anything.
+
+/** A flow checked along the way, not only at its end. */
+type CheckedFlow = {
+  id: string;
+  what: string;
+  /** What must happen, in words, for the scoreboard. */
+  expected: string;
+  site: string;
+  /** The site turns sign-ups down. */
+  refusesSignUps?: boolean;
+  run: (kit: Kit) => Promise<string[]>;
+  /** Why ours doesn't get it right today; leave out when it does. */
+  known?: string;
+};
+
+type Kit = {
+  context: BrowserContext;
+  extensionId: string;
+  page: Page;
+  s: Steps;
+  site: string;
+  /** The vault before the flow. */
+  before: Login[];
+  vault: () => Promise<Login[]>;
+  /** The login with this password, once there is one (within ten seconds), or null. */
+  savedWith: (password: string) => Promise<Login | null>;
+  /** Picks the generated password the menu inside a new-password field suggests, and gives it. */
+  fillSuggested: (selector: string) => Promise<string>;
+  /** What's wrong with the end of a sent form: a question asked, or no "Login saved". */
+  confirmedWithoutQuestion: () => Promise<string[]>;
+  /** Every prompt so far, in words. */
+  prompts: () => Promise<string[]>;
+};
+
+const signupNote = (login: Login | null) => {
+  try {
+    return (JSON.parse(login?.notes["keykeeper.signup"] ?? "null") as { state?: string } | null)
+      ?.state ?? null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * What's wrong with a login a generated password was saved as: it isn't
+ * there, or isn't the only new one, or doesn't have the site's address, a
+ * name from the site, the username, the password, and the note (or none).
+ */
+function newLoginWrong(
+  kit: Kit,
+  login: Login | null,
+  after: Login[],
+  want: { username: string | null; password: string; note: string | null },
+  when: string,
+): string[] {
+  if (login == null) {
+    return [`nothing saved ${when}`];
+  }
+  const wrong: string[] = [];
+  const added = after.filter((a) => !kit.before.some((b) => b.id === a.id));
+  if (added.length !== 1) {
+    wrong.push(`${added.length} new logins ${when}`);
+  }
+  if (login.name !== nameFor(kit.site)) {
+    wrong.push(`named "${login.name}" ${when}`);
+  }
+  if (!login.uris.some((uri) => originOf(uri) === kit.site)) {
+    wrong.push(`websites ${JSON.stringify(login.uris)} ${when}`);
+  }
+  if (want.username != null && login.username !== want.username) {
+    wrong.push(`username "${login.username}" ${when}`);
+  }
+  if (signupNote(login) !== want.note) {
+    wrong.push(`note ${signupNote(login) ?? "none"} ${when}, not ${want.note ?? "none"}`);
+  }
+  return wrong;
+}
+
+/** airfrance.com's published password rules (site-password-rules.spec.ts). */
+const followsAirFranceRules = (password: string) =>
+  /^[-A-Za-z0-9!#$&+/?@_]{8,12}$/.test(password) &&
+  /[a-z]/.test(password) &&
+  /[A-Z]/.test(password) &&
+  /[0-9]/.test(password);
+
+const signUpGenerated = async (kit: Kit, email: string) => {
+  await kit.s.open("/save/signup-generated.html", "email");
+  await kit.s.type("#email", email);
+  return kit.fillSuggested("#new-password");
+};
+
+const checkedFlows: CheckedFlow[] = [
+  {
+    id: "generated-sign-up",
+    what: "a sign-up with the menu's suggested password, then sent",
+    expected: "saved before the form is sent, with the note; then the note off and Login saved, no question",
+    site: "https://www.garnet-shop.test",
+    run: async (kit) => {
+      const password = await signUpGenerated(kit, "gil@garnet-shop.test");
+      const early = await kit.savedWith(password);
+      const wrong = newLoginWrong(
+        kit,
+        early,
+        await kit.vault(),
+        { username: "gil@garnet-shop.test", password, note: "pending" },
+        "before the form was sent",
+      );
+      await kit.s.submit("button[type=submit]");
+      wrong.push(...(await kit.confirmedWithoutQuestion()));
+      const after = await kit.vault();
+      const login = after.find((l) => l.password === password) ?? null;
+      wrong.push(
+        ...newLoginWrong(
+          kit,
+          login,
+          after,
+          { username: "gil@garnet-shop.test", password, note: null },
+          "after the site took it",
+        ),
+      );
+      return wrong;
+    },
+  },
+  {
+    id: "generated-left",
+    what: "a sign-up with the menu's suggested password, left before it's sent",
+    expected: "saved before the form is sent, and kept with the note after the page is left",
+    site: "https://www.jasper-shop.test",
+    run: async (kit) => {
+      const password = await signUpGenerated(kit, "jo@jasper-shop.test");
+      await kit.savedWith(password);
+      await kit.page.goto("https://www.elsewhere-news.test/save/welcome.html");
+      await kit.page.waitForTimeout(3000);
+      const after = await kit.vault();
+      const login = after.find((l) => l.password === password) ?? null;
+      return newLoginWrong(
+        kit,
+        login,
+        after,
+        { username: "jo@jasper-shop.test", password, note: "pending" },
+        "after the page was left",
+      );
+    },
+  },
+  {
+    id: "generated-spa",
+    what: "a single-page app's sign-up with the suggested password: no form, a button, a fetch",
+    expected: "saved before it's sent, with the note; then the note off and Login saved, no question",
+    site: "https://app.onyx-notes.test",
+    run: async (kit) => {
+      await kit.s.open("/save/spa-signup.html", "email");
+      await kit.s.type("#email", "oz@onyx-notes.test");
+      const password = await kit.fillSuggested("#new-password");
+      const early = await kit.savedWith(password);
+      const wrong = newLoginWrong(
+        kit,
+        early,
+        await kit.vault(),
+        { username: "oz@onyx-notes.test", password, note: "pending" },
+        "before it was sent",
+      );
+      await kit.page.waitForTimeout(300);
+      await kit.page.getByRole("button", { name: "Create account" }).click();
+      await expect(kit.page.getByRole("heading", { name: "Welcome" })).toBeVisible();
+      wrong.push(...(await kit.confirmedWithoutQuestion()));
+      const after = await kit.vault();
+      const login = after.find((l) => l.password === password) ?? null;
+      wrong.push(
+        ...newLoginWrong(
+          kit,
+          login,
+          after,
+          { username: "oz@onyx-notes.test", password, note: null },
+          "after the site took it",
+        ),
+      );
+      return wrong;
+    },
+  },
+  {
+    id: "generated-change-password",
+    what: "a change-password page with the menu's suggested password",
+    expected:
+      "the site's login gets it before the form is sent, the old one in its history, marked; then unmarked and Login saved",
+    site: "https://account.cobalt-isp.test",
+    run: async (kit) => {
+      const wrong: string[] = [];
+      await kit.s.open("/save/change-password.html", "current");
+      await kit.s.type("#current", "cobalt-old-1");
+      const password = await kit.fillSuggested("#new");
+      const early = await kit.savedWith(password);
+      if (early == null) {
+        wrong.push("nothing saved before the form was sent");
+      } else {
+        if (early.name !== "Cobalt ISP") {
+          wrong.push(`saved on "${early.name}", not Cobalt ISP`);
+        }
+        if (!early.history.includes("cobalt-old-1")) {
+          wrong.push("the old password isn't in its history");
+        }
+        if (early.notes["keykeeper.password-change"] == null) {
+          wrong.push("not marked as a change not yet finished");
+        }
+      }
+      await kit.s.submit("button[type=submit]");
+      wrong.push(...(await kit.confirmedWithoutQuestion()));
+      const after = await kit.vault();
+      const cobalt = after.find((l) => l.name === "Cobalt ISP");
+      if (cobalt?.password !== password) {
+        wrong.push("Cobalt ISP hasn't the new password after the site took it");
+      }
+      if (cobalt?.notes["keykeeper.password-change"] != null) {
+        wrong.push("still marked after the site took it");
+      }
+      if (after.length !== kit.before.length) {
+        wrong.push(`${after.length - kit.before.length} new logins`);
+      }
+      return wrong;
+    },
+  },
+  {
+    id: "generated-sign-up-fails",
+    what: "a sign-up with the suggested password that the site turns down",
+    expected: "saved before the form is sent; kept, with the note saying it was turned down, no question",
+    site: "https://www.flint-games.test",
+    refusesSignUps: true,
+    run: async (kit) => {
+      const password = await signUpGenerated(kit, "fay@flint-games.test");
+      await kit.savedWith(password);
+      await kit.s.submit("button[type=submit]");
+      await expect(kit.page.getByRole("alert")).toHaveText(
+        "That email address already has an account.",
+      );
+      await kit.page.waitForTimeout(3000);
+      const wrong: string[] = [];
+      const asked = await kit.prompts();
+      if (asked.length) {
+        wrong.push(`asked: ${asked.join("; ")}`);
+      }
+      const after = await kit.vault();
+      const login = after.find((l) => l.password === password) ?? null;
+      wrong.push(
+        ...newLoginWrong(
+          kit,
+          login,
+          after,
+          { username: "fay@flint-games.test", password, note: "refused" },
+          "after the site turned it down",
+        ),
+      );
+      return wrong;
+    },
+  },
+  {
+    id: "generated-username-after",
+    what: "the suggested password first, then the username typed",
+    expected: "one login, saved at once, that gets the username typed after; then Login saved",
+    site: "https://www.amber-forum.test",
+    run: async (kit) => {
+      await kit.s.open("/save/signup-generated.html", "email");
+      const password = await kit.fillSuggested("#new-password");
+      await kit.savedWith(password);
+      await kit.s.type("#email", "ada@amber-forum.test");
+      await kit.page.keyboard.press("Tab");
+      const typed = await expect
+        .poll(
+          async () => (await kit.vault()).find((l) => l.password === password)?.username ?? null,
+          { timeout: 10_000 },
+        )
+        .toBe("ada@amber-forum.test")
+        .then(() => true, () => false);
+      const wrong = typed ? [] : ["the username typed after it never reached the login"];
+      const early = await kit.vault();
+      wrong.push(
+        ...newLoginWrong(
+          kit,
+          early.find((l) => l.password === password) ?? null,
+          early,
+          { username: "ada@amber-forum.test", password, note: "pending" },
+          "before the form was sent",
+        ),
+      );
+      await kit.s.submit("button[type=submit]");
+      wrong.push(...(await kit.confirmedWithoutQuestion()));
+      const after = await kit.vault();
+      wrong.push(
+        ...newLoginWrong(
+          kit,
+          after.find((l) => l.password === password) ?? null,
+          after,
+          { username: "ada@amber-forum.test", password, note: null },
+          "after the site took it",
+        ),
+      );
+      return wrong;
+    },
+  },
+  {
+    id: "generated-form-rules",
+    what: "a sign-up whose fields say what they take: 12 to 16 characters and one of - ! # $",
+    expected: "the menu's suggested password meets the form's own rules, and is saved at once",
+    site: "https://www.slate-bank.test",
+    run: async (kit) => {
+      await kit.s.open("/save/signup-rules.html", "email");
+      await kit.s.type("#email", "sal@slate-bank.test");
+      const password = await kit.fillSuggested("#new-password");
+      const wrong: string[] = [];
+      if (
+        !/^.{12,16}$/.test(password) ||
+        !/[a-z]/.test(password) ||
+        !/[A-Z]/.test(password) ||
+        !/[0-9]/.test(password) ||
+        !/[-!#$]/.test(password)
+      ) {
+        wrong.push(`suggested "${password}", against the form's rules`);
+      }
+      if ((await kit.savedWith(password)) == null) {
+        wrong.push("nothing saved before the form was sent");
+      }
+      return wrong;
+    },
+  },
+  {
+    id: "change-form-pick-login",
+    what: "a change-password form with the email there: the saved login picked from the email's menu",
+    expected: "the current password filled; the new and confirm boxes empty; the email as it was",
+    site: "https://account.sienna-isp.test",
+    run: async (kit) => {
+      await kit.s.open("/save/change-password-email.html", "email");
+      await kit.page.locator("#email").click();
+      // The field has a value, so its menu opens on ArrowDown, as a person opens it.
+      await kit.page.keyboard.press("ArrowDown");
+      await chooseFirstInlineMenuItem(kit.context, kit.page, "Sienna ISP");
+      await kit.page.waitForTimeout(1000);
+      const wrong: string[] = [];
+      const value = (selector: string) => kit.page.locator(selector).inputValue();
+      if ((await value("#current")) !== "sienna-old-1") {
+        wrong.push(`current password "${await value("#current")}"`);
+      }
+      for (const box of ["#new", "#confirm"]) {
+        if ((await value(box)) !== "") {
+          wrong.push(`${box.slice(1)} box filled with the saved password`);
+        }
+      }
+      if ((await value("#email")) !== "sid@sienna-isp.test") {
+        wrong.push(`email changed to "${await value("#email")}"`);
+      }
+      return wrong;
+    },
+  },
+  {
+    id: "added-by-hand",
+    what: "a login added by hand from the popup on a site, with the editor's generator",
+    expected:
+      "starts with the site's address and name; the generator follows the site's rules; saved as such",
+    site: "https://www.airfrance.com",
+    run: async (kit) => {
+      const wrong: string[] = [];
+      const popup = await openPopup(kit.context, kit.extensionId);
+      await kit.s.open("/save/sign-in.html", "username");
+      // The popup works on the tab in front, so the site's goes in front, and
+      // the popup loads fresh, as when it opens.
+      await kit.page.bringToFront();
+      await popup.reload();
+      // The plus icon's glyph is part of the button's accessible name.
+      await popup.getByRole("button", { name: /^\W*Add$/ }).click();
+      await popup.getByRole("menuitem", { name: /Login/ }).click();
+      const name = popup.getByRole("textbox", { name: /Item name/ });
+      await expect(name).toBeVisible();
+      if ((await name.inputValue()) !== "airfrance.com") {
+        wrong.push(`starts named "${await name.inputValue()}"`);
+      }
+      const website = await popup.getByRole("textbox", { name: "Website (URI)" }).inputValue();
+      if (originOf(website) !== kit.site) {
+        wrong.push(`starts with the website "${website}"`);
+      }
+      await popup.getByRole("textbox", { name: "Username", exact: true }).fill("ana-af");
+      await popup.getByTestId("generate-password-button").click();
+      await popup.getByTestId("select-button").click();
+      const password = await popup.getByRole("textbox", { name: "Password", exact: true }).inputValue();
+      if (!followsAirFranceRules(password)) {
+        wrong.push(`the generator made "${password}", against the site's rules`);
+      }
+      await popup.getByRole("button", { name: "Save", exact: true }).click();
+      const saved = await kit.savedWith(password);
+      if (saved == null) {
+        wrong.push("nothing saved");
+      } else if (!saved.uris.some((uri) => originOf(uri) === kit.site)) {
+        wrong.push(`saved with the websites ${JSON.stringify(saved.uris)}`);
+      }
+      await popup.close();
+      return wrong;
+    },
+  },
+];
+
+/** The checked flows to run, by SAVE_ONLY as well. */
+const checkedToRun = () =>
+  checkedFlows.filter((f) => !process.env.SAVE_ONLY || process.env.SAVE_ONLY.split(",").includes(f.id));
+
+/**
+ * Picks the generated password the menu inside a new-password field
+ * suggests ("Fill generated password"), with the keyboard, and gives what
+ * it filled.
+ */
+async function fillSuggestedPassword(context: BrowserContext, page: Page, selector: string) {
+  const field = page.locator(selector);
+  await field.click();
+  const list = await extensionFrame(page, "menu-list.html");
+  await expect
+    .poll(
+      () =>
+        hasElementDeep(
+          context,
+          list,
+          (n) => n.nodeType === 3 && (n.nodeValue ?? "").includes("Fill generated password"),
+        ),
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+  // ArrowDown moves focus into the menu asynchronously; Enter waits for it.
+  const focusLeftThePage = () => page.evaluate(() => document.activeElement?.tagName !== "INPUT");
+  await expect(async () => {
+    if (!(await focusLeftThePage())) {
+      await page.keyboard.press("ArrowDown");
+    }
+    await expect.poll(focusLeftThePage, { timeout: 1000 }).toBe(true);
+  }).toPass({ timeout: 10_000 });
+  await page.keyboard.press("Enter");
+  await expect(field).not.toHaveValue("");
+  return field.inputValue();
+}
+
+/** Runs one checked flow in a tab of its own. */
+async function runChecked(
+  context: BrowserContext,
+  extensionId: string,
+  flow: CheckedFlow,
+): Promise<Result> {
+  const result: Result = {
+    id: flow.id,
+    what: flow.what,
+    expected: flow.expected,
+    right: false,
+    known: flow.known,
+    prompts: [],
+    detail: "",
+  };
+  const page = await context.newPage();
+  page.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+  let tabId: number | null = null;
+  const names = new Map<string, string>();
+  try {
+    await recordPrompts(context);
+    const before = await vault(context);
+    for (const login of before) {
+      names.set(login.id, login.name);
+    }
+    const prompts = async () =>
+      tabId == null ? [] : (await promptsFor(context, tabId)).map((p) => describePrompt(p, names));
+    const kit: Kit = {
+      context,
+      extensionId,
+      page,
+      s: stepsFor(context, page, flow.site, async () => {
+        tabId ??= await tabIdOf(context, page);
+      }),
+      site: flow.site,
+      before,
+      vault: () => vault(context),
+      savedWith: (password) =>
+        expect
+          .poll(async () => (await vault(context)).some((l) => l.password === password), {
+            timeout: 10_000,
+          })
+          .toBe(true)
+          .then(
+            async () => (await vault(context)).find((l) => l.password === password) ?? null,
+            () => null,
+          ),
+      fillSuggested: (selector) => fillSuggestedPassword(context, page, selector),
+      confirmedWithoutQuestion: async () => {
+        const wrong: string[] = [];
+        const confirmed = await expect
+          .poll(
+            async () => {
+              const bar = page.frames().find((f) => f.url().includes("notification/bar.html"));
+              const text = bar ? await bar.locator("body").innerText().catch(() => "") : "";
+              return text.includes("Login saved");
+            },
+            { timeout: 10_000 },
+          )
+          .toBe(true)
+          .then(() => true, () => false);
+        if (!confirmed) {
+          wrong.push('no "Login saved"');
+        }
+        const asked = await prompts();
+        if (asked.length) {
+          wrong.push(`asked: ${asked.join("; ")}`);
+        }
+        return wrong;
+      },
+      prompts,
+    };
+    const wrong = await flow.run(kit);
+    result.prompts = await prompts();
+    result.right = wrong.length === 0;
+    result.detail = wrong.join("; ");
+  } catch (e) {
+    result.right = false;
+    result.detail = e instanceof Error ? e.message.split("\n")[0] : String(e);
+  } finally {
+    await page.close();
+  }
+  return result;
+}
+
 /** The export the vault starts from: Bitwarden's unencrypted JSON, which the web vault imports. */
 function startingVault(): string {
   return JSON.stringify({
@@ -773,22 +1342,29 @@ async function setUpAccount(context: BrowserContext, user: User) {
 
 /** Each site's password, set at the start of a run, so a run starts with the sites as they were. */
 async function setUpSites(request: APIRequestContext) {
-  for (const flow of flows) {
-    const answer = await request.post(`${fixtureServer}/save/state?site=${hostOf(flow.site)}`, {
-      data: { password: flow.sitePassword ?? null },
+  const sites = [
+    ...flows.map((f) => ({ site: f.site, password: f.sitePassword ?? null, refuse: false })),
+    ...checkedFlows.map((f) => ({ site: f.site, password: null, refuse: f.refusesSignUps === true })),
+  ];
+  for (const { site, password, refuse } of sites) {
+    const answer = await request.post(`${fixtureServer}/save/state?site=${hostOf(site)}`, {
+      data: { password, refuse },
       ignoreHTTPSErrors: true,
     });
     expect(answer.status()).toBe(200);
   }
 }
 
-async function runAll(context: BrowserContext): Promise<Result[]> {
+async function runAll(context: BrowserContext, extensionId: string): Promise<Result[]> {
   // For the flows that paste a code. Without it, pasting falls back to text
   // put in as a paste does (Steps.paste).
   await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
   const results: Result[] = [];
   for (const flow of toRun()) {
     results.push(await run(context, flow));
+  }
+  for (const flow of checkedToRun()) {
+    results.push(await runChecked(context, extensionId, flow));
   }
   return results;
 }
@@ -833,7 +1409,7 @@ async function writeSummary(testInfo: TestInfo, ours: Result[] | null, upstream:
 test.describe.configure({ timeout: 120_000 });
 
 test("the save corpus: what ours saves, and what it doesn't yet", async ({ request }, testInfo) => {
-  test.setTimeout(toRun().length * 60_000 + 180_000);
+  test.setTimeout((toRun().length + checkedToRun().length) * 60_000 + 180_000);
   await setUpSites(request);
   const { context, profile } = await launchWithExtension(hostRules);
   let results: Result[] = [];
@@ -842,7 +1418,7 @@ test("the save corpus: what ours saves, and what it doesn't yet", async ({ reque
     const user = userFor("save-corpus", testInfo.repeatEachIndex);
     await setUpAccount(context, user);
     await logInPopup(await openPopup(context, extensionId), user);
-    results = await runAll(context);
+    results = await runAll(context, extensionId);
   } finally {
     await context.close();
     fs.rmSync(profile, { recursive: true, force: true });
@@ -894,7 +1470,7 @@ async function logInUpstreamPopup(popup: Page, user: User) {
 test("upstream's extension on the same flows, for the scoreboard", async ({ request }, testInfo) => {
   const upstreamBuild = paths.upstreamExtension;
   test.skip(!upstreamBuild, "no upstream build to compare with (KK_UPSTREAM_EXTENSION)");
-  test.setTimeout(toRun().length * 60_000 + 180_000);
+  test.setTimeout((toRun().length + checkedToRun().length) * 60_000 + 180_000);
   const version: string = JSON.parse(fs.readFileSync(path.join(upstreamBuild!, "manifest.json"), "utf8")).version;
   const tag = process.env.KK_UPSTREAM_TAG ?? null;
 
@@ -906,7 +1482,7 @@ test("upstream's extension on the same flows, for the scoreboard", async ({ requ
     const user = userFor("save-corpus-upstream", testInfo.repeatEachIndex);
     await setUpAccount(context, user);
     await logInUpstreamPopup(await openPopup(context, extensionId), user);
-    results = (await runAll(context)).map((r) => ({ ...r, known: undefined }));
+    results = (await runAll(context, extensionId)).map((r) => ({ ...r, known: undefined }));
   } finally {
     await context.close();
     fs.rmSync(profile, { recursive: true, force: true });

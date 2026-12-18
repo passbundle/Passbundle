@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Notes</title>
+  </head>
+  <body>
+    <!-- A single-page app's sign-up: no form element, a plain button, a
+         fetch to the site's API, and no new page. -->
+    <main id="app">
+      <h1>Create your account</h1>
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="email" />
+      <label for="new-password">Password</label>
+      <input id="new-password" type="password" autocomplete="new-password" />
+      <label for="confirm-password">Confirm password</label>
+      <input id="confirm-password" type="password" autocomplete="new-password" />
+      <button type="button" id="join">Create account</button>
+    </main>
+    <script>
+      document.getElementById("join").addEventListener("click", async () => {
+        const answer = await fetch("/save/api/sign-up", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            email: document.getElementById("email").value,
+            password: document.getElementById("new-password").value,
+          }),
+        });
+        if (answer.ok) {
+          document.getElementById("app").innerHTML = "<h1>Welcome</h1><p>Your account is ready.</p>";
+        }
+      });
+    </script>
+  </body>
+</html>
