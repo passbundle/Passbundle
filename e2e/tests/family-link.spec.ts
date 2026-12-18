@@ -234,8 +234,9 @@ test("on a server that doesn't enforce plans, a family made with New organizatio
   await ada.page.goto(link);
   await expect(ada.page.getByTestId("family-join-invited")).toHaveText(`self-family-owner invited you to join ${family}.`);
   await ada.page.getByTestId("family-join-button").click();
+  // Her account's phrase, over its quantum-safe key: eight words.
   const phrase = ada.page.getByTestId("family-join-phrase");
-  await expect(phrase).toHaveText(fingerprintPhrase);
+  await expect(phrase).toHaveText(hybridFingerprintPhrase);
   const adaPhrase = (await phrase.textContent())!;
   await expect(ada.page.getByTestId("family-join-done")).toContainText("An owner or admin lets you in.");
 
