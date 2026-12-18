@@ -2174,6 +2174,25 @@ A messy Chrome profile on a Mac, for the owner's own test.
 
 Nothing ever looks through a personal account for company logins and reports it. Someone who leaves with a password they could see is covered by the offboarding list of passwords to change ("Access and offboarding").
 
+### One shared login from members' copies (D57.8)
+
+Moving a company from Chrome's password manager to PassBundle finds that everyone had saved their own copy of some account (the finance software, say). Owners and admins already see members' own folders (D57.2), so an owner's or admin's web vault finds the same login saved by several members and suggests one shared login in its place. Nothing changes until an admin approves each suggestion. The owner's request, December 17, 2026; wave 3, after wave 1.
+
+- **Who finds them:** the owner's or admin's own web vault, in the admin console, from items it already decrypts. Never the server, which can't read a website or a username, and never a member's apps. Custom roles and an MSP's technicians without access to every item don't get it.
+- **What counts as copies:** logins in two or more members' own folders with the same site (the host, without a leading "www.") and the same username (trimmed, lower case). A login for that site and username already in a shared folder is shown with them, as the one to keep.
+- **Where:** Reports, "Same login, saved by several people": one row per suggestion, with the site, the username, how many copies, and whose, newest first. Nothing is suggested twice once an admin chooses "Not these" (kept in the organization's settings document, ids only).
+- **Approving one** opens the suggestion: the copies side by side, each with its person, when its password last changed, and its websites. The admin chooses:
+  - **The password.** When the copies agree, it's that one. When they don't, they're shown side by side (masked, each with Show) and the admin picks one, or picks one and marks the shared login "Needs a new password" (its state in "Assisted password change"), which says so to everyone who gets it.
+  - **The websites.** Only websites every copy has are kept. A website only some copies have is listed as a difference, "Only in <name>'s copy", unchecked, and is kept only if the admin checks it: a member could have planted a look-alike address in their copy, and a merge never adds one silently.
+  - **The rest:** notes, custom fields, and a one-time code come from the copy whose password was picked; any that differ in another copy are listed as differences, unchecked.
+  - **The folder:** a shared folder the admin picks, or a new one they name.
+  - **Who gets it:** the people who had a copy, Can edit, and nobody else unless the admin adds them. Nobody gets access they didn't have.
+- **Saving, in order:** the shared login is the picked copy itself, edited to what was approved and moved into the folder, with the people's access set, so its item history stays with it. Only after that's saved do the other copies go to the trash, each with its own history, where their people can restore them for 30 days. If any step fails, the copies are left as they were and the suggestion stays.
+- **Logged, every time:** an event in the organization's log for each merge, with the kept item's id and each copy's id ("Merged item <id> into shared item <id>", event 1691), sent by the admin's web vault once the copies are in the trash (`POST /api/keykeeper/organizations/<org>/merges`, owners and admins only; the server checks every id is an item of the organization, the copies are in the trash, and the kept one isn't).
+- **Members are told:** each member whose copy was merged sees "Your login for <site> is now shared in <organization>, in <folder>." once in their apps and the extension, the next time they unlock (the server keeps the item's id for them, nothing else, and their own app opens its name), and gets an email that says a login they saved in <organization> is now shared with the people who use it, without naming it.
+- **What it protects against:** a member planting a look-alike website (only common websites kept), a member's stale or wrong password becoming everyone's (shown side by side, the admin picks), someone gaining a login they didn't have (only the people with a copy, unless the admin adds more), a lost login (copies trashed only after the shared one is saved, history kept), and a silent change (an event for every merge, and each member told).
+- **Tests:** jest for finding copies (same site and username across members' own folders; "www." and case; a shared folder's login shown as the one to keep; nothing for one copy; "Not these" remembered), the password choice (side by side, the pick, "Needs a new password"), websites (only common ones kept; one copy's extra address shown unchecked and never kept unless checked), who gets it (only the people with a copy by default; nobody added without the admin), and the order (nothing trashed when the save fails; copies trashed only after it); server unit and API tests for the merge event route (owners and admins only, every id in the organization, copies in the trash and the kept one not, the event per copy, the members' notices, and the permission matrix); an end-to-end test where three members import the same finance login, one with an old password and one with an extra look-alike website, and an admin merges them into one shared login that only those three get, with the look-alike left out, two copies in the trash, the event in the log, and each member told.
+
 ### A personal account as a perk (D57.3)
 
 While someone is a member of a paying Business organization or MSP client, their personal account gets Premium; when they leave, it drops to Free and nothing else changes. The company never learns which personal account is theirs. Built on the perk codes ("Plans and billing"), after they merge: wave 2.
@@ -2191,7 +2210,7 @@ While someone is a member of a paying Business organization or MSP client, their
 
 ### Status
 
-Wave 1 (D57.1, D57.2, D57.4, D57.5, D57.6) building in the `work-and-personal` branches; D57.3 after the perk codes merge.
+Wave 1 (D57.1, D57.2, D57.4, D57.5, D57.6, work sites, and fixing a sort) building in the `work-and-personal` branches; wave 2, D57.3, after the perk codes merge; wave 3, D57.8, after wave 1.
 
 ## Attachments in the apps
 
