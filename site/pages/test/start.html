@@ -1,0 +1,112 @@
+<!--
+index: no
+title: PassBundle in 10 minutes
+description: Eight steps on the test pages with the PassBundle browser extension: save a login, fill it, a two-step code, a new password, a change, and deleting it.
+-->
+<p class="test-notice">A test page. Nothing you type is sent anywhere. Use made-up details.</p>
+<h1>PassBundle in 10 minutes</h1>
+<p class="lead">Eight steps on our test pages, with the PassBundle browser extension. Each step says what to click and what you should see. Open the page a step names, do it there, then come back here.</p>
+<p>On a projector, sign in to a throwaway PassBundle account, not your own.</p>
+
+<div class="test-path">
+  <section class="test-step" id="step-1" aria-labelledby="step-1-title">
+    <p class="test-step-count">Step 1 of 8</p>
+    <h2 id="step-1-title">Check that PassBundle is there and unlocked</h2>
+    <ol>
+      <li>Look for PassBundle's icon, a white lock on a green tile, in your browser's toolbar. If it isn't there, click the puzzle piece (Extensions) and pin PassBundle.</li>
+      <li>Click the icon.</li>
+    </ol>
+    <p class="test-see"><strong>You should see</strong> your items. If PassBundle asks for your master password, type it and click Unlock. If it asks you to sign in, sign in first.</p>
+    <p class="test-step-nav"><a class="button primary" href="#step-2">Next: make a practice login</a></p>
+  </section>
+
+  <section class="test-step" id="step-2" aria-labelledby="step-2-title">
+    <p class="test-step-count">Step 2 of 8</p>
+    <h2 id="step-2-title">Make a practice login</h2>
+    <ol>
+      <li>Open the <a href="/test/sign-up/">sign-up test page</a>.</li>
+      <li>Type these made-up details:
+        <dl class="test-details">
+          <dt>Email</dt>
+          <dd>practice@example.com</dd>
+          <dt>Password</dt>
+          <dd>Practice-password-1</dd>
+          <dt>Confirm password</dt>
+          <dd>Practice-password-1</dd>
+        </dl>
+      </li>
+      <li>Click Create account.</li>
+    </ol>
+    <p class="test-see"><strong>You should see</strong> "Account created (nothing was sent)", and PassBundle asking to save the login. Click Save. It says "Login saved".</p>
+    <p class="test-step-nav"><a class="button" href="#step-1">Back</a> <a class="button primary" href="#step-3">Next: sign in with it</a></p>
+  </section>
+
+  <section class="test-step" id="step-3" aria-labelledby="step-3-title">
+    <p class="test-step-count">Step 3 of 8</p>
+    <h2 id="step-3-title">Sign in with it</h2>
+    <ol>
+      <li>Open the <a href="/test/sign-in/">sign-in test page</a>.</li>
+      <li>Click in the Email box. PassBundle's menu opens under it, with your practice login: passbundle.com, practice@example.com.</li>
+      <li>Click the practice login.</li>
+      <li>Click Sign in.</li>
+    </ol>
+    <p class="test-see"><strong>You should see</strong> the email and the password filled in when you click the login, then "Signed in (nothing was sent)". PassBundle doesn't ask to save anything, since nothing changed.</p>
+    <p class="test-step-nav"><a class="button" href="#step-2">Back</a> <a class="button primary" href="#step-4">Next: a two-step code</a></p>
+  </section>
+
+  <section class="test-step" id="step-4" aria-labelledby="step-4-title">
+    <p class="test-step-count">Step 4 of 8</p>
+    <h2 id="step-4-title">A two-step code</h2>
+    <ol>
+      <li>Open the <a href="/test/two-step-code/">two-step code test page</a>, and sign in with the practice login from the menu, as in step 3.</li>
+      <li>The page asks for a verification code. Click in the code box.</li>
+      <li>Type 123456 and click Verify.</li>
+    </ol>
+    <p class="test-see"><strong>You should see</strong> that PassBundle doesn't offer your practice password in the code box. A code box only ever gets a login's one-time code, from a login with an authenticator key, and the practice login has none. Then "Signed in (nothing was sent)", and no offer to save the code as a password.</p>
+    <p class="test-step-nav"><a class="button" href="#step-3">Back</a> <a class="button primary" href="#step-5">Next: let PassBundle make a password</a></p>
+  </section>
+
+  <section class="test-step" id="step-5" aria-labelledby="step-5-title">
+    <p class="test-step-count">Step 5 of 8</p>
+    <h2 id="step-5-title">Let PassBundle make a password</h2>
+    <ol>
+      <li>Open the <a href="/test/sign-up/">sign-up test page</a> again.</li>
+      <li>Click in the Password box. PassBundle's menu offers a new password: click Fill generated password.</li>
+    </ol>
+    <p class="test-see"><strong>You should see</strong> the same long, random password in Password and Confirm password, and every rule under the Password box ticked. You don't need to click Create account.</p>
+    <p class="test-step-nav"><a class="button" href="#step-4">Back</a> <a class="button primary" href="#step-6">Next: change the practice password</a></p>
+  </section>
+
+  <section class="test-step" id="step-6" aria-labelledby="step-6-title">
+    <p class="test-step-count">Step 6 of 8</p>
+    <h2 id="step-6-title">Change the practice password</h2>
+    <ol>
+      <li>Open the <a href="/test/change-password/">change-password test page</a>.</li>
+      <li>Type practice@example.com in Email.</li>
+      <li>Click in the Current password box, and click the practice login in PassBundle's menu. It fills the current password.</li>
+      <li>Type Practice-password-2 in New password and in Confirm new password.</li>
+      <li>Click Change password.</li>
+    </ol>
+    <p class="test-see"><strong>You should see</strong> "Password changed (nothing was sent)", and PassBundle asking to update the practice login. Click Update. It says "Login updated". Click PassBundle's icon: there's still one practice login, with the new password.</p>
+    <p class="test-step-nav"><a class="button" href="#step-5">Back</a> <a class="button primary" href="#step-7">Next: work and personal passwords</a></p>
+  </section>
+
+  <section class="test-step" id="step-7" aria-labelledby="step-7-title">
+    <p class="test-step-count">Step 7 of 8</p>
+    <h2 id="step-7-title">Work passwords and personal passwords</h2>
+    <p>Your work account belongs to the company. It stays with the company when you leave, and the company's admins can reset its master password. Keep personal passwords, like your bank and your own email, in a personal PassBundle account that only you can see.</p>
+    <p class="test-step-nav"><a class="button" href="#step-6">Back</a> <a class="button primary" href="#step-8">Next: delete the practice login</a></p>
+  </section>
+
+  <section class="test-step" id="step-8" aria-labelledby="step-8-title">
+    <p class="test-step-count">Step 8 of 8</p>
+    <h2 id="step-8-title">Delete the practice login</h2>
+    <ol>
+      <li>Click PassBundle's icon in the toolbar, and click the practice login (passbundle.com) to open it.</li>
+      <li>At the bottom right, click the trash can (Delete).</li>
+      <li>Click Yes.</li>
+    </ol>
+    <p class="test-see"><strong>You should see</strong> "Item sent to trash", and the practice login gone from your items. It waits in the trash, where you can restore it or delete it for good.</p>
+    <p class="test-step-nav"><a class="button" href="#step-7">Back</a> <a class="button primary" href="/test/">The other test pages</a></p>
+  </section>
+</div>

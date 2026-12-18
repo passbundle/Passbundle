@@ -1,0 +1,29 @@
+<!--
+index: no
+title: Test page: sign-in, then a two-step code
+description: A sign-in, then a page asking for a two-step code, for watching the PassBundle extension fill the code, never the password. Nothing is sent.
+script: test-pages
+-->
+<p class="test-notice">A test page. Nothing you type is sent anywhere. Use made-up details.</p>
+<h1>Sign-in, then a two-step code</h1>
+<p class="lead">Watch for: the code box gets your login's one-time code, never its password, and PassBundle never offers to save the code.</p>
+<form class="test-form" id="sign-in-form" data-then="code-form" aria-labelledby="form-title">
+  <h2 id="form-title">Sign in to the test site</h2>
+  <label for="email">Email</label>
+  <input id="email" name="email" type="email" autocomplete="username" required>
+  <label for="password">Password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required>
+  <button class="button primary" type="submit" disabled>Sign in</button>
+</form>
+<form class="test-form" id="code-form" data-done="Signed in (nothing was sent)" aria-labelledby="code-title" hidden>
+  <h2 id="code-title">Two-step verification</h2>
+  <p>Signing in as <span data-echo="email"></span>. Enter the 6-digit code from your authenticator app.</p>
+  <label for="code">Verification code</label>
+  <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+  <button class="button primary" type="submit" disabled>Verify</button>
+</form>
+<div class="test-done" id="test-done" role="status" tabindex="-1" hidden>
+  <p id="test-done-text"></p>
+  <button class="button" type="button" data-restart>Start over</button>
+</div>
+<p class="test-more"><a href="/test/">All test pages</a></p>

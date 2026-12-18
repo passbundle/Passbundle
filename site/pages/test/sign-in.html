@@ -1,0 +1,22 @@
+<!--
+index: no
+title: Test page: a plain sign-in
+description: A plain sign-in form for watching the PassBundle extension fill an email and a password. Nothing you type is sent anywhere.
+script: test-pages
+-->
+<p class="test-notice">A test page. Nothing you type is sent anywhere. Use made-up details.</p>
+<h1>A plain sign-in</h1>
+<p class="lead">Watch for: picking your login in PassBundle's menu, in the Email box, fills the email and the password.</p>
+<form class="test-form" data-done="Signed in (nothing was sent)" aria-labelledby="form-title">
+  <h2 id="form-title">Sign in to the test site</h2>
+  <label for="email">Email</label>
+  <input id="email" name="email" type="email" autocomplete="username" required>
+  <label for="password">Password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required>
+  <button class="button primary" type="submit" disabled>Sign in</button>
+</form>
+<div class="test-done" id="test-done" role="status" tabindex="-1" hidden>
+  <p id="test-done-text"></p>
+  <button class="button" type="button" data-restart>Start over</button>
+</div>
+<p class="test-more"><a href="/test/">All test pages</a></p>

@@ -171,6 +171,10 @@ export const siteRulesChangedServerPort = process.env.KK_SITE_RULES_CHANGED_SERV
 export const ownCompanyServerPort = process.env.KK_OWN_COMPANY_SERVER_PORT ?? "8200";
 export const ownCompanyOffServerPort = process.env.KK_OWN_COMPANY_OFF_SERVER_PORT ?? "8201";
 export const ownCompanyUiServerPort = process.env.KK_OWN_COMPANY_UI_SERVER_PORT ?? "8202";
+// The website's test pages (tests/test-pages.spec.ts): the built site, served
+// as Cloudflare serves it (tests/support/site-server.ts), which the browser
+// there reaches as passbundle.com and as the test pages' other site.
+export const testPagesPort = process.env.KK_TEST_PAGES_PORT ?? "8230";
 // Tier 2 in Google Chrome (chrome/, playwright.chrome.config.ts): the site
 // with passkeys whose checks we didn't write (chrome/relying-party.mjs),
 // which Chrome reaches as www.harbor-books.test over HTTPS.

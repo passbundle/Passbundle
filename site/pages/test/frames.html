@@ -1,0 +1,21 @@
+<!--
+index: no
+title: Test page: sign-in forms in frames
+description: The same sign-in form in a frame from this site and in one from another site, for watching where the PassBundle extension fills. Nothing is sent.
+script: test-pages
+-->
+<p class="test-notice">A test page. Nothing you type is sent anywhere. Use made-up details.</p>
+<h1>Sign-in forms in frames</h1>
+<p class="lead">Watch for: PassBundle fills your login in the first frame, which is from this site, but in the second, the same form from another site, it fills nothing without warning you first.</p>
+<div class="test-frames">
+  <figure>
+    <iframe id="this-site" src="/test/framed-sign-in/" title="Sign-in form from this site"></iframe>
+    <figcaption>From this site.</figcaption>
+  </figure>
+  <figure>
+    <iframe id="other-site" src="{{testPages.otherSite}}/test/framed-sign-in/" title="The same sign-in form from another site"></iframe>
+    <figcaption>The same form, from another site.</figcaption>
+  </figure>
+</div>
+<p class="note" data-same-site hidden>At this address, the second frame is from the same site as this page, so PassBundle treats it like the first. Open this page at passbundle.com to see the difference.</p>
+<p class="test-more"><a href="/test/">All test pages</a></p>

@@ -1,0 +1,27 @@
+<!--
+index: no
+title: Test page: a sign-in that loads late
+description: A sign-in form drawn a moment after the page loads, as single-page apps do, for watching the PassBundle extension fill it. Nothing is sent.
+script: test-pages
+-->
+<p class="test-notice">A test page. Nothing you type is sent anywhere. Use made-up details.</p>
+<h1>A sign-in that loads late</h1>
+<p class="lead">Watch for: the form appears a moment after the page does, and PassBundle's menu still opens in it and fills it.</p>
+<div class="test-loading" data-late="late-form" data-delay="1500">
+  <p>Loading the sign-in form…</p>
+</div>
+<template id="late-form">
+  <form class="test-form" data-done="Signed in (nothing was sent)" aria-labelledby="form-title">
+    <h2 id="form-title">Sign in to the test site</h2>
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" autocomplete="username" required>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button class="button primary" type="submit" disabled>Sign in</button>
+  </form>
+</template>
+<div class="test-done" id="test-done" role="status" tabindex="-1" hidden>
+  <p id="test-done-text"></p>
+  <button class="button" type="button" data-restart>Start over</button>
+</div>
+<p class="test-more"><a href="/test/">All test pages</a></p>

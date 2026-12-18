@@ -5571,6 +5571,290 @@ main.doc > .paper {
 }
 
 /* ======================================================================
+   Test pages (pages/test/): plain forms for watching the extension work,
+   in the site's own look. They mustn't look like any company's sign-in:
+   no logos, just the site's fields and buttons on a tinted panel.
+   ====================================================================== */
+.test-notice {
+  margin: 0 0 24px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--info);
+  color: var(--info-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.paper .test-notice {
+  margin-top: 0;
+}
+
+.test-form,
+.test-done {
+  max-width: 440px;
+  margin-top: 28px;
+  padding: 24px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--inset);
+}
+
+.paper .test-form h1,
+.paper .test-form h2,
+.test-form h1,
+.test-form h2 {
+  margin: 0 0 4px;
+  padding: 0;
+  border: 0;
+  font-size: 20px;
+}
+
+.test-form label {
+  display: block;
+  margin-top: 14px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--label);
+}
+
+.test-form input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 0 12px;
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+  background: var(--field);
+  color: var(--text);
+  box-shadow: var(--field-shadow);
+  font: inherit;
+}
+
+.test-form .button {
+  margin-top: 20px;
+}
+
+.test-form p,
+.paper .test-form p {
+  margin: 8px 0 0;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.test-form button:disabled {
+  opacity: 0.6;
+}
+
+/* A password's rules, each ticked as it's met. */
+.test-rules,
+.paper .test-rules {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  font-size: 15px;
+  color: var(--label);
+}
+
+.paper .test-rules li + li {
+  margin-top: 2px;
+}
+
+.test-rules li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.test-rules li::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--muted);
+}
+
+.test-rules li[data-met="yes"]::before {
+  border-color: var(--brand);
+  background: var(--brand);
+}
+
+.test-done {
+  background: var(--brand-tint);
+  border-color: transparent;
+}
+
+.test-done p,
+.paper .test-done p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.test-done .button {
+  margin-top: 16px;
+}
+
+.test-done:focus {
+  outline: none;
+}
+
+/* Two frames side by side, each with what it is under it. */
+.test-frames {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  margin: 28px 0 0;
+}
+
+.test-frames figure {
+  margin: 0;
+}
+
+.test-frames iframe {
+  display: block;
+  width: 100%;
+  height: 480px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--ground);
+}
+
+.test-frames figcaption {
+  margin-top: 8px;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+/* A page made to go in a frame: the form alone. */
+main.frame {
+  padding: 16px;
+}
+
+main.frame > .paper {
+  max-width: none;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+
+main.frame .test-notice {
+  margin-bottom: 0;
+  font-size: 14px;
+}
+
+main.frame .test-form {
+  margin-top: 12px;
+}
+
+/* The list of test pages, and the made-up details to use on them. */
+.test-list,
+.paper .test-list {
+  list-style: none;
+  padding: 0;
+}
+
+.test-list li {
+  display: grid;
+  gap: 2px;
+  padding: 12px 0;
+  border-top: 1px solid var(--divider);
+}
+
+.paper .test-list li + li {
+  margin-top: 0;
+}
+
+.test-list a {
+  font-weight: 650;
+}
+
+.test-list span {
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.test-details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 20px;
+  margin: 14px 0 0;
+}
+
+.test-details dt {
+  color: var(--muted);
+}
+
+.test-details dd {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 15px;
+}
+
+.test-more {
+  margin-top: 36px;
+}
+
+/* PassBundle in 10 minutes: one step at a time, Next and Back as links to
+   each step's address. Without :has(), every step shows, one under
+   another. */
+.test-step {
+  margin-top: 28px;
+  padding-top: 8px;
+}
+
+.paper .test-step h2 {
+  margin-top: 4px;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.test-step-count,
+.paper .test-step-count {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--brand-strong);
+}
+
+.test-step .test-details {
+  margin-top: 16px;
+}
+
+.test-see,
+.paper .test-see {
+  margin-top: 16px;
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: var(--brand-tint);
+}
+
+.test-step-nav,
+.paper .test-step-nav {
+  margin-top: 24px;
+}
+
+@supports selector(:has(*)) {
+  .test-path:has(.test-step:target) .test-step:not(:target),
+  .test-path:not(:has(.test-step:target)) .test-step:not(:first-child) {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .test-frames {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .test-form,
+  .test-done {
+    padding: 18px;
+  }
+}
+
+/* ======================================================================
    Motion. Small and quick, only transform and opacity, and none at all
    for people who ask their device for less motion. Browsers without view
    transitions or scroll-driven animations just skip them.
