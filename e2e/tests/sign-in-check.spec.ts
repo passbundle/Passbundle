@@ -1,8 +1,9 @@
 // "Check sign-in" (DESIGN.md, "Assisted password change", "Check sign-in"):
 // in a login's view in the extension, it signs in to the item's own site
 // with the saved username and password and says whether it worked, changing
-// nothing but the record on the item. After "didn't work", it won't check
-// again until the password changes. Only local test sites
+// nothing on the site or in the item: the date and the result are kept for
+// the account. After "didn't work", it won't check again until the password
+// changes. Only local test sites
 // (change-password-site.mjs), never a real one.
 import type { APIRequestContext, BrowserContext, Page } from "@playwright/test";
 
@@ -35,6 +36,19 @@ async function checkStatus(context: BrowserContext, cipherId: string) {
     (id) => (self as any).bitwardenMain.keykeeperSignInCheck.status(id),
     cipherId,
   ) as Promise<{ result?: string; running: boolean } | null>;
+}
+
+/** The item's revision date, as the extension's background has it: a check never changes it. */
+async function revisionOf(context: BrowserContext, id: string): Promise<string> {
+  return context.serviceWorkers()[0].evaluate(async (id) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const main = (self as any).bitwardenMain;
+    const userId = await new Promise<string>((resolve) =>
+      main.accountService.activeAccount$.subscribe((a: { id: string }) => resolve(a.id)),
+    );
+    const ciphers: { id: string; revisionDate: Date }[] = await main.cipherService.getAllDecrypted(userId);
+    return new Date(ciphers.find((c) => c.id === id)!.revisionDate).toISOString();
+  }, id);
 }
 
 /** Presses a button on the extension's page that opens a tab (the page may close itself as it does). */
@@ -89,7 +103,8 @@ test("Check sign-in says the saved password works, or that it didn't, and then w
   const popup = await openPopup(context, extensionId);
   await logInPopup(popup, { email: person.email, password: person.password, name: "sic-person" });
 
-  // Works: it signs in, sees Sign out, and the item says so.
+  // Works: it signs in, sees Sign out, and the item's view says so.
+  const revision = await revisionOf(context, ids.good);
   let view = await itemPage(context, extensionId, ids.good, "Good login");
   const goodTab = await pressOpening(context, view, "keykeeper-check-sign-in");
   await expect(goodTab).toHaveURL(`https://${hosts.good}/cp/login`);
@@ -102,6 +117,8 @@ test("Check sign-in says the saved password works, or that it didn't, and then w
   expect(good.password).toBe(OLD);
   expect(good.posts).toHaveLength(0);
   expect(good.signIns).toEqual([expect.objectContaining({ ok: true })]);
+  // Nor in the item: it was never saved.
+  expect(await revisionOf(context, ids.good)).toBe(revision);
   view = await itemPage(context, extensionId, ids.good, "Good login");
   await expect(view.getByTestId("keykeeper-sign-in-check-last")).toContainText("Signed in fine on");
   // Not again within the hour.
