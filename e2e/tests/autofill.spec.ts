@@ -5,6 +5,7 @@ import type { BrowserContext, Page } from "@playwright/test";
 
 import { brand } from "../paths.mjs";
 
+import { totp } from "./api/support";
 import {
   createAccount,
   expect,
@@ -19,6 +20,7 @@ import {
   codeFieldId,
   extensionFrame,
   hasElementDeep,
+  type DeepNode,
   hasNotificationBar,
   chooseFirstInlineMenuItem,
   offeredPassword,
@@ -285,5 +287,259 @@ test("never offers the code from a passwordless sign-in as a password, but saves
     await pin.close();
     if (prompted) return;
     if (attempt === 3) throw new Error("No save prompt for a sign-in with a PIN in three tries.");
+  }
+});
+
+// The menu on a one-time code box (DESIGN.md, "One-time codes never become
+// passwords"). A person on a two-step page sees the menu pop up on the code
+// box and picks their login from it. That fills the login's current
+// one-time code there when it has an authenticator key, and nothing at all
+// when it hasn't: never the password or the username, in the code box or in
+// any other field, so a password typed beside the box stays as it was. The
+// keyboard shortcut and the right-click menu's Autofill, with the code box
+// focused, do the same. Each page here is tried every way, with a login
+// that has a key (on example.test) and one that hasn't (on elsewhere.test,
+// another site, so each page offers only one of them).
+const withKey = {
+  name: "Code login",
+  username: "alice-code",
+  password: "not-a-real-password-code",
+  uri: "https://login.example.test",
+  totp: "JBSWY3DPEHPK3PXP",
+};
+const withoutKey = {
+  name: "Plain login",
+  username: "alice-plain",
+  password: "not-a-real-password-plain",
+  uri: "https://login.elsewhere.test",
+};
+type CodeBoxLogin = typeof withKey | typeof withoutKey;
+
+type CodePage = {
+  file: string;
+  /** The code box. */
+  box: string;
+  /** What the person typed before they got to the code box, field by field. */
+  typed?: Record<string, string>;
+};
+
+const codePages: CodePage[] = [
+  { file: "otp-tagged.html", box: "#code" },
+  { file: "otp-masked.html", box: "#otp" },
+  { file: "otp-bare.html", box: "#f1" },
+  // Comes with a typed username and password.
+  { file: "password-and-code.html", box: "#code" },
+  {
+    file: "password-and-masked-code.html",
+    box: "#verification",
+    typed: { "#username": "typed-username", "#password": "typed-password-2" },
+  },
+];
+
+type Way = "the menu" | "the keyboard shortcut" | "the right-click menu";
+
+/** Every field on the page by its id, and what it holds. */
+const fieldValues = (page: Page): Promise<Record<string, string>> =>
+  page.$$eval("input", (inputs) =>
+    Object.fromEntries(inputs.map((input) => [`#${input.id}`, (input as HTMLInputElement).value])),
+  );
+
+/** A value in words, for a failure's message. */
+function said(value: string, login: CodeBoxLogin) {
+  if (value === "") return "nothing";
+  if (value === login.password) return "the password";
+  if (value === login.username) return "the username";
+  return `"${value}"`;
+}
+
+const isTotpCode = (n: DeepNode) => {
+  const attrs = n.attributes ?? [];
+  const i = attrs.indexOf("data-testid");
+  return i >= 0 && attrs[i + 1] === "totp-code";
+};
+
+/**
+ * Picks the first thing the menu inside the focused field offers, the login
+ * or its code, with the keyboard. False when it offers neither.
+ */
+async function pickFirstFromMenu(context: BrowserContext, page: Page, itemName: string) {
+  const offered = await expect
+    .poll(
+      async () => {
+        const list = page.frames().find((f) => f.url().endsWith("menu-list.html"));
+        if (!list) return false;
+        try {
+          return await hasElementDeep(
+            context,
+            list,
+            (n) => (n.nodeType === 3 && (n.nodeValue ?? "").includes(itemName)) || isTotpCode(n),
+          );
+        } catch {
+          return false;
+        }
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true)
+    .then(() => true)
+    .catch(() => false);
+  if (!offered) return false;
+  const focusLeftThePage = () => page.evaluate(() => document.activeElement?.tagName !== "INPUT");
+  await expect(async () => {
+    if (!(await focusLeftThePage())) {
+      await page.keyboard.press("ArrowDown");
+    }
+    await expect.poll(focusLeftThePage, { timeout: 1000 }).toBe(true);
+  }).toPass({ timeout: 10_000 });
+  await page.keyboard.press("Enter");
+  return true;
+}
+
+/** What the extension's keyboard shortcut for filling a login runs (commands.background.ts). Chrome's own shortcut can't be pressed from a test. */
+async function runFillShortcut(context: BrowserContext) {
+  await context.serviceWorkers()[0].evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (self as any).bitwardenMain.commandsBackground.processCommand("autofill_login");
+  });
+}
+
+/**
+ * What the right-click menu's Autofill item for a login runs, for the field
+ * last right-clicked in the page. Chrome's own menu can't be driven from a
+ * test (fill-picker.spec.ts).
+ */
+async function runRightClickAutofill(context: BrowserContext, page: Page, itemName: string) {
+  await context.serviceWorkers()[0].evaluate(
+    async ({ url, itemName }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const main = (self as any).bitwardenMain;
+      const userId = await new Promise<string>((resolve) =>
+        main.accountService.activeAccount$.subscribe((a: { id: string }) => resolve(a.id)),
+      );
+      const ciphers: { id: string; name: string }[] = await main.cipherService.getAllDecrypted(userId);
+      const cipher = ciphers.find((c) => c.name === itemName)!;
+      const tab = (await chrome.tabs.query({})).find((t) => t.url === url)!;
+      await main.contextMenusBackground.contextMenuClickedHandler.run(
+        { menuItemId: `autofill_${cipher.id}`, parentMenuItemId: "autofill", frameId: 0, editable: true, pageUrl: url },
+        tab,
+      );
+    },
+    { url: page.url(), itemName },
+  );
+}
+
+/** Picks the login one way with the code box focused, and says what went wrong, if anything. */
+async function pickOnCodeBox(context: BrowserContext, codePage: CodePage, login: CodeBoxLogin, way: Way) {
+  const where = `${way}, ${login === withKey ? "with" : "without"} a key`;
+  const page = await context.newPage();
+  try {
+    await page.goto(`${login.uri}/${codePage.file}`);
+    await waitForExtensionScan(context, page, codePage.box.slice(1));
+    for (const [field, value] of Object.entries(codePage.typed ?? {})) {
+      await page.locator(field).fill(value);
+    }
+    const before = await fieldValues(page);
+    await page.bringToFront();
+    const box = page.locator(codePage.box);
+    const startedAt = Date.now();
+    if (way === "the menu") {
+      await box.click();
+      if (!(await pickFirstFromMenu(context, page, login.name))) {
+        return [`${where}: the menu in the code box offered nothing to pick`];
+      }
+    } else if (way === "the keyboard shortcut") {
+      await box.click();
+      // Closes the menu inside the box; the cursor stays there.
+      await page.keyboard.press("Escape");
+      await runFillShortcut(context);
+    } else {
+      await box.click({ button: "right" });
+      await page.keyboard.press("Escape");
+      await runRightClickAutofill(context, page, login.name);
+    }
+    // Whatever the fill does has happened by now.
+    await page.waitForTimeout(3000);
+    const after = await fieldValues(page);
+
+    const misses: string[] = [];
+    const inBox = after[codePage.box];
+    if ("totp" in login) {
+      // The code of the 30 seconds the pick started in, or of the next.
+      const codes = [startedAt, Date.now()].map((at) => totp(login.totp, at));
+      if (!codes.includes(inBox)) {
+        misses.push(`${where}: the code box has ${said(inBox, login)}, wanted the login's one-time code`);
+      }
+    } else if (inBox !== "") {
+      misses.push(`${where}: the code box has ${said(inBox, login)}, wanted nothing`);
+    }
+    for (const [field, value] of Object.entries(after)) {
+      if (field !== codePage.box && value !== before[field]) {
+        misses.push(`${where}: ${field} had ${said(before[field], login)} and now has ${said(value, login)}`);
+      }
+    }
+    return misses;
+  } finally {
+    await page.close();
+  }
+}
+
+for (const codePage of codePages) {
+  test(`picking a login on a code box fills only its one-time code there, from the menu, the shortcut, and the right-click menu (${codePage.file})`, async ({
+    context,
+    extensionId,
+  }, testInfo) => {
+    test.setTimeout(300_000);
+    const user = userFor(`code-box-${codePage.file.replace(".html", "")}`, testInfo.repeatEachIndex);
+    const web = await createAccount(context, user);
+    await addLogin(web, withKey);
+    await addLogin(web, withoutKey);
+    await web.close();
+    await logInPopup(await openPopup(context, extensionId), user);
+
+    const misses: string[] = [];
+    for (const way of ["the menu", "the keyboard shortcut", "the right-click menu"] as const) {
+      misses.push(...(await pickOnCodeBox(context, codePage, withKey, way)));
+    }
+    // Without a key, the menu doesn't offer the login on a code box at all
+    // (the corpus, autofill-corpus.spec.ts, picks it where it's offered).
+    for (const way of ["the keyboard shortcut", "the right-click menu"] as const) {
+      misses.push(...(await pickOnCodeBox(context, codePage, withoutKey, way)));
+    }
+    expect(misses).toEqual([]);
+  });
+}
+
+// A masked box the page calls only "Verification", six characters long,
+// beside the password: what's typed there is never the password to save.
+// Up to three tries, like the calibration: upstream's detector sometimes
+// misses a prompt on its own.
+test("offers the password to save, never the code, from a sign-in with a masked code box beside the password", async ({
+  context,
+  extensionId,
+}, testInfo) => {
+  const site = "https://login.example.test";
+  await setUpSavedLogin(context, extensionId, userFor("masked-code-beside", testInfo.repeatEachIndex), site);
+  await proveSaveDetectorWorks(context, site);
+
+  for (let attempt = 1; ; attempt++) {
+    const page = await context.newPage();
+    await page.goto(`${site}/password-and-masked-code.html`);
+    await waitForExtensionScan(context, page, "verification");
+    await page.getByLabel("Username").fill("alice-example");
+    await page.getByLabel("Password").fill(`a-changed-password-${attempt}`);
+    await page.getByLabel("Verification").fill("123456");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.waitForURL(`${site}/signed-in.html`);
+    const prompted = await expect
+      .poll(() => hasNotificationBar(page), { timeout: 10_000 })
+      .toBe(true)
+      .then(() => true)
+      .catch(() => false);
+    if (prompted) {
+      expect(await offeredPassword(context, page)).toBe(`a-changed-password-${attempt}`);
+      return;
+    }
+    await page.close();
+    if (attempt === 3) throw new Error("No save prompt for a changed password beside a masked code box in three tries.");
   }
 });
