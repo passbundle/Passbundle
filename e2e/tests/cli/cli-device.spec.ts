@@ -205,12 +205,18 @@ test("update says updates aren't available yet before the CLI release key is mad
   // must take what the workflow signs with, and expect no signature while
   // the workflow makes none.
   const workflow = fs.readFileSync(path.join(metaRoot, ".github/workflows/cli-release.yml"), "utf8");
-  const pinned = /^\s*CLI_RELEASE_PUBLIC_KEY:\s*"([0-9a-f]*)"\s*$/m.exec(workflow);
+  // Composite ML-DSA-87 and ECDSA P-384 public keys, in standard base64
+  // (DESIGN.md, "Quantum-safe encryption", "Signatures"), never one of the
+  // test vectors' keys.
+  const pinned = /^\s*CLI_RELEASE_PUBLIC_KEY:\s*"([A-Za-z0-9+/=]*)"\s*$/m.exec(workflow);
   expect(pinned, "cli-release.yml pins CLI_RELEASE_PUBLIC_KEY").not.toBeNull();
   const keys: string[] = brand.cli.releaseKeys;
   expect(Array.isArray(keys), "brand.json has cli.releaseKeys").toBe(true);
-  for (const key of keys) {
-    expect(key).toMatch(/^[0-9a-f]{64}$/);
+  const vectors = JSON.parse(fs.readFileSync(path.join(metaRoot, "docs/vectors/signed-releases-v2.json"), "utf8"));
+  const vectorKeys = Object.values<{ publicKey: string }>(vectors.keys).map((k) => k.publicKey);
+  for (const key of [...keys, pinned![1]].filter((k) => k !== "")) {
+    expect(key).toMatch(/^[A-Za-z0-9+/]{3586}==$/);
+    expect(vectorKeys).not.toContain(key);
   }
   if (pinned![1] === "") {
     expect(keys).toEqual([]);

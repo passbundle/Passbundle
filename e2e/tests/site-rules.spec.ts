@@ -1,14 +1,14 @@
 // Site rules from a signed feed, end to end (DESIGN.md, "Fill rules for
 // everyone", phase 2): the hand-made rules (tools/site-rules/rules.json),
-// signed by tools/site-rules/sign.mjs with the test vectors' key, served from
-// this machine, and mirrored by servers started with SITE_RULES_FEED=<that
-// feed> and SITE_RULES_FEED_KEY=<the test public key>: an operator's own
+// signed by tools/site-rules/sign.mjs with the test vectors' composite key
+// (ML-DSA-87 and ECDSA P-384, docs/vectors/signed-releases-v2.json), served
+// from this machine, and mirrored by servers started with
+// SITE_RULES_FEED=<that feed> and SITE_RULES_FEED_KEY=<its public key>: an operator's own
 // feed, so an ordinary build of the extension takes it and no test-only build
 // is needed. The extension fills a sign-in inside a shadow root by the feed's
 // selectors, where the generic matching finds no username, and refuses the
 // same feed with one byte of its manifest changed.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { createPrivateKey } from "node:crypto";
 import fs from "node:fs";
 import { createServer, type Server as HttpServer } from "node:http";
 import os from "node:os";
@@ -24,7 +24,8 @@ import { createAccount, expect, logInPopup, openPopup, test, userFor } from "./s
 
 const e2eDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const metaDir = path.resolve(e2eDir, "..");
-const vectors = JSON.parse(fs.readFileSync(path.join(metaDir, "docs/vectors/site-rules-v1.json"), "utf8"));
+const vectors = JSON.parse(fs.readFileSync(path.join(metaDir, "docs/vectors/signed-releases-v2.json"), "utf8"));
+const TEST_KEY: string = vectors.keys.test.publicKey;
 
 const PAGE = "https://corpus.example.test/site-rules-shadow.html";
 const RULE = "corpus-shadow-member-number";
@@ -52,14 +53,20 @@ const read = (dir: string): Feed => ({
 
 /** Signs the hand-made rules with the test vectors' key, through the signing script, as an operator would. */
 function signFeed(): Feed {
-  // The test key, written for the script to read and removed at once. It's
-  // the vectors' published test key (docs/vectors/site-rules-v1.json),
-  // trusted here only because this test's server names it.
-  const keyFile = path.join(tmp, "test-only-key.pem");
-  const der = Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(vectors.key.seed, "hex")]);
-  fs.writeFileSync(keyFile, createPrivateKey({ key: der, format: "der", type: "pkcs8" }).export({ format: "pem", type: "pkcs8" }), {
-    mode: 0o600,
-  });
+  // The test key, written for the script to read and removed at once, as
+  // tools/release-signing writes a key file (RFC 10073's private key: the
+  // ML-DSA-87 seed, then P-384's ECPrivateKey). It's the vectors' published
+  // test key (docs/vectors/signed-releases-v2.json), trusted here only because
+  // this test's server names it.
+  const keyFile = path.join(tmp, "test-only.key");
+  const key = vectors.keys.test;
+  const raw = Buffer.concat([
+    Buffer.from(key.mldsaSeed, "hex"),
+    Buffer.from("303e0201010430", "hex"),
+    Buffer.from(key.ecdsaPrivate, "hex"),
+    Buffer.from("a00706052b81040022", "hex"),
+  ]);
+  fs.writeFileSync(keyFile, `${raw.toString("base64")}\n`, { mode: 0o600 });
   // Rules last verified today, so the 90-day limit never runs out on this test.
   const source = JSON.parse(fs.readFileSync(path.join(metaDir, "tools/site-rules/rules.json"), "utf8"));
   const today = new Date().toISOString().slice(0, 10);
@@ -77,7 +84,7 @@ function signFeed(): Feed {
       [
         path.join(metaDir, "tools/site-rules/sign.mjs"),
         ...["--key", keyFile, "--rules", sourceFile, "--out", dir, "--sequence", "1"],
-        ...["--public-key", vectors.key.public],
+        ...["--public-key", TEST_KEY],
       ],
       { stdio: "pipe" },
     );
@@ -109,7 +116,7 @@ async function startServer(http: APIRequestContext, port: string, feedUrl: strin
       KK_PORT: port,
       KK_DATA_DIR: dataDir,
       KK_SITE_RULES_FEED: feedUrl,
-      KK_SITE_RULES_FEED_KEY: vectors.key.public,
+      KK_SITE_RULES_FEED_KEY: TEST_KEY,
     },
     stdio: "ignore",
   });
@@ -257,7 +264,7 @@ test("a sign-in inside a shadow root fills from the operator's signed feed, by i
   // The server says whose feed it is and mirrors its files unchanged; the
   // extension takes it, checked with the key the server names.
   const feed = await checkFeed(context);
-  expect(feed.source).toEqual({ feed: "operator", key: vectors.key.public });
+  expect(feed.source).toEqual({ feed: "operator", key: TEST_KEY });
   expect(feed.manifest).toBe(good.files["manifest.json"]);
   expect(feed.rules).toEqual([RULE]);
 
@@ -279,7 +286,7 @@ test("the same feed with one byte of its manifest changed is refused, and the me
   // The server mirrors the changed manifest as it got it (it can't check the
   // signature, the extension does), and the extension keeps nothing.
   const feed = await checkFeed(context);
-  expect(feed.source).toEqual({ feed: "operator", key: vectors.key.public });
+  expect(feed.source).toEqual({ feed: "operator", key: TEST_KEY });
   expect(feed.manifest).toBe(changed.files["manifest.json"]);
   expect(feed.rules).toEqual([]);
 
