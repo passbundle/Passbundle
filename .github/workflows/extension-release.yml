@@ -392,10 +392,11 @@ jobs:
           cd "$(dirname "$0")"
 
           # 1. brand/apply.mjs reads and restores files through git, so this
-          #    folder becomes a repository with one commit, if it isn't one.
+          #    folder becomes a repository with one commit, if it isn't one:
+          #    every file here (-f), also one a .gitignore names.
           if [ ! -e .git ]; then
             git init -q
-            git add -A
+            git add -A -f
             git -c user.name=PassBundle -c user.email=build@passbundle.invalid -c commit.gpgsign=false \
               commit -q -m "passbundle-clients @SHA@"
           fi
@@ -543,13 +544,19 @@ jobs:
             echo "The build made $(tr '\n' ' ' <<< "$made"), not ${all[*]} alone." >&2
             exit 1
           fi
+          # Each zip's paths, listed once into a file: grep -q leaves at its
+          # first match, which would fail an unzip still writing to it, and
+          # so the check, now and then for a small zip and always for a big one.
+          mkdir "$RUNNER_TEMP/listed"
           for zip in "${all[@]}"; do
+            listed="$RUNNER_TEMP/listed/$zip.txt"
+            unzip -Z1 "unchecked/$zip" > "$listed"
             # Plain files and folders only, all inside the folder it unzips to.
             if unzip -Z "unchecked/$zip" | sed '1,2d;$d' | grep -v '^[-d]'; then
               echo "$zip holds something that isn't a file or a folder." >&2
               exit 1
             fi
-            if unzip -Z1 "unchecked/$zip" | grep -E '^/|(^|/)\.\.(/|$)'; then
+            if grep -E '^/|(^|/)\.\.(/|$)' "$listed"; then
               echo "$zip has a path outside its folder." >&2
               exit 1
             fi
@@ -560,13 +567,14 @@ jobs:
             fi
           done
           for zip in "$chromium" "$firefox" "$store" "$amo"; do
+            listed="$RUNNER_TEMP/listed/$zip.txt"
             for file in manifest.json LICENSE.txt README.txt _locales/en/messages.json; do
-              if ! unzip -Z1 "unchecked/$zip" | grep -qxF "$file"; then
+              if ! grep -qxF "$file" "$listed"; then
                 echo "$zip has no $file at its top." >&2
                 exit 1
               fi
             done
-            if unzip -Z1 "unchecked/$zip" | grep '\.map$'; then
+            if grep '\.map$' "$listed"; then
               echo "$zip has source maps." >&2
               exit 1
             fi
@@ -594,15 +602,20 @@ jobs:
             if ! diff -r -q "$a" "$b"; then
               # Where the first few differing files first differ, for a
               # build that doesn't come out the same twice.
-              diff -r -q "$a" "$b" | sed -n 's/^Files \(.*\) and \(.*\) differ$/\1 \2/p' | head -5 |
-                while read -r x y; do
-                  at=$(cmp "$x" "$y" | sed -n 's/.* byte \([0-9]*\).*/\1/p')
-                  echo "${x#"$a"/} first differs at byte $at:"
-                  for f in "$x" "$y"; do
-                    tail -c +"$(( at > 120 ? at - 120 : 1 ))" "$f" | head -c 240
-                    echo
+              # (diff and cmp exit 1 on a difference, and head closes its
+              # pipe early: neither may end the step before it's said.)
+              (
+                set +e +o pipefail
+                diff -r -q "$a" "$b" | sed -n 's/^Files \(.*\) and \(.*\) differ$/\1 \2/p' | head -5 |
+                  while read -r x y; do
+                    at=$(cmp "$x" "$y" | sed -nE 's/.* (byte|char) ([0-9]+).*/\2/p')
+                    echo "${x#"$a"/} first differs at byte ${at:-(one ends first)}:"
+                    for f in "$x" "$y"; do
+                      tail -c +"$(( ${at:-0} > 120 ? at - 120 : 1 ))" "$f" | head -c 240
+                      echo
+                    done
                   done
-                done
+              )
               echo "$two doesn't hold the same files as $one (all but $*)." >&2
               exit 1
             fi
@@ -644,23 +657,24 @@ jobs:
           # lockfile, and the branding script, and nothing it shouldn't hold
           # (CLEAN_ROOM.md).
           top=passbundle-extension-firefox-source
-          if unzip -Z1 "unchecked/$source" | grep -v "^$top/"; then
+          listed="$RUNNER_TEMP/listed/$source.txt"
+          if grep -v "^$top/" "$listed"; then
             echo "$source has files outside $top/." >&2
             exit 1
           fi
           for file in BUILD-FIREFOX.md build-firefox.sh package.json package-lock.json .nvmrc LICENSE.txt \
             brand/apply.mjs brand/brand.json apps/browser/package.json apps/browser/src/manifest.json; do
-            if ! unzip -Z1 "unchecked/$source" | grep -qxF "$top/$file"; then
+            if ! grep -qxF "$top/$file" "$listed"; then
               echo "$source has no $file." >&2
               exit 1
             fi
           done
-          if unzip -Z1 "unchecked/$source" | grep -E '(^|/)(node_modules|\.git|bitwarden_license)(/|$)'; then
+          if grep -E '(^|/)(node_modules|\.git|bitwarden_license)(/|$)' "$listed"; then
             echo "$source holds installed packages, git's own files, or a bitwarden_license folder." >&2
             exit 1
           fi
-          if ! unzip -p "unchecked/$source" "$top/BUILD-FIREFOX.md" | grep -qF "$SHA" ||
-            ! unzip -p "unchecked/$source" "$top/build-firefox.sh" | grep -qF "$SHA"; then
+          if ! grep -qF "$SHA" <(unzip -p "unchecked/$source" "$top/BUILD-FIREFOX.md") ||
+            ! grep -qF "$SHA" <(unzip -p "unchecked/$source" "$top/build-firefox.sh"); then
             echo "$source's steps don't name the commit $SHA." >&2
             exit 1
           fi

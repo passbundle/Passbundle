@@ -53,13 +53,13 @@ US English. The Edge form gets the Description; Firefox's summary and descriptio
 
 > Fills your logins, passkeys, cards, and addresses on websites from a vault that's encrypted on your device. Works with a PassBundle account on our hosted service (by invitation for now) or on your own server. Free and open source.
 
-**Description** (Edge requires 250 to 10,000 characters; this is 2,516):
+**Description** (Edge requires 250 to 10,000 characters; this is 2,758):
 
 > PassBundle keeps your logins, passkeys, cards, and addresses in a vault that's encrypted on your device, and fills them in on websites.
 >
 > On a sign-in page, select the username or password field and pick your login from the menu that opens in it. When you sign in with a login PassBundle doesn't have yet, it offers to save it, and when you change a password, it offers to update the saved one. A one-time code you type into a sign-in page is never saved as your password.
 >
-> If a site has a field PassBundle doesn't fill on its own, right-click it and choose what goes there: the username, the password, the one-time code, one of the login's custom fields, or nothing. PassBundle remembers the choice for that site, on every device.
+> If a site has a field PassBundle doesn't fill on its own, right-click it and choose what goes there: the username, the password, the one-time code, one of the login's custom fields, or nothing. PassBundle remembers the choice on that login, on every device.
 >
 > It also:
 > - makes passwords and passphrases with its generator
@@ -71,11 +71,11 @@ US English. The Edge form gets the Description; Firefox's summary and descriptio
 >
 > Your vault is encrypted on your device with a key made from your master password, which never leaves it. The server keeps only the encrypted vault, so we can't read your passwords.
 >
-> What it sends: your encrypted vault, to the server you sign in to. To show a site's icon next to a login, it asks that server for the icon, so the server learns which sites you have logins for; you can turn icons off. When you check a password against known breaches, it sends only the first five characters of the password's SHA-1 hash to Have I Been Pwned. Site fixes, which share how to fill a site's fields with other people on your server, are off until you turn them on, and a problem report is sent only when you click Send. Details: https://passbundle.com/privacy/
+> What it sends: your encrypted vault, to the server you sign in to. To show a site's icon next to a login, it asks that server for the icon, so the server learns which sites you have logins for; you can turn icons off. When you check a password against known breaches, it sends only the first five characters of the password's SHA-1 hash to Have I Been Pwned. Site fixes, which share how to fill a site's fields with other people on your server, are off until you turn them on, and a problem report is sent only when you click Send. In an organization, it also tells the server when you use a shared item, if the organization keeps an event log, and how many of your own passwords are weak or reused, never which, if the organization asks for those numbers. Details: https://passbundle.com/privacy/
 >
 > You need a PassBundle account, on PassBundle's hosted service (open by invitation for now) or on a PassBundle server that you or your organization run. If your organization set PassBundle up for you, the server is already filled in.
 >
-> The Free plan covers every password on every device. Paid plans on the hosted service start at $15 a year for Premium, which adds two-step login codes, file attachments, and file Sends; Families, Business, and MSP plans are on https://passbundle.com/pricing/. You buy them on passbundle.com, never in the extension.
+> The Free plan covers every password on every device. There's nothing to buy yet. When paid plans start on the hosted service, Premium will be $15 a year, for two-step login codes, file attachments, and file Sends; the other plans' prices are on https://passbundle.com/pricing/. Plans are bought on the website, not in the extension.
 >
 > PassBundle is free and open-source software under the GNU GPLv3. Its source is at https://github.com/passbundle/passbundle-clients.
 
@@ -115,7 +115,6 @@ The prices are site.json's (`prices.premium`); change them here when they change
 | offscreen | Reads and writes the clipboard and the vault's local storage from the background, which Manifest V3 allows only through an offscreen document. |
 | privacy | Turns off the browser's own password saving, and card and address autofill, when the person or their organization chooses, so two password managers don't compete. |
 | scripting | Adds PassBundle's fill script to a page and its frames to find the forms and fill them. |
-| sidePanel | Opens PassBundle's autofill troubleshooting view for a tab in the side panel, from the right-click menu when troubleshooting is turned on. The side panel is off otherwise. |
 | storage | Keeps the encrypted vault and the settings on the device. |
 | tabs | Reads the current tab's address to show the logins for that site, and opens PassBundle's pages in a tab. |
 | unlimitedStorage | Keeps a large vault's encrypted copy on the device. |
@@ -132,7 +131,8 @@ The prices are site.json's (`prices.premium`); change them here when they change
 - Financial and payment information: saved cards (encrypted). PassBundle never sees payment card details for its own plans; Stripe does.
 - Web history: the sites of saved logins, when the server is asked for their icons, and a site's host when the person shares a site fix or sends a problem report.
 - Website content: the names and labels of a page's fields, only in a shared site fix or a problem report.
-- Leave the rest unticked: health, personal communications, location, user activity.
+- User activity is the one to decide: in an organization with an event log, the extension records when a person views, copies, or fills a shared item. It doesn't record clicks, scrolling, or typing.
+- Leave the rest unticked: health, personal communications, location.
 - Certify all three: not sold to third parties, not used for anything unrelated to the single purpose, not used for creditworthiness or lending.
 
 **Privacy policy URL:** https://passbundle.com/privacy/
@@ -191,7 +191,7 @@ Before either store: merge the passbundle-clients pull request, then this one, a
 
 ### Firefox Add-ons (owner)
 
-1. Sign in at https://addons.mozilla.org/developers/ as accounts@passbundle.com, and choose **Submit a New Add-on**.
+1. Sign in to PassBundle's developer account at https://addons.mozilla.org/developers/, and choose **Submit a New Add-on**.
 2. Read the Firefox Add-on Distribution Agreement and the Add-on Policies, and accept them (only the first time).
 3. **How to Distribute this Version:** choose **On your own**, then **Continue**.
 4. **Upload Version:** select `passbundle-extension-firefox-amo.zip`. Compatible platforms: Firefox only (untick Firefox for Android). Wait for validation: warnings don't stop it; errors do, and go to the lead. **Continue**.
