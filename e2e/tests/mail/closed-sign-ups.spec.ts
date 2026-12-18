@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { type APIRequestContext, expect, request as apiRequest, test } from "@playwright/test";
 
 import { mailHttpPort } from "../../paths.mjs";
-import { type Account, Api, encString, publicKey } from "../api/support";
+import { type Account, Api, encString, publicKey, standInKemKeys } from "../api/support";
 import { ClosedServer, closedServer } from "../support/closed-server";
 
 import { inviteParams, type Message, waitForMessage } from "./mailbox";
@@ -78,6 +78,7 @@ async function lastStep(email: string, proof: Record<string, string>): Promise<A
         publicKey: publicKey(email),
         encryptedPrivateKey: encString(`private-key-${email}`),
       },
+      ...standInKemKeys(),
       kdf: 0,
       kdfIterations: 600000,
     },

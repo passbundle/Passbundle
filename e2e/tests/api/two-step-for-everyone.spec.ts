@@ -16,7 +16,7 @@ import { port } from "../../paths.mjs";
 import { linkFromSession, settings, ssoOrg, ssoSignIn } from "../support/entra";
 
 import { type Cert, httpsReceiver, throwawayCert, waitFor } from "./siem";
-import { type Account, Api, type Result, encString, nextTotp, withMasterPassword } from "./support";
+import { type Account, Api, type Result, nextTotp, withMasterPassword } from "./support";
 
 // The master password these changes need is checked the way a sign-in is
 // (600,000 rounds of PBKDF2 on the server, slow in its debug build), so tests
@@ -375,9 +375,9 @@ test("upstream's Require two-step login and requiring it of everyone each do onl
   const newcomer = await api.account("both-newcomer");
   const newcomerId = await api.addMember(owner, orgId, newcomer, "user", { authenticator: false, confirm: false });
   expect(await works(api, newcomer.token)).toBe(false);
-  const confirm = (id: string, who: Account) =>
+  const confirm = async (id: string, who: Account) =>
     api.call(owner, "POST", `/api/organizations/${orgId}/users/${id}/confirm`, {
-      key: encString(`org-key-for-${who.email}`),
+      key: await api.orgKeyFor(owner, who),
     });
   expect((await confirm(newcomerId, newcomer)).status).toBe(400);
   const setup = expectSetup(await api.signIn(newcomer.email, newcomer.password), [orgName]);
@@ -438,7 +438,7 @@ test("on a server without email, requiring it of everyone counts a member's plac
   expect(await works(api, invited.token)).toBe(true);
   expectSignedIn(await api.signIn(invited.email, invited.password));
   const early = await api.call(owner, "POST", `/api/organizations/${orgId}/users/${invitedId}/confirm`, {
-    key: encString(`org-key-for-${invited.email}`),
+    key: await api.orgKeyFor(owner, invited),
   });
   expect(early.status).toBe(400);
   expect(early.body.message).toMatch(/hasn't accepted their role yet/);
