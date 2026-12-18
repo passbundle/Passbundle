@@ -89,6 +89,8 @@ What their public help pages say, December 2026. "Same site" is rule 3's questio
 - **Hand over at once or can't be helped:** Dropbox and Slack (email links), Stripe (step-up checks), and any account that signs in only through single sign-on.
 - **Not verified at all:** Xero.
 
+The sites above whose help says the change sends a code (QuickBooks Online, Squarespace, Stripe, Facebook) or goes through an emailed link (Dropbox, Slack) are also data in passbundle-clients (`libs/common/src/tools/keykeeper/password-change-asks.ts`): "Change several" counts them on its confirm screen as probably needing the person. Change both together.
+
 ### Sources
 
 Public help pages, December 2026:
