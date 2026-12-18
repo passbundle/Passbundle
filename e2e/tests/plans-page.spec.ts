@@ -10,8 +10,14 @@
 //   no server sends yet), so none shows here.
 // - Banners, from `keykeeperPlan` only: a trial ending, to whoever manages
 //   the plan from 7 days out; a payment due, to whoever pays; and an
-//   organization's plan having ended, to its owners and admins. Each links to
-//   the Plan page where the person has one, and can be put away for the day.
+//   organization's plan having ended, to everyone in it, with the date from
+//   which only its owners can open its shared items, and after it, whether
+//   they still can. Each links to the Plan page where the person has one, and
+//   can be put away for the day.
+// - 30 days after an organization's plan ended, a member's vault no longer
+//   has its items, and its owner's does.
+// - Adding a client in the MSP console names one of its own people as its
+//   owner, where plans are enforced.
 // - Upstream's billing pages still can't be reached.
 // - Where plans aren't enforced, there's no Plan page, no menu entry, and no
 //   banner, whatever plan the operator recorded.
@@ -32,6 +38,7 @@ import {
   acceptRole,
   chooseRole,
   menu,
+  newItem,
   reloadVault,
   signUp,
   webUserFor,
@@ -55,12 +62,12 @@ test.afterAll(async () => {
 });
 
 /** PLAN_GRACE_DAYS as the server ships it. */
-const GRACE = 14 * DAY;
+const GRACE = 7 * DAY;
+/** PLAN_OWNERS_ONLY_DAYS as the server ships it. */
+const OWNERS_ONLY = 30 * DAY;
+/** A moment this long after another, as the server sends it. */
+const after = (iso: string, ms: number) => new Date(new Date(iso).getTime() + ms).toISOString();
 
-const STAYS =
-  "If it isn't paid for by then, nothing new can be added to it. Everything in it can still be opened, changed, exported, and deleted.";
-const ORGANIZATION_ENDED =
-  "This organization's plan has ended, so nothing new can be added. Everything in it can still be opened, changed, exported, and deleted.";
 const PREMIUM_FEATURES =
   "Premium's features: attaching files, sending files, the data breach report, and two-step login codes for your other accounts";
 
@@ -234,7 +241,7 @@ test.describe("where plans are enforced", () => {
     await context.close();
   });
 
-  test("an organization's owners have its Plan page, and its banners reach owners, admins, and nobody else", async ({
+  test("an organization's owners have its Plan page, its trial and payment banners reach its owners, and once it has ended everyone in it is told when only its owners open its shared items", async ({
     browser,
   }, testInfo) => {
     test.setTimeout(300_000);
@@ -280,7 +287,9 @@ test.describe("where plans are enforced", () => {
     await vault(owner.page);
     const trial = bannerFor(owner.page, `organization:${orgId}`);
     await expect(trial).toHaveAttribute("data-kind", "trialEnding");
-    await expect(trial).toContainText(`The trial for Acme Dental ends on ${inWords(trialEnds)}. ${STAYS}`);
+    await expect(trial).toContainText(
+      `The trial for Acme Dental ends on ${inWords(trialEnds)}. If it isn't paid for by then, nothing new can be added to it, and from ${inWords(after(trialEnds, OWNERS_ONLY))} only its owners can open its shared items until it is. Nothing is deleted.`,
+    );
     await expect(trial).not.toContainText(/days? left|\d+ days/);
     // Admins and members don't manage the plan: no banner for them.
     for (const someone of [admin.page, member.page]) {
@@ -321,9 +330,25 @@ test.describe("where plans are enforced", () => {
     await vault(admin.page);
     await expect(banners(admin.page)).toHaveCount(0);
 
-    // Ended: owners and admins are told nothing new can be added and
-    // everything can still be opened, changed, exported, and deleted; the
-    // owner's links to the Plan page, the admin's doesn't. Members aren't told.
+    // A login of the owner's in Everyone, which the admin and the member reach.
+    await vault(owner.page);
+    await newItem(owner.page, "Login");
+    const saving = owner.page.getByRole("dialog", { name: "Add login" });
+    await saving.getByRole("textbox", { name: /Item name/ }).fill("Front desk Wi-Fi");
+    await saving.getByTestId("keykeeper-folder-picker").click();
+    await owner.page.getByRole("option", { name: "Everyone" }).click();
+    await saving.getByRole("button", { name: "Save" }).click();
+    await expect(saving).toBeHidden();
+    await owner.page.getByRole("dialog", { name: "View Login" }).getByRole("button", { name: "Close" }).first().click();
+    const wifi = (page: Page) => page.getByRole("row").filter({ hasText: "Front desk Wi-Fi" });
+    for (const someone of [owner.page, admin.page, member.page]) {
+      await vault(someone);
+      await expect(wifi(someone)).toBeVisible();
+    }
+
+    // Ended: everyone in it is told nothing new can be added, and from when
+    // only its owners can open its shared items; the owner's banner links to
+    // the Plan page, the others' don't.
     const ended = fromNow(-1 * DAY);
     await enforced.operator.setPlan("organizations", orgId, {
       plan: "business",
@@ -332,8 +357,7 @@ test.describe("where plans are enforced", () => {
       standing: "none",
       renews: false,
     });
-    const endedWords =
-      "The plan for Acme Dental has ended, so nothing new can be added to it. Everything in it can still be opened, changed, exported, and deleted.";
+    const endedWords = `The plan for Acme Dental has ended, so nothing new can be added to it. From ${inWords(after(ended, OWNERS_ONLY))}, only its owners can open its shared items until it's paid for. Nothing is deleted.`;
     await vault(owner.page);
     const ownersBanner = bannerFor(owner.page, `organization:${orgId}`);
     await expect(ownersBanner).toHaveAttribute("data-kind", "ended");
@@ -342,18 +366,71 @@ test.describe("where plans are enforced", () => {
       "href",
       `#/organizations/${orgId}/plan`,
     );
-    await vault(admin.page);
-    const adminsBanner = bannerFor(admin.page, `organization:${orgId}`);
-    await expect(adminsBanner).toContainText(endedWords);
-    await expect(adminsBanner.getByRole("link")).toHaveCount(0);
-    await vault(member.page);
-    await expect(banners(member.page)).toHaveCount(0);
+    for (const someone of [admin.page, member.page]) {
+      await vault(someone);
+      const theirs = bannerFor(someone, `organization:${orgId}`);
+      await expect(theirs).toContainText(endedWords);
+      await expect(theirs.getByRole("link")).toHaveCount(0);
+      // Edits still save, and its items still open, in the 30 days.
+      await expect(wifi(someone)).toBeVisible();
+    }
 
     // The owner's Plan page says so.
     await owner.page.goto(`/#/organizations/${orgId}/plan`);
     await expectStatus(owner.page, [new RegExp(`^\\s*Ended( on ${inWords(ended)})?\\s*$`)]);
-    await expect(planPage(owner.page).getByTestId("keykeeper-plan-note")).toHaveText(ORGANIZATION_ENDED);
+    await expect(planPage(owner.page).getByTestId("keykeeper-plan-note")).toHaveText(
+      `This organization's plan has ended, so nothing new can be added. From ${inWords(after(ended, OWNERS_ONLY))}, only its owners can open its shared items until it's paid for. Nothing is deleted, and its owners can always export it.`,
+    );
     await expect(planPage(owner.page).getByTestId("keykeeper-plan-gives")).toHaveCount(0);
+
+    // 31 days on: only its owner opens its items. The admin's and the
+    // member's vaults no longer have the login, and their banners say why;
+    // the owner's still has it, and its banner says they can export it.
+    const longEnded = fromNow(-31 * DAY);
+    await enforced.operator.setPlan("organizations", orgId, {
+      plan: "business",
+      freeUntil: longEnded,
+      freeWhy: "trial",
+      standing: "none",
+      renews: false,
+    });
+    await vault(owner.page);
+    await expect(wifi(owner.page)).toBeVisible();
+    await expect(bannerFor(owner.page, `organization:${orgId}`)).toContainText(
+      "The plan for Acme Dental has ended, so only its owners can open its shared items until it's paid for. Nothing is deleted, and you can export everything.",
+    );
+    for (const someone of [admin.page, member.page]) {
+      await vault(someone);
+      await expect(bannerFor(someone, `organization:${orgId}`)).toContainText(
+        "The plan for Acme Dental has ended, so only its owners can open its shared items until it's paid for. Nothing is deleted.",
+      );
+      await expect(wifi(someone)).toHaveCount(0);
+    }
+    await owner.page.goto(`/#/organizations/${orgId}/plan`);
+    await expect(planPage(owner.page).getByTestId("keykeeper-plan-note")).toHaveText(
+      "This organization's plan has ended, so only its owners can open its shared items until it's paid for. Nothing is deleted, and its owners can always export it.",
+    );
+
+    // Paid for again: the login is back for everyone, with nothing to restore.
+    await enforced.operator.setPlan("organizations", orgId, {
+      plan: "business",
+      standing: "until",
+      until: fromNow(30 * DAY),
+      renews: true,
+    });
+    for (const someone of [admin.page, member.page]) {
+      await vault(someone);
+      await expect(wifi(someone)).toBeVisible();
+    }
+
+    // Ended again, for the banners put away below.
+    await enforced.operator.setPlan("organizations", orgId, {
+      plan: "business",
+      freeUntil: ended,
+      freeWhy: "trial",
+      standing: "none",
+      renews: false,
+    });
 
     // Each puts theirs away for the day; the other's stays.
     await vault(owner.page);
@@ -375,9 +452,20 @@ test.describe("where plans are enforced", () => {
     await page.goto("/#/msp");
     await page.getByRole("textbox", { name: "Your MSP's name" }).fill("Contoso IT");
     await page.getByRole("button", { name: "Create MSP" }).click();
+    // Where plans are enforced, a client names one of its own people as its owner.
     await page.getByRole("textbox", { name: "New client's name" }).fill("Baker Law");
     await page.getByRole("button", { name: "Add client" }).click();
+    await expect(page.getByTestId("msp-client-owner-error")).toHaveText(
+      "Name one of the client's own people as its owner.",
+    );
+    await expect(page.getByTestId("msp-client-Baker Law")).toHaveCount(0);
+    const bakersOwner = `baker-owner-${Date.now()}@example.test`;
+    await page.getByRole("textbox", { name: "Client's own owner" }).fill(bakersOwner);
+    await page.getByRole("button", { name: "Add client" }).click();
     await expect(page.getByText("Added Baker Law", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("msp-client-Baker Law").getByTestId("msp-client-own-owner")).toHaveText(
+      `Its own owner: ${bakersOwner} (invited)`,
+    );
 
     const api = new Api(context.request);
     const admin: Account = { email: user.email, password: "", token: token(), userId: "" };
@@ -412,7 +500,7 @@ test.describe("where plans are enforced", () => {
     const notice = section.getByTestId("keykeeper-plan-banner");
     await expect(notice).toHaveAttribute("data-whose", `msp:${mspId}`);
     await expect(notice).toContainText(
-      `The trial for Contoso IT ends on ${inWords(trialEnds)}. If it isn't paid for by then, nothing new can be added to your clients. Everything in them can still be opened, changed, exported, and deleted.`,
+      `The trial for Contoso IT ends on ${inWords(trialEnds)}. If it isn't paid for by then, nothing new can be added to your clients, and from ${inWords(after(trialEnds, OWNERS_ONLY))} only each client's own owners can open its shared items until it is. Nothing is deleted.`,
     );
     await expectNoButton(page);
 
