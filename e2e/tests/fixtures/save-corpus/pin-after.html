@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Online banking</title>
+  </head>
+  <body>
+    <!-- A sign-in that asks for the password and then a PIN in a masked box
+         of its own, known only by its label and its number keypad. The PIN
+         is typed last; the password is the one to save. -->
+    <form action="/save/sign-in?next=welcome.html" method="post">
+      <h1>Online banking</h1>
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" />
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" />
+      <label for="extra">PIN</label>
+      <input id="extra" name="extra" type="password" inputmode="numeric" />
+      <button type="submit">Sign in</button>
+    </form>
+  </body>
+</html>

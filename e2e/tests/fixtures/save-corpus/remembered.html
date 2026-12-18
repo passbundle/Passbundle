@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sign in</title>
+  </head>
+  <body>
+    <!-- The site fills in the username it remembers itself, a moment after
+         the page loads (its own script, after asking its server). Only the
+         password is typed. -->
+    <form action="/save/sign-in?next=welcome.html" method="post">
+      <h1>Sign in</h1>
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username" />
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" />
+      <button type="submit">Sign in</button>
+    </form>
+    <script>
+      fetch("/save/api/remembered?username=fen-fern")
+        .then((answer) => answer.json())
+        .then(({ username }) => {
+          document.getElementById("username").value = username;
+        });
+    </script>
+  </body>
+</html>

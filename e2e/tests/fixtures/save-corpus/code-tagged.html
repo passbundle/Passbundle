@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Two-step verification</title>
+  </head>
+  <body>
+    <!-- The code step after a sign-in, built the standard way. -->
+    <form action="/save/welcome.html" method="post">
+      <h1>Two-step verification</h1>
+      <label for="code">Verification code</label>
+      <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" />
+      <button type="submit">Verify</button>
+    </form>
+  </body>
+</html>

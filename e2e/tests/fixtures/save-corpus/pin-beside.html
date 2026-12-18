@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sign in</title>
+  </head>
+  <body>
+    <!-- A bank's sign-in with a customer ID, a password, and a four-digit
+         security PIN, both masked, in one form. The password is the one to
+         save, never the PIN. -->
+    <form action="/save/sign-in?next=welcome.html" method="post">
+      <h1>Sign in</h1>
+      <label for="customer">Customer ID</label>
+      <input id="customer" name="customer" type="text" />
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" />
+      <label for="pin">Security PIN</label>
+      <input id="pin" name="pin" type="password" inputmode="numeric" maxlength="4" />
+      <button type="submit">Sign in</button>
+    </form>
+  </body>
+</html>

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sign in</title>
+  </head>
+  <body>
+    <!-- The site remembers who signed in last and sends the page with the
+         username already in its field. Only the password is typed. -->
+    <form action="/save/sign-in?next=welcome.html" method="post">
+      <h1>Welcome back</h1>
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username" value="eve-elm" />
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" />
+      <button type="submit">Sign in</button>
+    </form>
+  </body>
+</html>
