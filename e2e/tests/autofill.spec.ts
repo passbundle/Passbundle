@@ -384,13 +384,19 @@ async function pickFirstFromMenu(context: BrowserContext, page: Page, itemName: 
     .then(() => true)
     .catch(() => false);
   if (!offered) return false;
+  // A menu that won't take the keyboard is one that went with the field
+  // before (the username's, say): nothing to pick in this one.
   const focusLeftThePage = () => page.evaluate(() => document.activeElement?.tagName !== "INPUT");
-  await expect(async () => {
+  const tookTheKeyboard = await expect(async () => {
     if (!(await focusLeftThePage())) {
       await page.keyboard.press("ArrowDown");
     }
     await expect.poll(focusLeftThePage, { timeout: 1000 }).toBe(true);
-  }).toPass({ timeout: 10_000 });
+  })
+    .toPass({ timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!tookTheKeyboard) return false;
   await page.keyboard.press("Enter");
   return true;
 }
@@ -437,6 +443,10 @@ async function pickOnCodeBox(context: BrowserContext, codePage: CodePage, login:
     await waitForExtensionScan(context, page, codePage.box.slice(1));
     for (const [field, value] of Object.entries(codePage.typed ?? {})) {
       await page.locator(field).fill(value);
+    }
+    if (codePage.typed) {
+      // Closes the menu in the field typed into last.
+      await page.keyboard.press("Escape");
     }
     const before = await fieldValues(page);
     await page.bringToFront();
