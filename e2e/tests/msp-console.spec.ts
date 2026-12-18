@@ -174,10 +174,17 @@ test("an MSP admin adds a client and a technician, and the technician gets in on
   await expect(tech.getByText(techUser.email).first()).toBeVisible();
 
   // The console wrapped the client's key to the technician's hybrid key, and
-  // the technician's web vault opens it: the client's item opens for them.
+  // the technician's web vault opens it: the client's shared folder and its
+  // item open for them. The admin console's vault lists items only inside a
+  // shared folder (upstream's "All collections" lists folders alone), so they
+  // open Everyone, where the admin added it; its name is encrypted with the
+  // client's key too.
   const clientId = /organizations\/([0-9a-f-]{36})\//.exec(tech.url())![1];
   expect(await keepsHybridOrgKey(clientId, techUser.email)).not.toBe(false);
   await tech.goto(`/#/organizations/${clientId}/vault`);
+  await expect(tech.getByRole("link", { name: "Members", exact: true })).toBeVisible();
+  await tech.getByRole("button", { name: "Everyone", exact: true }).first().click();
+  await expect(tech).toHaveURL(/collectionId=[0-9a-f-]{36}/);
   await tech.getByText("Front desk PC").first().click();
   const techOpened = tech.getByRole("dialog", { name: /^View/ });
   await expect(techOpened.getByRole("textbox", { name: "Username" })).toHaveValue("frontdesk@acme.test");
