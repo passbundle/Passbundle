@@ -51,6 +51,9 @@ description: Getting started with PassBundle, for MSPs, their clients, and every
 <h3>How do I roll it out to our computers?</h3>
 <p>Your organization's settings have an install command, under <strong>Joining and security</strong>, which its owners and admins can open. Choose Windows, Mac, or Linux. On Windows, run it as an administrator, next to our install script, from Intune, group policy, or your RMM; on Linux, as root from your RMM. macOS takes managed settings only from a profile your MDM installs, so on a Mac the command makes that profile for you to upload to your MDM, and a second line installs the app. It turns off Chrome's, Edge's, and Firefox's own password managers. Once the extension is in the Chrome and Edge stores, it installs that too, and anyone who then signs in joins your organization. Your owners get an email for each person who joins, and you can limit the command to your email domains.</p>
 
+<h3>How do we get everyone to use it?</h3>
+<p>Make it required, with a date, and give each person 15 minutes, one on one if you can. <a href="/business/rollout/">Before your team starts</a> is what the owner or manager does, and <a href="/msp/rollout/">Rolling out PassBundle</a> is the week, day by day, for whoever runs IT.</p>
+
 <h3>How do I connect Microsoft Entra ID?</h3>
 <p>In the organization's admin console, open <strong>Settings</strong>, then <strong>Provisioning</strong> (for an MSP's client, <strong>Entra ID sync</strong> in its row of the MSP console goes there too), and choose <strong>Create token</strong>. In Entra, add a new enterprise application of your own (not from the gallery), set its provisioning to Automatic, paste the page's address as the Tenant URL and the token as the Secret Token, and test the connection. Then assign the users and groups who should be in PassBundle, and start provisioning.</p>
 
@@ -66,6 +69,9 @@ description: Getting started with PassBundle, for MSPs, their clients, and every
 
 <h3>How do the client's people join?</h3>
 <p>Invite them by email from the client's admin console (<strong>Admin console</strong> in its row of the MSP console), or, once the extension is in the Chrome and Edge stores, run the client's install command (<strong>Install command</strong>, in the same row) from your RMM on their computers. The command installs the extension and turns off Chrome's, Edge's, and Firefox's own password managers; anyone who then signs in joins that client. Either way they get in without anyone clicking Confirm, and whoever invited them, or for the install command the client's own owners, gets an email saying who joined.</p>
+
+<h3>How do we get a client's people to use it?</h3>
+<p><a href="/msp/rollout/">Rolling out PassBundle</a> is the week, day by day, and <a href="/msp/rollout/script/">What to say</a> is the script for each person's 15 minutes. Send the client's owner or manager <a href="/business/rollout/">Before your team starts</a>.</p>
 
 <h3>Can I make sure only the client's staff join?</h3>
 <p>Yes. Next to a client's install command, list its email domains, and only accounts at those domains, with a verified email, can join with the command. People you invite by email can join from any address. A client that wants to approve each person can turn that on in its settings.</p>
