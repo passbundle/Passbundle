@@ -28,7 +28,16 @@ import {
   verifyDomain,
 } from "../support/entra";
 
-import { Api, encString, nextTotp, publicKey, serverDatabase, withMasterPassword, type Account } from "./support";
+import {
+  Api,
+  encString,
+  nextTotp,
+  publicKey,
+  serverDatabase,
+  standInKemKeys,
+  withMasterPassword,
+  type Account,
+} from "./support";
 
 // The master password these changes need is checked the way a sign-in is
 // (600,000 rounds of PBKDF2 on the server, slow in its debug build), so tests
@@ -1253,6 +1262,7 @@ test("someone invited without an account signs in with single sign-on, then sets
     masterPasswordHint: null,
     orgIdentifier: identifier,
     keys: { publicKey: publicKey(email), encryptedPrivateKey: encString(`private-key-${email}`) },
+    ...standInKemKeys(),
     kdf: 0,
     kdfIterations: 600000,
   });

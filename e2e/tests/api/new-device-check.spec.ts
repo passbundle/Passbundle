@@ -27,7 +27,7 @@ import { type APIRequestContext, expect, request as apiRequest, test } from "@pl
 import { newDeviceServerPort } from "../../paths.mjs";
 import { waitForMessage } from "../mail/mailbox";
 
-import { type Account, Api, encString, publicKey, withMasterPassword } from "./support";
+import { type Account, Api, encString, publicKey, standInKemKeys, withMasterPassword } from "./support";
 
 const e2eDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -203,6 +203,7 @@ async function account(api: Api, name: string) {
       masterPasswordHint: null,
       userSymmetricKey: encString(`user-key-${address}`),
       userAsymmetricKeys: { publicKey: publicKey(address), encryptedPrivateKey: encString(`private-${address}`) },
+      ...standInKemKeys(),
       kdf: 0,
       kdfIterations: 600000,
     },

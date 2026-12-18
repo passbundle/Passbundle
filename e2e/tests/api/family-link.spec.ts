@@ -33,7 +33,7 @@ import { expect, test } from "@playwright/test";
 import { familyLinkServerPort, port } from "../../paths.mjs";
 import { DAY, fromNow, type PlansServer, startPlansServer } from "../support/plans";
 
-import { type Account, Api, encString, publicKey, type Result } from "./support";
+import { type Account, Api, encString, joinProof, type Result } from "./support";
 
 const LINK_DOESNT_WORK = "This invite link doesn't work. Ask whoever sent it for a new one.";
 const NOT_FOUND = "Organization not found";
@@ -49,8 +49,8 @@ const paid = (plan: "families" | "business") => ({
 
 /** A link's token, as the browser makes one: 32 random bytes, base64url. */
 const newToken = () => randomBytes(32).toString("base64url");
-/** A join's proof, of the right form. */
-const proof = (n: number) => Buffer.alloc(32, n).toString("base64");
+/** A join's proof, of the right form (version 2, DESIGN.md, "Formats"). */
+const proof = joinProof;
 
 const linkPath = (orgId: string) => `/api/keykeeper/organizations/${orgId}/family-link`;
 
@@ -304,16 +304,17 @@ test("joining with the link waits for the family's key, and the owner confirms t
   expectOk(await join(api, ben, orgId, token, 1));
 
   // The owner confirms him: upstream's confirm, with the family's key for him.
+  const benKey = await api.orgKeyFor(owner, ben);
   expectOk(
     await api.call(owner, "POST", `/api/organizations/${orgId}/users/${benEntry.memberId}/confirm`, {
-      key: encString(`org-key-for-${ben.email}`),
+      key: benKey,
     }),
   );
   const benInSync = (await api.call(ben, "GET", "/api/sync?excludeDomains=true")).body.profile.organizations.find(
     (o: { id: string }) => o.id === orgId,
   );
   expect(benInSync.status).toBe(2);
-  expect(benInSync.key).toBe(encString(`org-key-for-${ben.email}`));
+  expect(benInSync.key).toBe(benKey);
   // With Can edit in the folder the link names.
   const access = await api.call(owner, "GET", `/api/organizations/${orgId}/collections/${folder}/users`);
   expectOk(access);
@@ -465,8 +466,7 @@ test.describe("on a server that doesn't enforce plans", () => {
       collectionName: encString(`collection-${name}`),
       adminsCollectionName: preset === "business" ? encString(`admins-${name}`) : undefined,
       preset,
-      key: encString(`org-key-for-${owner.email}`),
-      keys: { publicKey: publicKey(`org-${name}`), encryptedPrivateKey: encString(`org-private-${name}`) },
+      ...(await api.orgCreation(owner, name)),
     });
     expectOk(created);
     return created.body.id as string;
@@ -554,7 +554,7 @@ test.describe("on a server that doesn't enforce plans", () => {
       expect(entry).toMatchObject({ autoConfirm: false, familyLink: { joinProof: proof(n + 1) } });
       expectOk(
         await api.call(owner, "POST", `/api/organizations/${orgId}/users/${entry.memberId}/confirm`, {
-          key: encString(`org-key-for-${joiner.email}`),
+          key: await api.orgKeyFor(owner, joiner),
         }),
       );
     }
