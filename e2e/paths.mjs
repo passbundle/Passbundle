@@ -171,6 +171,17 @@ export const siteRulesChangedServerPort = process.env.KK_SITE_RULES_CHANGED_SERV
 export const ownCompanyServerPort = process.env.KK_OWN_COMPANY_SERVER_PORT ?? "8200";
 export const ownCompanyOffServerPort = process.env.KK_OWN_COMPANY_OFF_SERVER_PORT ?? "8201";
 export const ownCompanyUiServerPort = process.env.KK_OWN_COMPANY_UI_SERVER_PORT ?? "8202";
+// Who pays for an MSP's client (DESIGN.md, "Who pays for a client"): the API
+// tests' server that enforces plans, with the billing stand-in named as its
+// provider, and one that doesn't (tests/api/msp-billing-choice.spec.ts); and
+// the web vault test's server and its billing stand-in
+// (tests/msp-billing-choice-console.spec.ts), which they start themselves.
+export const billingChoiceServerPort = process.env.KK_BILLING_CHOICE_SERVER_PORT ?? "8230";
+export const billingChoiceOffServerPort = process.env.KK_BILLING_CHOICE_OFF_SERVER_PORT ?? "8231";
+export const billingChoiceStandinPort = process.env.KK_BILLING_CHOICE_STANDIN_PORT ?? "8232";
+export const billingChoiceUiServerPort = process.env.KK_BILLING_CHOICE_UI_SERVER_PORT ?? "8233";
+export const billingChoiceUiStandinPort = process.env.KK_BILLING_CHOICE_UI_STANDIN_PORT ?? "8234";
+export const billingChoiceUiStandinPagesPort = process.env.KK_BILLING_CHOICE_UI_STANDIN_PAGES_PORT ?? "8235";
 // Tier 2 in Google Chrome (chrome/, playwright.chrome.config.ts): the site
 // with passkeys whose checks we didn't write (chrome/relying-party.mjs),
 // which Chrome reaches as www.harbor-books.test over HTTPS.

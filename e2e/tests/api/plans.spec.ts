@@ -35,7 +35,7 @@
 // Each takes an admin token made up for the run, which is kept in memory
 // only.
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import https from "node:https";
 import os from "node:os";
@@ -46,7 +46,7 @@ import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import { plansCapsServerPort, plansOffServerPort, plansServerPort } from "../../paths.mjs";
 
-import { type Account, Api, type Result, encString } from "./support";
+import { type Account, Api, type Result, encString, withMasterPassword } from "./support";
 
 const e2eDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -626,6 +626,65 @@ function bulkError(answer: Result, id: string): string {
 const POOL_ENDED = "This MSP's plan has ended, so nothing new can be added to its clients. Nothing in them is deleted.";
 
 /** Gives members of an organization its one shared folder: each `edit` or `view`. */
+/**
+ * An MSP's client with what the owners-only rule guards beyond sync and the
+ * item routes (DESIGN.md, "What happens when payment stops"): an item in a
+ * shared folder, the client's own owner and one of its admins, and a script
+ * token made by each that reads the item. The MSP's admin is an owner there
+ * through the MSP, so it's the one whose purge the rule refuses.
+ */
+async function clientWithScripts(request: APIRequestContext, api: Api, prefix: string) {
+  const admin = await api.account(`${prefix}-msp-admin`);
+  const mspId = await api.msp(admin, `${prefix} MSP`);
+  const clientId = await api.client(admin, mspId, `${prefix} Client`);
+  const clientOwner = await api.account(`${prefix}-own-owner`);
+  await api.addMember(admin, clientId, clientOwner, "owner");
+  const clientAdmin = await api.account(`${prefix}-client-admin`);
+  await api.addMember(admin, clientId, clientAdmin, "admin");
+  const collectionId = await api.collection(admin, clientId);
+  const itemId = await api.orgItem(admin, clientId, collectionId);
+  const token = async (who: Account) => {
+    const id = randomUUID();
+    const authSecret = randomBytes(32);
+    const read = await api.call(who, "GET", `/api/ciphers/${itemId}`);
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    const made = await api.call(
+      who,
+      "POST",
+      `/api/keykeeper/organizations/${clientId}/script-tokens`,
+      withMasterPassword(who, {
+        id,
+        name: `Script by ${who.email}`,
+        expiresAt: fromNow(90 * DAY),
+        networks: [],
+        authHash: createHash("sha256").update(authSecret).digest("base64"),
+        sealedKey: encString(`sealed-key-${id}`),
+        grants: [
+          { itemId, copy: encString(`copy-${itemId}`), revision: read.body.revisionDate, sealedSpec: encString(`spec-${itemId}`) },
+        ],
+      }),
+    );
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    return { id, authorization: `PassBundleScript ${id}.${authSecret.toString("base64url")}` };
+  };
+  const ownersToken = await token(clientOwner);
+  const adminsToken = await token(clientAdmin);
+  /** A script's read of the item, with a token: its status. */
+  const scriptReads = async (with_: { authorization: string }) =>
+    (await request.get(`/api/keykeeper/script/items/${itemId}`, { headers: { Authorization: with_.authorization } })).status();
+  /** The items someone's admin console lists in the folders they reach. */
+  const assigned = async (who: Account) => {
+    const listed = await api.call(who, "GET", `/api/ciphers/organization-details/assigned?organizationId=${clientId}`);
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    return (listed.body.data as { id: string }[]).map((c) => c.id);
+  };
+  /** Purging the client's items, by an owner of it, with their master password. */
+  const purge = (who: Account) =>
+    api.call(who, "POST", `/api/ciphers/purge?organizationId=${clientId}`, { masterPasswordHash: who.password });
+  const itemThere = async () => (await api.call(clientOwner, "GET", `/api/ciphers/${itemId}`)).status === 200;
+  return { admin, mspId, clientId, clientOwner, clientAdmin, itemId, ownersToken, adminsToken, scriptReads, assigned, purge, itemThere };
+}
+
 async function share(api: Api, owner: Account, orgId: string, collectionId: string, grants: [string, "edit" | "view"][]) {
   const saved = await api.call(owner, "PUT", `/api/organizations/${orgId}/collections/${collectionId}`, {
     name: encString("shared-files"),
@@ -689,6 +748,24 @@ test.describe("where plans aren't enforced, with an operator", () => {
 
   test.afterAll(async () => {
     await stopServer(server);
+  });
+
+  test("an MSP client's plan ended long ago changes nothing: its items purge, list in its folders, and read by script for its MSP's people and its admins", async ({
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const api = new Api(request);
+    const c = await clientWithScripts(request, api, "plans-off-owners-only");
+    await operator.set("msps", c.mspId, paidUntil("msp", fromNow(-400 * DAY), false));
+    for (const who of [c.admin, c.clientAdmin, c.clientOwner]) {
+      expect(await c.assigned(who)).toContain(c.itemId);
+    }
+    expect(await c.scriptReads(c.adminsToken)).toBe(200);
+    expect(await c.scriptReads(c.ownersToken)).toBe(200);
+    // The MSP's admin, an owner there through the MSP, purges its items.
+    const purged = await c.purge(c.admin);
+    expect(purged.status, JSON.stringify(purged.body)).toBe(200);
+    expect(await c.itemThere()).toBe(false);
   });
 
   test("a plan that's recorded changes nothing anyone sees, and nobody is told to sync", async ({ request }) => {
@@ -2391,6 +2468,59 @@ test.describe("where plans are enforced", () => {
     for (const who of [admin, tech]) {
       expect(await synced(who)).toContain(itemId);
     }
+  });
+
+  test("31 days after an MSP client's plan ended, only its own owners purge its items, list them in its folders, or read them with a script token", async ({
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const api = new Api(request);
+    const c = await clientWithScripts(request, api, "plans-owners-only-paths");
+    // In effect: everyone does all three.
+    for (const who of [c.admin, c.clientAdmin, c.clientOwner]) {
+      expect(await c.assigned(who)).toContain(c.itemId);
+    }
+    expect(await c.scriptReads(c.adminsToken)).toBe(200);
+    expect(await c.scriptReads(c.ownersToken)).toBe(200);
+
+    // The pool ended 29 days ago: still everyone.
+    await operator.set("msps", c.mspId, paidUntil("msp", fromNow(-29 * DAY), false));
+    expect(await c.assigned(c.clientAdmin)).toContain(c.itemId);
+    expect(await c.scriptReads(c.adminsToken)).toBe(200);
+
+    // 31 days ago: only the client's own owner.
+    await operator.set("msps", c.mspId, paidUntil("msp", fromNow(-31 * DAY), false));
+    // The folders' item list is empty for the MSP's admin and the client's
+    // admin, not an error, and still has the item for its own owner.
+    expect(await c.assigned(c.admin)).toEqual([]);
+    expect(await c.assigned(c.clientAdmin)).toEqual([]);
+    expect(await c.assigned(c.clientOwner)).toContain(c.itemId);
+    // A script token its admin made stops, and says why in its reads; its
+    // own owner's goes on.
+    expect(await c.scriptReads(c.adminsToken)).toBe(401);
+    expect(await c.scriptReads(c.ownersToken)).toBe(200);
+    const reads = await api.call(c.clientOwner, "GET", `/api/keykeeper/organizations/${c.clientId}/script-tokens/${c.adminsToken.id}/reads`);
+    expect(reads.status, JSON.stringify(reads.body)).toBe(200);
+    expect(reads.body.data.map((r: { allowed: boolean; reason: string }) => [r.allowed, r.reason])).toContainEqual([
+      false,
+      "its organization's plan has ended",
+    ]);
+    // The MSP's admin, an owner there through the MSP, can't purge its
+    // items, and nothing is deleted.
+    expectRefused(await c.purge(c.admin), ITEMS_CLOSED);
+    expect(await c.itemThere()).toBe(true);
+    expect(await c.scriptReads(c.ownersToken)).toBe(200);
+
+    // Paid again: the admin's token and list work again at once.
+    await operator.set("msps", c.mspId, open("msp"));
+    expect(await c.assigned(c.clientAdmin)).toContain(c.itemId);
+    expect(await c.scriptReads(c.adminsToken)).toBe(200);
+
+    // Ended again: its own owner purges it, as an owner always can.
+    await operator.set("msps", c.mspId, paidUntil("msp", fromNow(-31 * DAY), false));
+    const purged = await c.purge(c.clientOwner);
+    expect(purged.status, JSON.stringify(purged.body)).toBe(200);
+    expect(await c.itemThere()).toBe(false);
   });
 
   test("an MSP names one of a client's own people as its owner when it adds the client, and the last of them who has joined stays", async ({
