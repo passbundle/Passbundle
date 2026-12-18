@@ -327,6 +327,16 @@ const rows: Row[] = [
     }),
   },
   {
+    // Who's using it (DESIGN.md, "Rollout"): counts and dates, no items, so
+    // Access reports opens it on its own.
+    name: "see the Rollout page",
+    allowed: [...ADMINS, "accessReports"],
+    request: async ({ orgId }) => ({
+      method: "GET",
+      path: `/api/keykeeper/organizations/${orgId}/rollout`,
+    }),
+  },
+  {
     // The reports load the organization's items. A custom role gets only the
     // items it reaches.
     name: "load the organization's items for reports",

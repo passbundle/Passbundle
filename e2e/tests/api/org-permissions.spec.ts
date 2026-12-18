@@ -86,6 +86,16 @@ const rows: Row[] = [
       path: `/api/organizations/${orgId}/users`,
     }),
   },
+  // Keykeeper: who's using it (DESIGN.md, "Rollout"). Custom roles with
+  // Access reports see it too (custom-roles.spec.ts).
+  {
+    name: "see the Rollout page",
+    allowed: ADMINS,
+    request: async ({ orgId }) => ({
+      method: "GET",
+      path: `/api/keykeeper/organizations/${orgId}/rollout`,
+    }),
+  },
   {
     name: "invite a member",
     allowed: ADMINS,
