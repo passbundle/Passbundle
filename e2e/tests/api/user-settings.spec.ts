@@ -4,7 +4,7 @@
 // vault when they change, and forgets them when the account's key changes.
 import { expect, test } from "@playwright/test";
 
-import { type Account, Api, encString, publicKey } from "./support";
+import { type Account, Api, encString, kemKeyChange, publicKey } from "./support";
 
 const get = (api: Api, who: Account | null) => api.call(who, "GET", "/api/keykeeper/settings");
 const put = (api: Api, who: Account, data: string) =>
@@ -61,6 +61,7 @@ test("changing the account's key forgets its settings, which nothing could read 
   const ana = await api.account("ana");
   expect((await put(api, ana, encString("settings-ana"))).status).toBe(200);
 
+  const kem = kemKeyChange(ana.kemPublicKey);
   const rotated = await api.call(ana, "POST", "/api/accounts/key-management/rotate-user-account-keys", {
     oldMasterKeyAuthenticationHash: ana.password,
     accountUnlockData: {
@@ -76,9 +77,11 @@ test("changing the account's key forgets its settings, which nothing could read 
       emergencyAccessUnlockData: [],
       organizationAccountRecoveryUnlockData: [],
     },
+    keykeeperKemPrivateKey: kem.keykeeperKemPrivateKey,
     accountKeys: {
       userKeyEncryptedAccountPrivateKey: encString(`new-private-key-${ana.email}`),
       accountPublicKey: publicKey(ana.email),
+      ...kem,
     },
     accountData: { ciphers: [], folders: [], sends: [] },
   });

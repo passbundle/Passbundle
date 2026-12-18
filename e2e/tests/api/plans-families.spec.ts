@@ -331,7 +331,7 @@ test.describe("where plans are enforced", () => {
     expect(bulkError(await api.call(owner, "POST", `/api/organizations/${orgId}/users/reinvite`, { ids: [invitedId] }), invitedId)).toBe("");
     expectOk(
       await api.call(owner, "POST", `/api/organizations/${orgId}/users/${waitingId}/confirm`, {
-        key: encString(`org-key-for-${waiting.email}`),
+        key: await api.orgKeyFor(owner, waiting),
       }),
     );
     expect(await seatsTaken(api, owner, orgId)).toBe(6);
@@ -353,7 +353,7 @@ test.describe("where plans are enforced", () => {
     const lateInvitedId = await idOf(api, owner, orgId, lateInvited);
     await operator.set(orgId, families());
     expect(await seatsTaken(api, owner, orgId)).toBe(8);
-    const lateKey = encString(`org-key-for-${late.email}`);
+    const lateKey = await api.orgKeyFor(owner, late);
     expectRefused(await api.call(owner, "POST", `/api/organizations/${orgId}/users/${lateId}/confirm`, { key: lateKey }), full(8));
     expect(
       bulkError(await api.call(owner, "POST", `/api/organizations/${orgId}/users/confirm`, { keys: [{ id: lateId, key: lateKey }] }), lateId),
@@ -615,8 +615,16 @@ test.describe("where plans aren't enforced", () => {
       expect(org.seats).toBe(20);
       expect(org.keykeeperPlan).toEqual({ enforced: false });
     }
-    // Apart from whose it is, the two entries are the same.
-    const apart = (org: any) => ({ ...org, id: null, name: null, organizationUserId: null });
+    // Apart from whose it is, the two entries are the same. Each one's key
+    // is its own organization key wrapped to the owner, a new wrap each time
+    // (api.orgKeyFor), so only its form is compared: quantum-safe in both.
+    const apart = (org: any) => ({
+      ...org,
+      id: null,
+      name: null,
+      organizationUserId: null,
+      key: String(org.key).startsWith("pq1."),
+    });
     expect(apart(family)).toEqual(apart(plain));
     await compare("GET", () => "/groups");
 

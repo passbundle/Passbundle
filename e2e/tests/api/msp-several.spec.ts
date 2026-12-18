@@ -76,8 +76,7 @@ test("someone on two MSPs' staff sees each one apart, with their role in each, a
   const refused = await api.call(dana, "POST", `/api/keykeeper/msp/${contoso}/clients`, {
     name: "Not Hers",
     collectionName: "2.x|y|z",
-    key: "2.x|y|z",
-    keys: { publicKey: "AAAA", encryptedPrivateKey: "2.x|y|z" },
+    ...(await api.orgCreation(dana, "Not Hers")),
   });
   expect(refused.status).toBe(403);
 
