@@ -81,7 +81,7 @@ export async function joinByEmail(
     "POST",
     `/api/organizations/${orgId}/users/${memberId}/confirm`,
     {
-      key: encString(`org-key-for-${member.email}`),
+      key: await api.orgKeyFor(owner, member),
     },
   );
   expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);

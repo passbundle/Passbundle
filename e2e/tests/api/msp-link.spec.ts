@@ -14,7 +14,7 @@ import { port } from "../../paths.mjs";
 
 import { type MatrixRow, permissionMatrix } from "./matrix";
 import { httpsReceiver, throwawayCert, verifyWebhook, waitFor } from "./siem";
-import { type Account, Api, encString, withMasterPassword } from "./support";
+import { type Account, Api, withMasterPassword } from "./support";
 
 const INVALID = "That code isn't valid. A code works once, for 7 days: ask your MSP for a new one.";
 const OWNERS_ONLY = "Only this organization's own owners can join it to an MSP.";
@@ -341,7 +341,7 @@ test("an owner joins their organization to an MSP: its staff wait for the owner,
   // lists the technician to confirm there, as in any client.
   const adminMember = members.find((m) => m.email === admin.email)!;
   const confirmed = await api.call(owner, "POST", `/api/organizations/${orgId}/users/${adminMember.id}/confirm`, {
-    key: encString(`org-key-for-${admin.email}`),
+    key: await api.orgKeyFor(owner, admin),
   });
   expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
   const afterwards = await api.call(admin, "GET", `/api/keykeeper/msp/${mspId}/pending`);

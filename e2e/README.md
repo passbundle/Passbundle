@@ -88,6 +88,7 @@ The site rules tests (`tests/site-rules.spec.ts`) sign the hand-made rules (`too
 - No sleeps. Wait on what the page shows.
 - No live network beyond the local server.
 - Timezone UTC, locale en-US.
+- No organization key wrapped with RSA (DESIGN.md, "Quantum-safe encryption"). Each server scans its database as it stops, the run's global teardown scans the ones still running (`rsa-wraps.mjs`), and a type 3 to 6 string in `users_organizations.akey` or a hybrid private key column fails the run.
 
 ## Google Chrome (tier 2)
 

@@ -17,7 +17,7 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 
 import { brand, familyLinkUiServerPort, port } from "../paths.mjs";
 
-import { fingerprintPhrase } from "./support/fingerprint";
+import { hybridFingerprintPhrase } from "./support/fingerprint";
 import { DAY, fromNow, type PlansServer, startPlansServer } from "./support/plans";
 import { reloadVault, signUp, webUserFor, type WebUser } from "./support/web";
 
@@ -61,7 +61,7 @@ async function joinWithLink(page: Page, link: string): Promise<string> {
   await expect(page.getByTestId("family-join-invited")).toHaveText(`family-owner invited you to join ${FAMILY}.`);
   await page.getByTestId("family-join-button").click();
   const phrase = page.getByTestId("family-join-phrase");
-  await expect(phrase).toHaveText(fingerprintPhrase);
+  await expect(phrase).toHaveText(hybridFingerprintPhrase);
   return (await phrase.textContent())!;
 }
 
@@ -234,8 +234,9 @@ test("on a server that doesn't enforce plans, a family made with New organizatio
   await ada.page.goto(link);
   await expect(ada.page.getByTestId("family-join-invited")).toHaveText(`self-family-owner invited you to join ${family}.`);
   await ada.page.getByTestId("family-join-button").click();
+  // Her account's phrase, over its quantum-safe key: eight words.
   const phrase = ada.page.getByTestId("family-join-phrase");
-  await expect(phrase).toHaveText(fingerprintPhrase);
+  await expect(phrase).toHaveText(hybridFingerprintPhrase);
   const adaPhrase = (await phrase.textContent())!;
   await expect(ada.page.getByTestId("family-join-done")).toContainText("An owner or admin lets you in.");
 
