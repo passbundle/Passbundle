@@ -33,6 +33,8 @@ import {
 import { brand, connectorServerPort, hostResolverRules, port } from "../paths.mjs";
 
 import { extensionIdOf, launchWithExtension, openPopup } from "./support/extension";
+// The master password hash the apps send, from the account's own KDF settings.
+import { masterPasswordHash } from "./support/two-step";
 import { signUp, webUserFor, type WebUser } from "./support/web";
 
 const e2eDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -89,17 +91,6 @@ test.use({ launchOptions: { args: [rules] }, baseURL: vault, ignoreHTTPSErrors: 
 
 async function apiClient(): Promise<APIRequestContext> {
   return apiRequest.newContext({ baseURL: serverAddress, ignoreHTTPSErrors: true });
-}
-
-/** The master password hash the apps send, from the account's own KDF settings. */
-async function masterPasswordHash(http: APIRequestContext, user: WebUser): Promise<string> {
-  const prelogin = await http.post("/identity/accounts/prelogin", { data: { email: user.email } });
-  expect(prelogin.status(), await prelogin.text()).toBe(200);
-  const kdf = await prelogin.json();
-  expect(kdf.kdf, "these tests derive PBKDF2 keys only").toBe(0);
-  const salt = user.email.trim().toLowerCase();
-  const masterKey = crypto.pbkdf2Sync(user.password, salt, kdf.kdfIterations, 32, "sha256");
-  return crypto.pbkdf2Sync(masterKey, user.password, 1, 32, "sha256").toString("base64");
 }
 
 function signInForm(user: WebUser, hash: string) {
@@ -200,8 +191,14 @@ async function addSecurityKey(context: BrowserContext, page: Page, user: WebUser
   await dialog.getByRole("textbox", { name: /^Name/ }).fill("Test key");
   await dialog.getByRole("button", { name: "Read key" }).click();
   await expect(dialog.getByText('Use the "Save" button below to activate this security key')).toBeVisible();
-  // Saved, the dialog closes and the list says it's on.
+  // Saved, it's the account's first method, so its two-step recovery code
+  // shows, once (the server keeps only its hash). Closed, the dialog closes
+  // and the list says it's on.
   await dialog.getByRole("button", { name: "Save" }).click();
+  const recovery = page.getByRole("dialog").filter({ has: page.getByTestId("two-step-recovery-shown-once") });
+  await expect(recovery.locator("code")).toHaveText(/^\s*([A-Z2-7]{4} ){7}[A-Z2-7]{4}\s*$/);
+  await recovery.getByRole("button", { name: "Close" }).first().click();
+  await expect(recovery).toBeHidden();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("heading", { name: /^Passkey\s+Turned on/ })).toBeVisible();
   return key.credential();

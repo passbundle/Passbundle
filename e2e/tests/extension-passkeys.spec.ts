@@ -9,6 +9,12 @@
 // that counts its sign-ins in one of their own logins is refused before it
 // signs, since the server won't take its raised counter (DESIGN.md,
 // "Passkeys"; docs/core.md, "Passkeys", "A counter that can't be saved").
+//
+// Where the person's own setting, or an organization they're a member of,
+// asks again before a passkey sign-in on the site, the extension's window has
+// them confirm it's them, with their master password here, before it signs;
+// Cancel signs nothing; and a setting for other sites asks nothing (DESIGN.md,
+// "Asking again before a passkey sign-in (D38)").
 import type { APIRequestContext, BrowserContext, Page } from "@playwright/test";
 
 import crypto from "node:crypto";
@@ -298,4 +304,109 @@ test("a passkey that counts its sign-ins, in a member's own login where the orga
     await other.context.close();
     fs.rmSync(other.profile, { recursive: true, force: true });
   }
+});
+
+/**
+ * The person's own "Ask again before signing in with a passkey" on these
+ * sites, as the web vault and the apps send it: the sites encrypted with the
+ * account's key, with the master password's hash.
+ */
+async function askAgainOn(request: APIRequestContext, account: RealAccount, sites: string[]) {
+  const set = await request.put("/api/keykeeper/accounts/passkey-ask-again", {
+    headers: auth(account),
+    data: {
+      mode: "chosenSites",
+      encryptedSites: encrypt(account.userKey, JSON.stringify(sites)),
+      masterPasswordHash: account.passwordHash,
+    },
+  });
+  expect(set.status(), await set.text()).toBe(200);
+}
+
+/** In the passkey window: the check, asked again, answered with the master password. */
+async function confirmItsYou(choose: Page, password: string) {
+  await expect(choose.getByText("Confirm it's you before signing in with a passkey on this site.")).toBeVisible();
+  await choose.getByLabel(/Master password/).fill(password);
+  await answerAndClose(choose, choose.getByRole("button", { name: "Continue" }));
+}
+
+test("where the person's setting asks again on the site, the window asks for the master password before it signs, and Cancel signs nothing; a setting for other sites asks nothing", async ({
+  context,
+  extensionId,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const ana = await realAccount(request, "passkeys-ask-again");
+  const anas = passkeyKeys();
+  await ownPasskeyLogin(request, ana, "Ana's passkey", 0, anas.keyValue);
+  await askAgainOn(request, ana, ["passkeys.example.test"]);
+
+  const popup = await openPopup(context, extensionId);
+  await logInPopup(popup, { email: ana.email, name: "ana", password: ana.password });
+  const page = await context.newPage();
+  await page.goto(site);
+  await siteKnows(page, anas.publicKey);
+
+  // Picked, it asks; Cancel leaves the window on the passkeys, with nothing
+  // signed.
+  const choose = await chooser(context, page);
+  await row(choose, "Ana's passkey").click();
+  await expect(choose.getByText("Confirm it's you before signing in with a passkey on this site.")).toBeVisible();
+  await choose.getByRole("button", { name: "Cancel" }).click();
+  await expect(row(choose, "Ana's passkey")).toBeVisible();
+  await expect(page.getByRole("status")).not.toHaveText(/Signed in/);
+  // Picked again, the master password typed: signed in.
+  await row(choose, "Ana's passkey").click();
+  await confirmItsYou(choose, ana.password);
+  await expect(page.getByRole("status")).toHaveText("Signed in with a passkey, signature checked");
+
+  // Someone whose setting names other sites isn't asked here.
+  const ben = await realAccount(request, "passkeys-ask-again-elsewhere");
+  const bens = passkeyKeys();
+  await ownPasskeyLogin(request, ben, "Ben's passkey", 0, bens.keyValue);
+  await askAgainOn(request, ben, ["mail.example.test"]);
+  const other = await launchWithExtension();
+  try {
+    const otherPopup = await openPopup(other.context, await extensionIdOf(other.context));
+    await logInPopup(otherPopup, { email: ben.email, name: "ben", password: ben.password });
+    const otherPage = await other.context.newPage();
+    await otherPage.goto(site);
+    await siteKnows(otherPage, bens.publicKey);
+    const pick = await chooser(other.context, otherPage);
+    await answerAndClose(pick, row(pick, "Ben's passkey"));
+    await expect(otherPage.getByRole("status")).toHaveText("Signed in with a passkey, signature checked");
+  } finally {
+    await other.context.close();
+    fs.rmSync(other.profile, { recursive: true, force: true });
+  }
+});
+
+test("where an organization asks again on every site, its member is asked though their own setting is off", async ({
+  extensionId,
+  context,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const owner = await realAccount(request, "passkeys-ask-again-owner");
+  const cara = await realAccount(request, "passkeys-ask-again-member");
+  const caras = passkeyKeys();
+  await ownPasskeyLogin(request, cara, "Cara's passkey", 0, caras.keyValue);
+  const org = await realOrganization(request, owner, "Ask Again Clinic");
+  const frontDesk = await realCollection(request, owner, org, "Front desk");
+  await realMember(request, owner, org, cara, [{ id: frontDesk, readOnly: false, hidePasswords: false, manage: false }]);
+  const set = await request.put(`/api/keykeeper/organizations/${org.id}/passkey-ask-again`, {
+    headers: auth(owner),
+    data: { mode: "everySite", masterPasswordHash: owner.passwordHash },
+  });
+  expect(set.status(), await set.text()).toBe(200);
+
+  const popup = await openPopup(context, extensionId);
+  await logInPopup(popup, { email: cara.email, name: "cara", password: cara.password });
+  const page = await context.newPage();
+  await page.goto(site);
+  await siteKnows(page, caras.publicKey);
+  const choose = await chooser(context, page);
+  await row(choose, "Cara's passkey").click();
+  await confirmItsYou(choose, cara.password);
+  await expect(page.getByRole("status")).toHaveText("Signed in with a passkey, signature checked");
 });

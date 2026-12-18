@@ -74,6 +74,8 @@ The tests of changing an account's key (`tests/api/key-change.spec.ts`) start a 
 
 The tests of an item's files (`tests/api/attachment-uploads.spec.ts`) start a server of their own whose storage limit for files is 64 KB, for a person and for an organization (`KK_ATTACHMENT_LIMIT=64`, upstream's `USER_ATTACHMENT_LIMIT` and `ORG_ATTACHMENT_LIMIT`), on `KK_ATTACHMENT_UPLOADS_SERVER_PORT` (default 8215). They make its storage fail by putting a plain file where an item's folder of files goes, in that server's data folder.
 
+The tests of the two-step recovery code (`tests/api/two-step-recovery-code.spec.ts`) start a server of their own with the admin page on (`KK_ADMIN_TOKEN`, a token they make up for the run), on `KK_TWO_STEP_ADMIN_SERVER_PORT` (default 8225), to show the page has no way to turn anyone's two-step login off.
+
 The site rules tests (`tests/site-rules.spec.ts`) sign the hand-made rules (`tools/site-rules/rules.json`) with the test vectors' composite key (`docs/vectors/signed-releases-v2.json`) through `tools/site-rules/sign.mjs`, serve the feed over plain HTTP on 127.0.0.1 on `KK_SITE_RULES_FEED_PORT` (default 8190), and start two servers of their own that mirror it as an operator's feed (`KK_SITE_RULES_FEED`, `KK_SITE_RULES_FEED_KEY`): one as signed on `KK_SITE_RULES_SERVER_PORT` (default 8191), and one with a byte of its manifest changed on `KK_SITE_RULES_CHANGED_SERVER_PORT` (default 8192). Every other test server mirrors no feed (`SITE_RULES_FEED=none`), so none reaches PassBundle's feed on the internet.
 
 ## Website screenshots
