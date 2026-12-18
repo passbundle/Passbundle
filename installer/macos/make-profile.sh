@@ -3,8 +3,8 @@
 # their MDM: macOS takes managed settings only from a profile the MDM installs.
 # It sets what Install-PassBundle.ps1 sets on Windows. For Chrome and Edge, it:
 #   - force-installs the PassBundle extension (IDs are fixed here, never passed in),
-#   - pins it to the toolbar, where people see whether PassBundle is locked,
-#     unless --no-pin,
+#   - with --pin, pins it to the toolbar, where people see whether PassBundle
+#     is locked (off without it, unlike Windows and Linux: see below),
 #   - turns off the browser's own password saving and filling,
 #   - optionally turns off card and address autofill,
 #   - optionally gives the extension its server address and the client's
@@ -27,17 +27,19 @@
 # managed setting (piece 6)").
 # The same options make the same profile, so the MDM replaces it in place: a
 # profile made without --allow-local-vaults takes an earlier one's "on" away,
-# and one made with --no-pin takes an earlier one's pin away.
+# and one made without --pin takes an earlier one's pin away.
 # The pin is the browsers' ExtensionSettings policy, with an entry for our
 # extensions only. A managed preference has one value, so two profiles can't
 # each add entries to it: where the MDM already sets ExtensionSettings for
-# Chrome or Edge in a profile of its own, only one of the two counts. There,
-# make this one with --no-pin and add our entries to that one. See DESIGN.md,
+# Chrome or Edge in a profile of its own (an extension blocklist, often), only
+# one of the two counts, and nobody is told which. So the pin is only with
+# --pin, for an MDM that doesn't manage Chrome's or Edge's extensions; one
+# that does adds our entries to its own profile instead. See DESIGN.md,
 # "Pinned to the toolbar".
 #
 #   ./make-profile.sh --disable-card-autofill > PassBundle.mobileconfig
 #   ./make-profile.sh --browsers edge > PassBundle.mobileconfig
-#   ./make-profile.sh --no-pin > PassBundle.mobileconfig
+#   ./make-profile.sh --pin > PassBundle.mobileconfig
 #   ./make-profile.sh --server-url https://vault.example.com --enrollment-token <token> \
 #     --join-secret <secret> --org-key <fingerprint> > PassBundle.mobileconfig
 #   (the MSP console's install command has all three)
@@ -91,7 +93,7 @@ token=""
 join_secret=""
 org_key=""
 local_vaults=""
-pin=yes
+pin=""
 
 # True when $1 has no newline, carriage return, or other control character.
 plain() {
@@ -129,7 +131,7 @@ while [ $# -gt 0 ]; do
     --disable-address-autofill) address=yes ;;
     --keep-browser-password-manager) keep_password_manager=yes ;;
     --allow-local-vaults) local_vaults=on ;;
-    --no-pin) pin="" ;;
+    --pin) pin=yes ;;
     --server-url)
       [ $# -ge 2 ] || fail "--server-url needs the server's address."
       # HTTPS only, and nothing that could break out of the profile's XML.
@@ -210,8 +212,8 @@ pins() { # store-extension field value
   printf '\t\t\t</dict>\n'
 }
 
-# A browser's policies: our extension forced and pinned, and its password
-# manager off.
+# A browser's policies: our extension forced (and pinned, with --pin), and
+# its password manager off.
 browser() { # domain name uuid display store-extension update-url pin-field pin-value
   payload_start "$1" "$2" "$3" "$4"
   printf '\t\t\t<key>ExtensionInstallForcelist</key>\n\t\t\t<array>\n\t\t\t\t<string>%s;%s</string>\n\t\t\t</array>\n' "$5" "$6"

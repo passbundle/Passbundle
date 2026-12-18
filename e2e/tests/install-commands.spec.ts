@@ -9,9 +9,10 @@
 // With the panel's "Allow offline vaults on these devices" checked, each
 // command carries its script's flag, the real scripts take it, and the phone
 // settings have local_vaults (DESIGN.md, "The managed setting (piece 6)").
-// "Pin PassBundle to the browser's toolbar" is ticked when the panel opens,
-// and the Mac profile pins the extension; unticked, each command carries its
-// script's flag to leave it unpinned (DESIGN.md, "Pinned to the toolbar").
+// "Pin PassBundle to the browser's toolbar" is ticked for Windows and Linux
+// when the panel opens, and unticked adds the scripts' flag to leave it
+// unpinned; for the Mac it's unticked, and ticked adds make-profile.sh's
+// --pin (DESIGN.md, "Pinned to the toolbar").
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -150,12 +151,10 @@ test("the install command comes for Windows, Mac, and Linux with the same token,
   // which also takes OfferToSaveLogins.
   expect(profile.split("<key>PasswordManagerEnabled</key>\n\t\t\t<false/>")).toHaveLength(4);
   expect(profile.split("<key>OfferToSaveLogins</key>\n\t\t\t<false/>")).toHaveLength(2);
-  // Pinned to the toolbar, as the panel's checkbox says by default: Chrome's
-  // entry for its store extension and for a build loaded by hand, and Edge's.
-  await expect(panel.getByRole("checkbox", { name: `Pin ${brand.name} to the browser's toolbar` })).toBeChecked();
-  expect(profile.split("<key>toolbar_pin</key>\n\t\t\t\t\t<string>force_pinned</string>")).toHaveLength(3);
-  expect(profile.split("<key>toolbar_state</key>\n\t\t\t\t\t<string>force_shown</string>")).toHaveLength(3);
-  expect(profile).toContain(`<key>${brand.extension.chromiumId}</key>\n\t\t\t\t<dict>\n\t\t\t\t\t<key>toolbar_pin</key>`);
+  // Not pinned on a Mac unless asked for: the checkbox is unticked there, and
+  // the profile has no extension settings, which could hide the MDM's own.
+  await expect(panel.getByRole("checkbox", { name: `Pin ${brand.name} to the browser's toolbar` })).not.toBeChecked();
+  expect(profile).not.toContain("ExtensionSettings");
 
   // Back to Windows: the same command as before.
   await choose("Windows");
@@ -265,7 +264,7 @@ test("with offline vaults allowed, every command carries the flag, the Mac profi
   expect(await phoneKeys()).toEqual(["server_url", "org_key_fingerprint"]);
 });
 
-test("unpinned, every command carries the flag, the Linux script takes it, and the Mac profile pins nothing", async ({
+test("pinning: unticked, the Windows and Linux commands carry their flag; on a Mac, ticked adds --pin, and the profile pins only then", async ({
   browser,
 }, testInfo) => {
   test.setTimeout(150_000);
@@ -286,20 +285,23 @@ test("unpinned, every command carries the flag, the Linux script takes it, and t
   const choose = (platform: string) =>
     panel.getByTestId("msp-install-platform").getByText(platform, { exact: true }).click();
 
-  // Ticked when the panel opens: the command as it always was.
   const pin = panel.getByRole("checkbox", { name: `Pin ${brand.name} to the browser's toolbar` });
+  const macLine = `Only if your MDM doesn't already manage Chrome or Edge extensions; otherwise add ${brand.name}'s pin to that profile.`;
+
+  // Windows, ticked when the panel opens: the command as it always was.
   await expect(pin).toBeChecked();
   await expect(command).toHaveText(new RegExp(`-OrgKey '${PART}'$`));
+  await expect(panel).not.toContainText(macLine);
   await pin.uncheck();
-
-  // Windows: the switch at the end.
   await expect(command).toHaveText(
     new RegExp(`^\\.\\\\${escape(brand.installScript)} -ServerUrl '${SERVER}' -EnrollmentToken '${PART}' -JoinSecret '${PART}' -OrgKey '${PART}' -NoPin$`),
   );
 
-  // Linux: the flag, and the real script takes it, stopping only at its root check.
+  // Linux: the same choice, so the flag, and the real script takes it,
+  // stopping only at its root check.
   await choose("Linux");
   await expect(command).toHaveAttribute("data-platform", "linux");
+  await expect(pin).not.toBeChecked();
   const linuxShape = new RegExp(
     `^\\./${escape(brand.installScriptMacLinux)} --server-url '${SERVER}' --enrollment-token '${PART}' --join-secret '${PART}' --org-key '${PART}' --no-pin$`,
   );
@@ -315,25 +317,41 @@ test("unpinned, every command carries the flag, the Linux script takes it, and t
     expect(ran.stderr.trim()).toBe("Run this as root (sudo, or the RMM's script step).");
   }
 
-  // A Mac: the flag in the profile command, and the real make-profile.sh
-  // writes a profile with no extension settings, which replaces a pinned one.
+  // A Mac: a choice of its own, unticked, with its one line, a note above the
+  // command that's easy to see, and no flag.
   await choose("Mac");
   await expect(command).toHaveAttribute("data-platform", "macos");
+  await expect(pin).not.toBeChecked();
+  await expect(panel).toContainText(macLine);
+  await expect(panel.getByTestId("msp-install-mac-pin-note")).toContainText(
+    `If your MDM already manages Chrome or Edge extensions, leave Pin unticked and add ${brand.name}'s pin to that profile instead.`,
+  );
+  await expect(panel.getByTestId("msp-install-mac-pin-note")).toBeVisible();
+  await expect(command).toHaveText(new RegExp(`--org-key '${PART}' > ${escape(brand.macProfile)}$`));
+  // Ticked: --pin, and the real make-profile.sh pins Chrome's store extension
+  // and a build loaded by hand, and Edge's, with nothing else in the entries.
+  await pin.check();
   const macShape = new RegExp(
-    `^\\./make-profile\\.sh --server-url '${SERVER}' --enrollment-token '${PART}' --join-secret '${PART}' --org-key '${PART}' --no-pin > ${escape(brand.macProfile)}$`,
+    `^\\./make-profile\\.sh --server-url '${SERVER}' --enrollment-token '${PART}' --join-secret '${PART}' --org-key '${PART}' --pin > ${escape(brand.macProfile)}$`,
   );
   await expect(command).toHaveText(macShape);
   await expect(panel.getByTestId("msp-install-app-command")).toHaveText(`./${brand.installScriptMacLinux}`);
   const made = run((await command.textContent())!, macShape, path.join(installer, "macos/make-profile.sh"), "make-profile.sh");
   expect(made.status, made.stderr).toBe(0);
   const profile = fs.readFileSync(path.join(made.dir, brand.macProfile), "utf8");
-  expect(profile).not.toContain("ExtensionSettings");
-  expect(profile).not.toContain("toolbar_");
+  expect(profile.split("<key>ExtensionSettings</key>")).toHaveLength(3);
+  expect(profile.split("<key>toolbar_pin</key>\n\t\t\t\t\t<string>force_pinned</string>")).toHaveLength(3);
+  expect(profile.split("<key>toolbar_state</key>\n\t\t\t\t\t<string>force_shown</string>")).toHaveLength(3);
+  expect(profile).toContain(`<key>${brand.extension.chromiumId}</key>\n\t\t\t\t<dict>\n\t\t\t\t\t<key>toolbar_pin</key>`);
   expect(profile.split("<key>ExtensionInstallForcelist</key>")).toHaveLength(3);
+  expect(profile).not.toContain(`${brand.extension.chromiumId};`);
 
-  // Ticked again: gone from the command.
+  // Back to Windows: its own choice, still unticked; ticked again, the flag goes.
+  await choose("Windows");
+  await expect(pin).not.toBeChecked();
+  await expect(command).toHaveText(new RegExp(`-OrgKey '${PART}' -NoPin$`));
   await pin.check();
-  await expect(command).toHaveText(new RegExp(`--org-key '${PART}' > ${escape(brand.macProfile)}$`));
+  await expect(command).toHaveText(new RegExp(`-OrgKey '${PART}'$`));
 });
 
 // A Chrome or Edge build loaded by hand has PassBundle's own extension ID
