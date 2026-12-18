@@ -4,7 +4,7 @@
 // See DESIGN.md, "A company's own IT".
 import { expect, test } from "@playwright/test";
 
-import { Api, type Account, encString, publicKey } from "./support";
+import { Api, type Account, encString } from "./support";
 
 const ACCEPTED = 1;
 const MASTER_PASSWORD = 1;
@@ -20,11 +20,7 @@ async function create(api: Api, owner: Account, name: string, preset?: "business
     collectionName: encString(`everyone-${name}`),
     adminsCollectionName: preset === "business" ? encString(`admins-${name}`) : undefined,
     preset,
-    key: encString(`org-key-for-${owner.email}`),
-    keys: {
-      publicKey: publicKey(`org-${name}`),
-      encryptedPrivateKey: encString(`org-private-${name}`),
-    },
+    ...(await api.orgCreation(owner, name)),
   });
 }
 
@@ -56,7 +52,7 @@ async function confirmAccepted(api: Api, owner: Account, orgId: string) {
   for (const member of await api.members(owner, orgId)) {
     if (member.status !== ACCEPTED) continue;
     const confirmed = await api.call(owner, "POST", `/api/organizations/${orgId}/users/${member.id}/confirm`, {
-      key: encString(`org-key-for-${member.email}`),
+      key: await api.orgKeyFor(owner, { orgId, membershipId: member.id }),
     });
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
   }
@@ -254,8 +250,7 @@ test("making an organization follows upstream's rules", async ({ request }) => {
     name: "No Admins Co",
     collectionName: encString("everyone"),
     preset: "business",
-    key: encString("key"),
-    keys: { publicKey: publicKey("no-admins"), encryptedPrivateKey: encString("private") },
+    ...(await api.orgCreation(owner, "No Admins Co")),
   });
   expect(noAdmins.status).toBe(400);
   expect(noAdmins.body.message).toMatch(/Admins collection/);

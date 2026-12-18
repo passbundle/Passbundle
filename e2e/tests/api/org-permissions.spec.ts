@@ -151,7 +151,7 @@ const rows: Row[] = [
       return {
         method: "POST",
         path: `/api/organizations/${ctx.orgId}/users/${id}/confirm`,
-        data: { key: encString(`org-key-for-${pending.email}`) },
+        data: { key: await ctx.api.orgKeyFor(ctx.owner, pending) },
         check: async (allowed) => {
           const status = (await members(ctx)).find((m) => m.id === id)!.status;
           expect(status).toBe(allowed ? 2 : 1);

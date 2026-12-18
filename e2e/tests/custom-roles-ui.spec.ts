@@ -15,13 +15,13 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { Api } from "./api/support";
 import {
-  encryptTo,
   realAccount,
   realCollection,
   realLogin,
   realOrganization,
   type LoginValues,
   type RealAccount,
+  wrapOrganizationKey,
 } from "./support/vault-crypto";
 import {
   acceptRole,
@@ -328,7 +328,7 @@ test("a custom role that manages shared folders sees the items in the folders it
   await api.acceptRole(poc, org.id);
   const pocId = (await api.members(owner, org.id)).find((m) => m.email === poc.email)!.id;
   const confirmed = await api.call(owner, "POST", `/api/organizations/${org.id}/users/${pocId}/confirm`, {
-    key: encryptTo(poc.publicKey, org.key),
+    key: wrapOrganizationKey(poc, org.id, org.key),
   });
   expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
 

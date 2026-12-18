@@ -1,11 +1,13 @@
 // The MSP console in the web vault: set up an MSP, add a client, add a
 // technician, and the technician gets into the client without anyone
 // confirming them by hand. Both accounts are real, made through the UI, since
-// confirming encrypts the org key to the technician's real public key.
+// confirming wraps the org key to the technician's real hybrid public key
+// (`pq1.`, DESIGN.md, "Quantum-safe encryption").
 import { expect, test, type Page } from "@playwright/test";
 
 import { brand } from "../paths.mjs";
 
+import { keepsHybridOrgKey } from "./api/support";
 import { acceptRole, chooseRole, reloadVault, signUpWithAuthenticator, webUserFor } from "./support/web";
 
 /** A toast message. Toasts here have no ARIA role, so find them by text. */
@@ -170,6 +172,23 @@ test("an MSP admin adds a client and a technician, and the technician gets in on
   await techClient.getByRole("link", { name: "Admin console" }).click();
   await expect(tech).toHaveURL(/#\/organizations\/[^/]+\/members/);
   await expect(tech.getByText(techUser.email).first()).toBeVisible();
+
+  // The console wrapped the client's key to the technician's hybrid key, and
+  // the technician's web vault opens it: the client's shared folder and its
+  // item open for them. The admin console's vault lists items only inside a
+  // shared folder (upstream's "All collections" lists folders alone), so they
+  // open Everyone, where the admin added it; its name is encrypted with the
+  // client's key too.
+  const clientId = /organizations\/([0-9a-f-]{36})\//.exec(tech.url())![1];
+  expect(await keepsHybridOrgKey(clientId, techUser.email)).not.toBe(false);
+  await tech.goto(`/#/organizations/${clientId}/vault`);
+  await expect(tech.getByRole("link", { name: "Members", exact: true })).toBeVisible();
+  await tech.getByRole("button", { name: "Everyone", exact: true }).first().click();
+  await expect(tech).toHaveURL(/collectionId=[0-9a-f-]{36}/);
+  await tech.getByText("Front desk PC").first().click();
+  const techOpened = tech.getByRole("dialog", { name: /^View/ });
+  await expect(techOpened.getByRole("textbox", { name: "Username" })).toHaveValue("frontdesk@acme.test");
+  await techOpened.getByRole("button", { name: "Close" }).first().click();
 
   // Technicians can't manage the MSP.
   await tech.goto("/#/msp");

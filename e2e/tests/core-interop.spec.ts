@@ -9,6 +9,7 @@ import path from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { keepsHybridOrgKey } from "./api/support";
 import { core, coreTool, serverCertificate } from "./support/core";
 import { newItem, reloadVault, signUp, webUserFor } from "./support/web";
 
@@ -67,8 +68,13 @@ test("the core and the web vault read each other's items, personal and an organi
     notes: "Made by the web vault, for Contoso.",
   });
 
+  // The web vault made the organization's key for its owner as a hybrid wrap
+  // (`pq1.`, DESIGN.md, "Quantum-safe encryption"), never RSA (null on
+  // PostgreSQL, where the database isn't read here).
+  expect(await keepsHybridOrgKey(orgId, user.email)).not.toBe(false);
+
   // The core opens what the web vault made, the organization's item with the
-  // organization key it unwraps with the account's private key.
+  // organization key it opens with the account's hybrid key.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pb-interop-"));
   const cert = await serverCertificate(dir);
   const read = core(dir, cert, user, {
