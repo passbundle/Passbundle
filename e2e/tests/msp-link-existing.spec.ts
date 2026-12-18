@@ -115,7 +115,8 @@ test("the owner of an organization that already uses PassBundle joins it to an M
     "Once that admin confirms Alpine Dental in their MSP console, the rest of Woodgrove IT's people, and anyone it adds later, are let in automatically, without anyone here comparing their phrases, as long as Alpine Dental lets people in when they accept an invitation (Settings, Joining and security). Each one is listed under What Woodgrove IT did here, on this page.",
   );
   await expect(join).not.toContainText("confirms each of them");
-  await expect(join).toContainText("Alpine Dental keeps its members, items, collections, policies, and plan.");
+  // Who pays isn't said: this server doesn't enforce plans (DESIGN.md, "Who pays for a client").
+  await expect(join).toContainText("Alpine Dental keeps its members, items, collections, and policies.");
   await expect(join).toContainText("You can remove Woodgrove IT at any time, on this page.");
   await join.getByRole("button", { name: "Join Woodgrove IT" }).click();
   // The notice asks for the admin, not everyone added.
