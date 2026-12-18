@@ -8,7 +8,7 @@
 import { expect, test } from "@playwright/test";
 
 import { type MatrixRow, permissionMatrix } from "./matrix";
-import { type Account, Api, encString, publicKey } from "./support";
+import { type Account, Api, encString, kemKeyChange, publicKey } from "./support";
 
 const get = (api: Api, who: Account | null) => api.call(who, "GET", "/api/keykeeper/last-used");
 const put = (api: Api, who: Account, data: string) =>
@@ -84,6 +84,7 @@ test("changing the account's key forgets its map, which nothing could read anymo
   const ana = await api.account("ana");
   expect((await put(api, ana, encString("last-used-ana"))).status).toBe(200);
 
+  const kem = kemKeyChange(ana.kemPublicKey);
   const rotated = await api.call(ana, "POST", "/api/accounts/key-management/rotate-user-account-keys", {
     oldMasterKeyAuthenticationHash: ana.password,
     accountUnlockData: {
@@ -99,9 +100,11 @@ test("changing the account's key forgets its map, which nothing could read anymo
       emergencyAccessUnlockData: [],
       organizationAccountRecoveryUnlockData: [],
     },
+    keykeeperKemPrivateKey: kem.keykeeperKemPrivateKey,
     accountKeys: {
       userKeyEncryptedAccountPrivateKey: encString(`new-private-key-${ana.email}`),
       accountPublicKey: publicKey(ana.email),
+      ...kem,
     },
     accountData: { ciphers: [], folders: [], sends: [] },
   });
