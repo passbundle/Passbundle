@@ -8,7 +8,7 @@
 import { expect, test } from "@playwright/test";
 
 import { type MatrixRow, permissionMatrix } from "./matrix";
-import { type Account, Api, encString, publicKey, serverDatabase } from "./support";
+import { type Account, Api, encString, kemKeyChange, publicKey, serverDatabase } from "./support";
 
 type Editor = { id: string | null; name: string | null; email: string | null } | null;
 type Version = {
@@ -694,6 +694,7 @@ test("changing the account's key deletes its own items' history, not its organiz
   const item = (await api.call(ana, "GET", `/api/ciphers/${personal}`)).body;
   const profile = (await api.call(ana, "GET", "/api/accounts/profile")).body;
   const enrolled = profile.organizations.filter((o: { resetPasswordEnrolled: boolean }) => o.resetPasswordEnrolled);
+  const kem = kemKeyChange(ana.kemPublicKey);
   const rotated = await api.call(ana, "POST", "/api/accounts/key-management/rotate-user-account-keys", {
     oldMasterKeyAuthenticationHash: ana.password,
     accountUnlockData: {
@@ -712,9 +713,11 @@ test("changing the account's key deletes its own items' history, not its organiz
         resetPasswordKey: encString(`recovery-${o.id}`),
       })),
     },
+    keykeeperKemPrivateKey: kem.keykeeperKemPrivateKey,
     accountKeys: {
       userKeyEncryptedAccountPrivateKey: encString(`new-private-key-${ana.email}`),
       accountPublicKey: publicKey(ana.email),
+      ...kem,
     },
     accountData: {
       ciphers: [{ ...login(ana, null, "two-new-key"), id: personal, lastKnownRevisionDate: item.revisionDate }],
