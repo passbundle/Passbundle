@@ -5485,7 +5485,7 @@ How it's built: `apps/browser/src/autofill/keykeeper/generated-saves.ts` in the 
 | Sign-up with the menu's suggested password, sent | asks to save, before and after it's sent | right | asks to save* |
 | The same, left before it's sent | nothing saved | right | nothing saved |
 | A single-page app's sign-up with it | asks to save | right | asks to save* |
-| A change-password page with it | asks to update | right | asks to update* |
+| A change-password page with it | asks to update | right | no prompt (it doesn't keep the current password, as measured on the plain change-password form) |
 | A sign-up with it that the site turns down | asks to save before it's sent, nothing after | right | asks to save* |
 | The suggested password first, then the username | asks to save | right | asks to save* |
 | A login added by hand from the popup on a site | named with "www." | right | named with "www.", and a password the site's rules turn down |
