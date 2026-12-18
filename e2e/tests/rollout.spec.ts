@@ -59,6 +59,18 @@ async function ageEvents(userId: string, days: number) {
 const number = (card: Locator, key: string) =>
   card.locator(`[data-testid="rollout-number"][data-number="${key}"] span`).first();
 
+/**
+ * What's wider than the room it has, and by how much: the page itself, which
+ * scrolls inside <main> rather than the document, and its cards and tables,
+ * which cut off what doesn't fit instead of scrolling. A pixel is rounding.
+ */
+const tooWide = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("main, main bit-card, main bit-table")]
+      .map((e) => ({ what: e.tagName.toLowerCase(), by: e.scrollWidth - e.clientWidth }))
+      .filter(({ by }) => by > 1),
+  );
+
 /** The people's rows, top to bottom: each one's name, status, and last active. */
 async function rows(page: Page) {
   const people = page.getByTestId("rollout-person");
@@ -66,7 +78,7 @@ async function rows(page: Page) {
   for (const row of await people.all()) {
     found.push([
       (await row.getByTestId("rollout-person-name").innerText()).trim(),
-      (await row.getByTestId("rollout-person-status").innerText()).split("\n")[0].trim(),
+      (await row.getByTestId("rollout-person-status").innerText()).trim().split("\n")[0].trim(),
       (await row.getByTestId("rollout-person-last-active").innerText()).trim(),
     ]);
   }
@@ -79,7 +91,7 @@ test("an MSP admin sees a client's rollout, and whom to help first, in the conso
 }, testInfo) => {
   test.skip(!!process.env.KK_DATABASE_URL, "moves events back in the SQLite database");
   test.setTimeout(240_000);
-  // A laptop's width: nothing on the pages scrolls sideways.
+  // A laptop's width: nothing on the pages scrolls sideways or is cut off.
   await page.setViewportSize({ width: 1280, height: 800 });
   const token = tokenOf(page);
   const adminUser = webUserFor("rollout-msp-admin", testInfo.repeatEachIndex);
@@ -135,13 +147,13 @@ test("an MSP admin sees a client's rollout, and whom to help first, in the conso
   await expect(number(card, "stopped")).toHaveText("1");
   await expect(number(card, "neverStarted")).toHaveText("1");
   await expect(number(card, "extension")).toHaveText("1");
-  await expect(card.getByTestId("rollout-using-line")).toHaveText(/^1 of \d+ using it$/);
+  await expect(card.getByTestId("rollout-using-line")).toHaveText("1 of 4 using it");
   await expect(card.getByTestId("rollout-bar")).toBeVisible();
   await expect(card.locator('[data-testid="rollout-number"][data-number="stopped"]')).toHaveAttribute(
     "title",
     "Used it before, and nothing for 14 days or more.",
   );
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await tooWide(page)).toEqual([]);
   await testInfo.attach("rollout-msp", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
 
   await card.getByTestId("rollout-open-client").click();
@@ -157,6 +169,7 @@ test("an MSP admin sees a client's rollout, and whom to help first, in the conso
   const anas = page.getByTestId("rollout-person").filter({ hasText: ana.email });
   await expect(anas.getByTestId("rollout-person-last-did")).toHaveText("Signed in, today");
   await expect(anas.getByTestId("rollout-person-device").first()).toHaveText("Chrome extension, today");
+  expect(await tooWide(page)).toEqual([]);
   await testInfo.attach("rollout-msp-people", {
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
@@ -171,7 +184,7 @@ test("an MSP admin sees a client's rollout, and whom to help first, in the conso
     ["rollout-ui-ben", "Stopped using it", "21 days ago"],
     ["rollout-ui-cy", "Never started", "never"],
   ]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await tooWide(page)).toEqual([]);
   await testInfo.attach("rollout-organization", {
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
