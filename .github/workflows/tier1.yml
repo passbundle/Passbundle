@@ -36,10 +36,16 @@ permissions:
 
 concurrency:
   group: tier1-${{ github.repository }}-${{ github.ref }}
-  # A newer push to a PR replaces its running build. On main, a running build
-  # finishes (the test server and the Mac's extension deploy from main's
-  # newest green build) and only the newest waiting one runs after it.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # A newer push to a PR replaces its running build. On a base branch a
+  # running build finishes and only the newest waiting one runs after it:
+  # main here (the test server and the Mac's extension deploy from main's
+  # newest green build), and keykeeper in passbundle-server and
+  # passbundle-clients, whose CI calls this with their own ref (until
+  # December 17, 2026 their merges cancelled each other's runs, and most
+  # never finished). GitHub keeps one waiting run per group: a merge whose
+  # run is still waiting when the next merge lands is tested only as part
+  # of the next.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/keykeeper' }}
 
 jobs:
   refs:
