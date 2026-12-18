@@ -136,7 +136,9 @@ test("picks three logins, confirms with the master password, and a window goes t
   await expect(picker.getByTestId("keykeeper-several")).toContainText(
     "Each new password is saved to its item before its site is touched",
   );
-  await expect(picker.getByTestId("keykeeper-several-outlook")).toContainText("0 have an authenticator key");
+  await expect(picker.getByTestId("keykeeper-several-outlook")).toContainText(
+    "With an authenticator key, likely to go through on their own: 0.",
+  );
 
   // The master password, at that moment; then a window of its own opens.
   await picker.getByTestId("keykeeper-several-start").click();
