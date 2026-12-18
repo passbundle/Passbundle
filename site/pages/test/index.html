@@ -1,0 +1,37 @@
+<!--
+index: no
+title: Test pages
+description: Sign-in, sign-up, and two-step code forms for watching the PassBundle browser extension work. Nothing you type on them is sent anywhere.
+-->
+<p class="test-notice">A test page. Nothing you type is sent anywhere. Use made-up details.</p>
+<h1>Test pages</h1>
+<p class="lead">Forms for trying the PassBundle browser extension, including sign-ins that password managers often get wrong. Each page says what to watch for.</p>
+<p>New to PassBundle? <a href="/test/start/">PassBundle in 10 minutes</a> walks through them one step at a time.</p>
+
+<h2>Before you start</h2>
+<p>Use a PassBundle account you can practice in, with the browser extension signed in. Then save a made-up login for this site: on the <a href="/test/sign-up/">sign-up page</a>, type these, click Create account, and click Save when PassBundle asks.</p>
+<dl class="test-details">
+  <dt>Email</dt>
+  <dd>demo@example.com</dd>
+  <dt>Password</dt>
+  <dd>Demo-password-1</dd>
+  <dt>Two-step code</dt>
+  <dd>any 6 digits, like 123456</dd>
+  <dt>PIN</dt>
+  <dd>1234</dd>
+</dl>
+<p>For the code pages, edit that login in PassBundle and add an authenticator key, such as JBSWY3DPEHPK3PXP. Then a code box gets the login's one-time code. One-time codes are a Premium feature.</p>
+
+<h2>The pages</h2>
+<ul class="test-list">
+  <li><a href="/test/sign-in/">A plain sign-in</a><span>The email and password fill from PassBundle's menu.</span></li>
+  <li><a href="/test/email-first/">Email on one page, password on the next</a><span>The email fills first, then the password on the next page.</span></li>
+  <li><a href="/test/two-step-code/">Sign-in, then a two-step code</a><span>The code box never gets the password, and the code is never saved as one.</span></li>
+  <li><a href="/test/masked-code/">Sign-in, then a masked code box</a><span>The same with a code box that hides what's typed, as a password box does.</span></li>
+  <li><a href="/test/password-and-code/">A password and a code box on one page</a><span>The password goes in the password box, never in the code box.</span></li>
+  <li><a href="/test/sign-up/">Sign-up with password rules</a><span>The password PassBundle makes meets the page's rules.</span></li>
+  <li><a href="/test/change-password/">Change password</a><span>PassBundle updates the right login, and doesn't save a second one.</span></li>
+  <li><a href="/test/pin/">A PIN beside a password</a><span>The password fills, and the PIN box stays empty.</span></li>
+  <li><a href="/test/frames/">Sign-in forms in frames</a><span>A frame from this site fills; the same form from another site doesn't.</span></li>
+  <li><a href="/test/late-sign-in/">A sign-in that loads late</a><span>A form drawn after the page loads still gets the menu and fills.</span></li>
+</ul>

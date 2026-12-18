@@ -1,0 +1,28 @@
+<!--
+index: no
+title: Test page: email first, then the password
+description: A sign-in that asks for the email, then the password on the next page, for watching the PassBundle extension fill both. Nothing is sent.
+script: test-pages
+-->
+<p class="test-notice">A test page. Nothing you type is sent anywhere. Use made-up details.</p>
+<h1>Email on one page, password on the next</h1>
+<p class="lead">Watch for: PassBundle fills the email on the first page, and the password on the next.</p>
+<form class="test-form" data-done="Signed in (nothing was sent)" aria-labelledby="form-title">
+  <h2 id="form-title">Sign in to the test site</h2>
+  <div class="test-stage">
+  <label for="email">Email</label>
+  <input id="email" name="email" type="email" autocomplete="username" required>
+    <button class="button primary" type="button" data-next disabled>Next</button>
+  </div>
+  <div class="test-stage" hidden>
+    <p>Signing in as <span data-echo="email"></span></p>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" data-required>
+    <button class="button primary" type="submit" disabled>Sign in</button>
+  </div>
+</form>
+<div class="test-done" id="test-done" role="status" tabindex="-1" hidden>
+  <p id="test-done-text"></p>
+  <button class="button" type="button" data-restart>Start over</button>
+</div>
+<p class="test-more"><a href="/test/">All test pages</a></p>

@@ -64,6 +64,8 @@ function htmlFiles(dir) {
   });
 }
 
+const TEST_NOTICE = "A test page. Nothing you type is sent anywhere. Use made-up details.";
+const frames = [];
 let links = 0;
 const todos = [];
 const structuredData = new Map();
@@ -109,6 +111,26 @@ for (const file of htmlFiles(dist)) {
   // recovery, sign-in approvals, and legacy contacts are on the new keys
   // (quantum-safe pieces 1 to 5). Take this out in the change that adds it.
   if (/quantum/i.test(html.replace(/<script\b[\s\S]*?<\/script>/gi, ""))) problems.push(`${rel}: mentions quantum, which waits until quantum-safe pieces 1 to 5 ship (QS10)`);
+  // The test pages (README, "Test pages") keep out of search engines, say at
+  // the top that nothing typed is sent, and can't send anything: no form has
+  // an action or a method, every form is the test pages' script's, and its
+  // submit buttons start disabled, so without the script nothing can be
+  // sent at all (the CSP's form-action 'none' refuses it too). No other
+  // page has a form.
+  const route = `/${rel.split(path.sep).join("/").replace(/index\.html$/, "")}`;
+  if (route.startsWith("/test/")) {
+    if (!html.includes('<meta name="robots" content="noindex">')) problems.push(`${rel}: a test page has to keep out of search engines ("index: no")`);
+    if (html.match(/<main\b[^>]*>\s*(?:<div class="paper">\s*)?<p class="test-notice">([^<]*)<\/p>/)?.[1] !== TEST_NOTICE) {
+      problems.push(`${rel}: a test page starts with <p class="test-notice">${TEST_NOTICE}</p>`);
+    }
+    if (/<form\b[^>]*\s(?:action|method)=/i.test(html)) problems.push(`${rel}: a test page's form has no action or method: its script handles it, and nothing is sent`);
+    if (/<form\b/i.test(html) && !html.includes('<script src="/test-pages.js" defer></script>')) problems.push(`${rel}: has a form without the test pages' script (script: test-pages)`);
+    for (const [tag] of html.matchAll(/<form\b[^>]*>/gi)) if (!/\sclass="test-form"/.test(tag)) problems.push(`${rel}: a test page's form is a test-form: ${tag}`);
+    for (const [tag] of html.matchAll(/<button\b[^>]*\stype="submit"[^>]*>/gi)) if (!/\sdisabled[\s>]/.test(tag)) problems.push(`${rel}: a submit button on a test page starts disabled, for its script to turn on: ${tag}`);
+  } else if (/<form\b/i.test(html)) {
+    problems.push(`${rel}: has a form, and only the test pages have forms`);
+  }
+  for (const [, src] of html.matchAll(/<iframe\b[^>]*\ssrc="([^"]*)"/g)) frames.push({ rel, route, src });
   // A mailto: link whose words are an address writes to that address.
   for (const [, to, words] of html.matchAll(/<a\b[^>]*href="mailto:([^"?]+)[^"]*"[^>]*>([^<]*@[^<]*)<\/a>/g)) {
     if (decodeURIComponent(to) !== words.trim()) problems.push(`${rel}: a link says ${words.trim()} and writes to ${decodeURIComponent(to)}`);
@@ -123,6 +145,35 @@ if (!fs.readFileSync(path.join(dist, "_headers"), "utf8").includes(`script-src '
 }
 
 const site = JSON.parse(fs.readFileSync(path.join(here, "site.json"), "utf8"));
+
+// Frames: a page may frame only this site's pages and testPages.otherSite's
+// (the same files), its address's CSP lets it (frame-src), and the address
+// of each page it frames lets this site and the other site frame it
+// (frame-ancestors).
+const headerBlocks = new Map();
+{
+  let current = null;
+  for (const line of fs.readFileSync(path.join(dist, "_headers"), "utf8").split("\n")) {
+    if (line.trim() === "" || line.trim().startsWith("#")) continue;
+    if (!/^\s/.test(line)) headerBlocks.set((current = line.trim()), headerBlocks.get(line.trim()) ?? []);
+    else if (current) headerBlocks.get(current).push(line.trim());
+  }
+}
+const cspFor = (route) => (headerBlocks.get(route) ?? []).find((l) => l.startsWith("Content-Security-Policy:")) ?? "";
+for (const { rel, route, src } of frames) {
+  const other = site.testPages?.otherSite;
+  const from = src.startsWith("/") ? "'self'" : other && src.startsWith(`${other}/`) ? other : null;
+  if (!from) {
+    problems.push(`${rel}: frames ${src}, which isn't this site's or testPages.otherSite's`);
+    continue;
+  }
+  if (!new RegExp(`frame-src [^;]*${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(cspFor(route))) problems.push(`_headers: ${route} frames ${src}, and its CSP's frame-src doesn't allow ${from}`);
+  const target = from === "'self'" ? src : src.slice(other.length);
+  const ancestors = cspFor(target.split(/[?#]/)[0]).match(/frame-ancestors ([^;]*)/)?.[1] ?? "";
+  if (!ancestors.includes("'self'") || !ancestors.includes(other) || !ancestors.includes(ORIGIN)) {
+    problems.push(`_headers: ${target} is framed by ${route}, and its CSP's frame-ancestors doesn't allow this site and testPages.otherSite`);
+  }
+}
 
 // Search engines: "indexed" in site.json decides, and what the build wrote
 // for them has to agree with it. Not indexed is an X-Robots-Tag: noindex

@@ -1,0 +1,21 @@
+<!--
+index: no
+layout: frame
+title: Test page: a sign-in form in a frame
+description: The sign-in form the frames test page shows twice, once from this site and once from another. Nothing you type is sent anywhere.
+script: test-pages
+-->
+<p class="test-notice">A test page. Nothing you type is sent anywhere. Use made-up details.</p>
+<form class="test-form" data-done="Signed in (nothing was sent)" aria-labelledby="form-title">
+  <h1 id="form-title">Sign in to the test site</h1>
+  <p>This form is on <span data-host>this site</span>.</p>
+  <label for="email">Email</label>
+  <input id="email" name="email" type="email" autocomplete="username" required>
+  <label for="password">Password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required>
+  <button class="button primary" type="submit" disabled>Sign in</button>
+</form>
+<div class="test-done" id="test-done" role="status" tabindex="-1" hidden>
+  <p id="test-done-text"></p>
+  <button class="button" type="button" data-restart>Start over</button>
+</div>

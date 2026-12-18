@@ -1,0 +1,30 @@
+<!--
+index: no
+title: Test page: sign-up with password rules
+description: A sign-up form with password rules, for watching the PassBundle extension make a password that meets them and offer to save it. Nothing is sent.
+script: test-pages
+-->
+<p class="test-notice">A test page. Nothing you type is sent anywhere. Use made-up details.</p>
+<h1>Sign-up with password rules</h1>
+<p class="lead">Watch for: the password PassBundle makes in the Password box meets every rule under it, and goes in both password boxes.</p>
+<form class="test-form" data-done="Account created (nothing was sent)" aria-labelledby="form-title">
+  <h2 id="form-title">Create an account on the test site</h2>
+  <label for="email">Email</label>
+  <input id="email" name="email" type="email" autocomplete="username" required>
+  <label for="new-password">Password</label>
+  <input id="new-password" name="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="64" passwordrules="minlength: 12; maxlength: 64; required: upper; required: lower; required: digit;" data-rules="password-rules" aria-describedby="password-rules" required>
+  <ul class="test-rules" id="password-rules">
+    <li data-rule="length:12-64"><span class="sr-only rule-state">Not yet: </span>12 to 64 characters</li>
+    <li data-rule="upper"><span class="sr-only rule-state">Not yet: </span>A capital letter</li>
+    <li data-rule="lower"><span class="sr-only rule-state">Not yet: </span>A small letter</li>
+    <li data-rule="digit"><span class="sr-only rule-state">Not yet: </span>A number</li>
+  </ul>
+  <label for="confirm-password">Confirm password</label>
+  <input id="confirm-password" name="confirm-password" type="password" autocomplete="new-password" data-same-as="new-password" required>
+  <button class="button primary" type="submit" disabled>Create account</button>
+</form>
+<div class="test-done" id="test-done" role="status" tabindex="-1" hidden>
+  <p id="test-done-text"></p>
+  <button class="button" type="button" data-restart>Start over</button>
+</div>
+<p class="test-more"><a href="/test/">All test pages</a></p>
