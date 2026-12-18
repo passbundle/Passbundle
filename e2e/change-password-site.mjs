@@ -16,6 +16,10 @@
 //   maxlength of its own.
 // - www.airfrance.com: the standard form, under a name with published rules.
 //
+// Every site also has a sign-in page, /cp/login, for "Check sign-in": the
+// site's password signs in, to a page with a Sign out link; anything else
+// shows the form again with an error. Signing in changes nothing.
+//
 // Every site keeps the account's password in memory. Tests set it and read it
 // back, with what was sent, at /cp/state?site=<host> on the fixture server.
 // Our own markup, as small as each pattern needs: no real site's code.
@@ -102,6 +106,24 @@ ${script}`,
 const changed = () =>
   page("Password changed", `<h1>Your password has been changed</h1>`);
 
+function signInForm(error = null) {
+  return page(
+    "Sign in",
+    `<h1>Sign in</h1>
+<form id="signin" action="/cp/login" method="post">
+  ${error ? `<p role="alert" id="error">${escape(error)}</p>` : ""}
+  <label for="email">Email</label>
+  <input type="email" id="email" name="email" autocomplete="username">
+  <label for="password">Password</label>
+  <input type="password" id="password" name="password" autocomplete="current-password">
+  <button type="submit">Sign in</button>
+</form>`,
+  );
+}
+
+const signedIn = () =>
+  page("Your account", `<h1>Welcome back</h1><p><a href="/cp/logout">Sign out</a></p>`);
+
 const codePage = () =>
   page(
     "Check your phone",
@@ -170,6 +192,19 @@ export async function handleChangePassword(req, res) {
   }
   const state = site(host);
 
+  if (url.pathname === "/cp/login" && req.method === "GET") {
+    req.resume();
+    return (send(res, 200, signInForm()), true);
+  }
+  if (url.pathname === "/cp/login" && req.method === "POST") {
+    const body = new URLSearchParams(await readBody(req));
+    const ok = body.get("password") === state.password;
+    state.signIns = [...(state.signIns ?? []), { at: Date.now(), ok }];
+    return (
+      send(res, 200, ok ? signedIn() : signInForm("That password isn't right.")),
+      true
+    );
+  }
   if (url.pathname === "/.well-known/change-password") {
     req.resume();
     const to =
