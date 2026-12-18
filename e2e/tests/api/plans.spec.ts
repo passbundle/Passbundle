@@ -2072,7 +2072,7 @@ test.describe("where plans are enforced", () => {
     expect(bulkError(await api.call(owner, "POST", `/api/organizations/${orgId}/users/reinvite`, { ids: [invitedId] }), invitedId)).toBe(
       ORGANIZATION_ENDED,
     );
-    const key = encString(`org-key-for-${waiting.email}`);
+    const key = await api.orgKeyFor(owner, waiting);
     expectRefused(await api.call(owner, "POST", `/api/organizations/${orgId}/users/${waitingId}/confirm`, { key }), ORGANIZATION_ENDED);
     expect(
       bulkError(await api.call(owner, "POST", `/api/organizations/${orgId}/users/confirm`, { keys: [{ id: waitingId, key }] }), waitingId),
@@ -2249,8 +2249,7 @@ test.describe("where plans are enforced", () => {
     const client = await api.call(admin, "POST", `/api/keykeeper/msp/${mspId}/clients`, {
       name: "Plans Pool Ended Second",
       collectionName: encString("collection"),
-      key: encString(`org-key-for-${admin.email}`),
-      keys: { publicKey: "cHVibGlj", encryptedPrivateKey: encString("private") },
+      ...(await api.orgCreation(admin, "Plans Pool Ended Second")),
     });
     expectRefused(client, POOL_ENDED);
     expectRefused(await api.call(admin, "POST", `/api/keykeeper/msp/${mspId}/staff`, { email: another.email, role: "technician" }), POOL_ENDED);
@@ -2533,12 +2532,11 @@ test.describe("where plans are enforced", () => {
     const tech = await api.account("plans-client-owner-tech");
     await api.addStaff(admin, mspId, tech, "technician");
     expect((await api.call(admin, "GET", `/api/keykeeper/msp/${mspId}`)).body.clientOwnerRequired).toBe(true);
-    const add = (name: string, owner?: string) =>
+    const add = async (name: string, owner?: string) =>
       api.call(admin, "POST", `/api/keykeeper/msp/${mspId}/clients`, {
         name,
         collectionName: encString("collection"),
-        key: encString(`org-key-for-${admin.email}`),
-        keys: { publicKey: "cHVibGlj", encryptedPrivateKey: encString("private") },
+        ...(await api.orgCreation(admin, name)),
         owner,
       });
 
@@ -2565,7 +2563,7 @@ test.describe("where plans are enforced", () => {
     // An owner confirms her (nothing vouched for her); then she's its own owner.
     await api.acceptRole(dana, clientId);
     const confirmed = await api.call(admin, "POST", `/api/organizations/${clientId}/users/${danas.id}/confirm`, {
-      key: encString(`org-key-for-${dana.email}`),
+      key: await api.orgKeyFor(admin, dana),
     });
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
     expect((await clientRow()).ownOwners).toEqual([{ email: dana.email, joined: true }]);

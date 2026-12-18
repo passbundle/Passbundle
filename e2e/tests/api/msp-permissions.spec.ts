@@ -121,7 +121,7 @@ const rows: Row[] = [
   {
     name: "add a client",
     allowed: ["mspAdmin"],
-    request: async (ctx) => {
+    request: async (ctx, _caller, account) => {
       const before = (await overview(ctx)).clients.length;
       return {
         method: "POST",
@@ -129,11 +129,8 @@ const rows: Row[] = [
         data: {
           name: "Another Client",
           collectionName: "2.aXY=|Y3Q=|bWFj",
-          key: "2.aXY=|Y3Q=|bWFj",
-          keys: {
-            publicKey: "cHVibGlj",
-            encryptedPrivateKey: "2.aXY=|Y3Q=|bWFj",
-          },
+          // As the caller's own console makes it: the key wrapped to them.
+          ...(await ctx.api.orgCreation(account ?? ctx.admin, "Another Client")),
         },
         check: async (allowed) =>
           expect((await overview(ctx)).clients.length - before).toBe(

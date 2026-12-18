@@ -7,7 +7,7 @@ import { createHmac } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
 
-import { Api, encString, type Account } from "./support";
+import { Api, type Account } from "./support";
 
 const USER = 2;
 const ADMIN = 1;
@@ -81,7 +81,7 @@ test("someone who must turn on two-step login is flagged until they do, then con
     (await api.call(person, "GET", "/api/keykeeper/organizations/two-step-needed")).body.data;
   const confirm = async (person: Account) =>
     api.call(owner, "POST", `/api/organizations/${orgId}/users/${(await membershipOf(person)).id}/confirm`, {
-      key: encString(`org-key-for-${person.email}`),
+      key: await api.orgKeyFor(owner, person),
     });
 
   // The member without two-step login: flagged both ways, and confirming fails.
