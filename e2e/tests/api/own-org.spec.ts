@@ -87,29 +87,26 @@ test("a company's organization starts with the Business preset and an install co
   expect(command.body.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
 });
 
-test("someone joins a company's organization with its install command, gets Everyone, and waits for the org key", async ({
+// Someone joining a company's organization with its install command, getting
+// Everyone, and waiting for the org key: tests/mail/install-command-join.spec.ts,
+// since only invited people join with it (D61) and an invitation waits for its
+// person only on a server that sends email. Here, someone nobody invited is
+// refused.
+test("someone nobody invited doesn't join a company's organization with its install command", async ({
   request,
 }) => {
   const api = new Api(request);
   const owner = await api.account("owner");
-  const orgId = await makeOrg(api, owner, "Harbor Freight Co", "business");
+  const orgId = await makeOrg(api, owner, "Pier Freight Co", "business");
   const { token } = (await install(api, owner, orgId)).body;
-
   const person = await api.account("person");
-  const info = await api.call(person, "POST", "/api/keykeeper/enrollment/info", { token });
-  expect(info.status, JSON.stringify(info.body)).toBe(200);
-  expect(info.body).toMatchObject({ organizationId: orgId, organizationName: "Harbor Freight Co" });
-
-  const joined = await api.call(person, "POST", "/api/keykeeper/enrollment/join", { token });
-  expect(joined.status, JSON.stringify(joined.body)).toBe(200);
-  expect(joined.body).toMatchObject({ organizationId: orgId, status: ACCEPTED });
-  expect(await api.orgsOf(person)).toEqual([]);
-
-  await confirmAccepted(api, owner, orgId);
-  expect(await api.orgsOf(person)).toEqual([orgId]);
-  const collections = await api.call(person, "GET", "/api/collections");
-  expect(collections.body.data).toHaveLength(1);
-  expect((await install(api, owner, orgId)).body.joins).toBe(1);
+  for (const path of ["/api/keykeeper/enrollment/info", "/api/keykeeper/enrollment/join"]) {
+    const refused = await api.call(person, "POST", path, { token });
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    expect(refused.body.message).toBe("Ask your IT team to invite you.");
+  }
+  expect((await api.members(owner, orgId)).map((m) => m.email)).not.toContain(person.email);
+  expect((await install(api, owner, orgId)).body.joins).toBe(0);
 });
 
 test("without a preset it's upstream's organization: no policies, and no install command until an owner makes one", async ({
@@ -221,6 +218,17 @@ test("a client that removes its MSP keeps Everyone for people who join, and make
   expect((await api.call(person, "POST", "/api/keykeeper/enrollment/info", { token: mspToken })).status).toBe(404);
   expect((await install(api, clientOwner, orgId)).body.token).toBeNull();
   const { token } = (await install(api, clientOwner, orgId, "POST")).body;
+  // Only people on the list join with it (D61): invited first. This server
+  // sends no email, so the invitation takes them in at once; the new
+  // command's join finds them in.
+  const invited = await api.call(clientOwner, "POST", `/api/organizations/${orgId}/users/invite`, {
+    emails: [person.email],
+    type: 2,
+    collections: [],
+    groups: [],
+    permissions: {},
+  });
+  expect(invited.status, JSON.stringify(invited.body)).toBe(200);
   const joined = await api.call(person, "POST", "/api/keykeeper/enrollment/join", { token });
   expect(joined.status, JSON.stringify(joined.body)).toBe(200);
   await confirmAccepted(api, clientOwner, orgId);

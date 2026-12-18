@@ -101,3 +101,20 @@ export async function verifyEmail(api: Api, account: Account) {
   });
   expect(verified.status, JSON.stringify(verified.body)).toBe(200);
 }
+
+/**
+ * Puts someone on an organization's list before they use its install command
+ * (DESIGN.md, "Only people on the list join (D61)"): a regular invitation from
+ * `inviter`, which on this server waits for them, as the command needs. Their
+ * email still has to be verified for the command to take it (`verifyEmail`).
+ */
+export async function inviteToJoin(api: Api, inviter: Account, orgId: string, person: Account) {
+  const invited = await api.call(inviter, "POST", `/api/organizations/${orgId}/users/invite`, {
+    emails: [person.email],
+    type: 2,
+    collections: [],
+    groups: [],
+    permissions: {},
+  });
+  expect(invited.status, JSON.stringify(invited.body)).toBe(200);
+}

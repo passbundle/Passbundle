@@ -1,13 +1,21 @@
 // A company with its own IT, in the web vault: "New organization" for a
 // business starts with the Business preset and an install command on the
-// organization's Settings page; someone who joins with it gets in without
-// anyone confirming them. See DESIGN.md, "A company's own IT".
+// organization's Settings page; someone the company invited who joins with it
+// gets in once approved. Only invited people join with the command (D61, "Only
+// people on the list join"), and an invitation waits for its person only on a
+// server that sends email, so these run there. See DESIGN.md, "A company's own
+// IT".
 import { generateKeyPairSync } from "node:crypto";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { Api } from "./api/support";
+import { mailServerPort } from "../paths.mjs";
+
+import { Api, encString } from "./api/support";
+import { verifyEmail } from "./mail/mailbox";
 import { confirmMember, signUp, signUpWithAuthenticator, webUserFor } from "./support/web";
+
+test.use({ baseURL: `https://127.0.0.1:${mailServerPort}`, ignoreHTTPSErrors: true });
 
 /** A toast message. Toasts here have no ARIA role, so find them by text. */
 const toast = (page: Page, text: string) => page.getByText(text, { exact: true });
@@ -62,7 +70,28 @@ test("a business's organization starts with its policies and an install command,
     privateKeyEncoding: { type: "pkcs8", format: "der" },
   });
   const person = await api.account("Dana Fox", `dana.fox-${Date.now()}@api.example.test`, publicKey.toString("base64"));
-  const joined = await api.call(person, "POST", "/api/keykeeper/enrollment/join", { token });
+  await verifyEmail(api, person);
+
+  // Someone nobody invited is refused by the command.
+  const refused = await api.call(person, "POST", "/api/keykeeper/enrollment/join", { token });
+  expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+  expect(refused.body.message).toBe("Ask your IT team to invite you.");
+
+  // The owner invites them from the Members page; the invitation waits for them.
+  await page.goto("/#/vault");
+  await page.goto(`${org}/members`);
+  await page.getByRole("button", { name: "Invite member" }).click();
+  const dialog = page.getByRole("dialog", { name: /Invite member/ });
+  await dialog.getByRole("textbox", { name: /Email/ }).fill(person.email);
+  await dialog.getByRole("button", { name: "Invite", exact: true }).click();
+  await expect(dialog).toBeHidden();
+
+  // This server sends email, so the Business preset enrolls them in account
+  // recovery as they join.
+  const joined = await api.call(person, "POST", "/api/keykeeper/enrollment/join", {
+    token,
+    resetPasswordKey: encString(`recovery-key-${person.email}`),
+  });
   expect(joined.status, JSON.stringify(joined.body)).toBe(200);
 
   // The command isn't limited to email domains, so the owner approves them

@@ -154,13 +154,18 @@ test("each person waiting comes with what vouches for them, for the apps to chec
     keykeeperSeals: { [v1.email]: seal(5) },
   });
   expect(refusedV1.status).toBe(400);
-  // Someone who joins with the install command, with a proof.
-  const joiner = await api.account("vouch-joiner");
-  const joined = await api.call(joiner, "POST", "/api/keykeeper/enrollment/join", {
+  // Someone who joins with the install command, with a proof, has to be
+  // invited first (D61), and an invitation waits for its person only on a
+  // server that sends email: that part is tests/mail/install-command-join.spec.ts.
+  // Someone nobody invited is refused, proof or not.
+  const uninvited = await api.account("vouch-uninvited");
+  const notListed = await api.call(uninvited, "POST", "/api/keykeeper/enrollment/join", {
     token: enrollment.body.token,
     proof: seal(6),
   });
-  expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+  expect(notListed.status, JSON.stringify(notListed.body)).toBe(400);
+  expect(notListed.body.message).toBe("Ask your IT team to invite you.");
+  expect(await pendingFor(api, admin, mspId, uninvited.email)).toBeUndefined();
   // A malformed proof is refused.
   const late = await api.account("vouch-late");
   expect(
@@ -188,17 +193,6 @@ test("each person waiting comes with what vouches for them, for the apps to chec
     inviteSeal,
     staffSeal: null,
   });
-  expect(await pendingFor(api, admin, mspId, joiner.email)).toMatchObject({
-    joining,
-    inviteSeal: null,
-    joinProof: seal(6),
-    enrollmentSecret: secret,
-  });
-  // The organizations list says the same.
-  const everywhere = await api.call(admin, "GET", "/api/keykeeper/organizations/pending");
-  expect(
-    everywhere.body.data.find((p: { email: string }) => p.email === joiner.email),
-  ).toMatchObject({ joinProof: seal(6), enrollmentSecret: secret, joining });
 });
 
 test("a change made without a seal never keeps an old one's word", async ({ request }) => {
@@ -301,17 +295,27 @@ test("the seals that vouched for someone are used up once they're confirmed", as
     (await api.call(admin, "DELETE", `/api/organizations/${orgId}/users/${member.id}`)).status,
   ).toBe(200);
 
-  // Back through the install command, which leaves seals as they are: the
-  // invitation's seal was used, so nothing vouches for them now.
+  // Removed, they're off the organization's list, so the install command
+  // doesn't take them back (D61); invited again without a seal, the used
+  // seal doesn't come back: nothing vouches for them now.
   const enrollment = await api.call(
     admin,
     "GET",
     `/api/keykeeper/msp/${mspId}/clients/${orgId}/enrollment`,
   );
-  const joined = await api.call(person, "POST", "/api/keykeeper/enrollment/join", {
+  const refused = await api.call(person, "POST", "/api/keykeeper/enrollment/join", {
     token: enrollment.body.token,
   });
-  expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+  expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+  expect(refused.body.message).toBe("Ask your IT team to invite you.");
+  const again = await api.call(admin, "POST", `/api/organizations/${orgId}/users/invite`, {
+    emails: [person.email],
+    type: 2,
+    collections: [],
+    groups: [],
+    permissions: {},
+  });
+  expect(again.status, JSON.stringify(again.body)).toBe(200);
   expect(await pendingFor(api, admin, mspId, person.email)).toMatchObject({ inviteSeal: null });
 });
 

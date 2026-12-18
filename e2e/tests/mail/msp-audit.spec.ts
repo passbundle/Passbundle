@@ -1,8 +1,13 @@
 // The MSP audit log: every MSP action, with who did it, to which client and
-// person, newest first. Names and emails are copied in when it happens.
+// person, newest first. Names and emails are copied in when it happens. A
+// join with the install command needs an invitation waiting for its person
+// (D61, "Only people on the list join"), which only a server that sends
+// email keeps waiting, so this runs there.
 import { expect, test } from "@playwright/test";
 
-import { Api } from "./support";
+import { Api, encString } from "../api/support";
+
+import { inviteToJoin, joinByEmail, verifyEmail } from "./mailbox";
 
 type Event = {
   date: string;
@@ -37,16 +42,23 @@ test("the audit log records each MSP action and who did it, newest first", async
     "POST",
     `/api/keykeeper/msp/${mspId}/clients/${orgId}/enrollment`,
   );
-  await api.call(person, "POST", "/api/keykeeper/enrollment/join", {
+  // Invited first: an upstream invitation, which the MSP's log doesn't record.
+  await inviteToJoin(api, admin, orgId, person);
+  await verifyEmail(api, person);
+  const joined = await api.call(person, "POST", "/api/keykeeper/enrollment/join", {
     token: replaced.body.token,
+    resetPasswordKey: encString(`recovery-key-${person.email}`),
   });
+  expect(joined.status, JSON.stringify(joined.body)).toBe(200);
   await api.confirmPending(admin, mspId);
   await api.call(
     admin,
     "DELETE",
     `/api/keykeeper/msp/${mspId}/staff/${tech.userId}`,
   );
-  await api.addMember(admin, orgId, owner, "owner");
+  // The client's own owner, invited by email and confirmed by the admin.
+  await api.giveAuthenticator(owner);
+  await joinByEmail(api, admin, orgId, "Audit Dental", owner, { type: 0 });
   await api.call(owner, "DELETE", `/api/keykeeper/organizations/${orgId}/msp`);
 
   // The technician was removed, so read as the admin.
@@ -82,7 +94,7 @@ test("the audit log records each MSP action and who did it, newest first", async
       ],
       ["member_confirmed", admin.email, "Audit Dental", person.email, null],
       ["staff_removed", admin.email, null, tech.email, null],
-      // addMember confirms the owner through upstream's confirm.
+      // The owner is confirmed through upstream's confirm.
       ["member_confirmed", admin.email, "Audit Dental", owner.email, null],
       ["client_removed_msp", owner.email, "Audit Dental", null, null],
     ].reverse(),

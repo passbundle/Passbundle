@@ -60,8 +60,17 @@ test("an install command's token is kept hashed and sealed, shown again to admin
     }
     expect(db("SELECT COUNT(*) FROM msp_clients WHERE enrollment_token_hash = ? AND enrollment_token LIKE 'v2.%'", sha256(token))).toBe(1);
   }
-  // The old one stops working; the new one finds the client.
+  // The old one stops working; the new one finds the client, for someone on
+  // its list (D61: invited first; on this server, in at once).
   const joiner = await api.account("rest-joiner");
+  const invited = await api.call(admin, "POST", `/api/organizations/${orgId}/users/invite`, {
+    emails: [joiner.email],
+    type: 2,
+    collections: [],
+    groups: [],
+    permissions: {},
+  });
+  expect(invited.status, JSON.stringify(invited.body)).toBe(200);
   expect((await api.call(joiner, "POST", "/api/keykeeper/enrollment/info", { token: first })).status).not.toBe(200);
   const info = await api.call(joiner, "POST", "/api/keykeeper/enrollment/info", { token });
   expect(info.status, JSON.stringify(info.body)).toBe(200);

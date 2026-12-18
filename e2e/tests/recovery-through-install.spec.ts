@@ -1,20 +1,25 @@
 // The whole path from an MSP's install command to account recovery, with real
-// keys: the extension asks someone whether to join a Business client, saying
+// keys: the client invites someone (only invited people join with the command,
+// D61), and the extension asks them whether to join a Business client, saying
 // its admins could then reset their master password; they join, and the
 // extension encrypts their user key to the client's public key; an MSP admin
 // approves them and recovers their account; and they sign in with the new
 // password to an intact vault. If the extension's recovery key were wrong in any way,
 // the last step would fail. Runs on the server that sends email, since the
 // server only offers account recovery with email.
-import type { Page } from "@playwright/test";
+import { request as requests, type Page } from "@playwright/test";
 
 import { mailServerPort } from "../paths.mjs";
 
+import { Api } from "./api/support";
+import { verifyEmail } from "./mail/mailbox";
 import { addLogin } from "./support/autofill";
 import {
   answerAndClose,
   createAccount,
   expect,
+  extensionAccessToken,
+  inviteFromConsole,
   logInPopup,
   openPopup,
   test,
@@ -74,6 +79,18 @@ test("an MSP admin recovers the account of someone who joined through the instal
   await web.close();
   const popup = await openPopup(context, extensionId);
   await logInPopup(popup, person, mailServer);
+
+  // The client invites them, and they verify their email, which the command
+  // needs of an invited address (D61, "Only people on the list join").
+  await inviteFromConsole(admin, "Recovery Dental", person.email);
+  const mailApi = await requests.newContext({ baseURL: mailServer, ignoreHTTPSErrors: true });
+  await verifyEmail(new Api(mailApi), {
+    email: person.email,
+    password: person.password,
+    token: await extensionAccessToken(context),
+    userId: "",
+  });
+  await mailApi.dispose();
 
   // The install command hands the extension the token and the server through
   // browser policy; here the test hands them over directly, then runs the same

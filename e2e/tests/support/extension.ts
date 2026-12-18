@@ -161,3 +161,44 @@ export async function answerAndClose(page: Page, button: Locator) {
     }),
   ]);
 }
+
+/**
+ * The signed-in account's access token, from the extension's background, for
+ * a test to act as that person over the API (verifying their email, say).
+ */
+export async function extensionAccessToken(context: BrowserContext): Promise<string> {
+  return context.serviceWorkers()[0].evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const main = (self as any).bitwardenMain;
+    const userId = await new Promise<string>((resolve) => {
+      const subscription = main.accountService.activeAccount$.subscribe(
+        (account: { id: string } | null) => {
+          if (account) {
+            resolve(account.id);
+            setTimeout(() => subscription.unsubscribe());
+          }
+        },
+      );
+    });
+    return (await main.tokenService.getAccessToken(userId)) as string;
+  });
+}
+
+/**
+ * An MSP admin invites someone into a client from its Members page, reached
+ * through the console's Admin console, as only invited people join with the
+ * install command (DESIGN.md, "Only people on the list join (D61)").
+ */
+export async function inviteFromConsole(admin: Page, client: string, email: string) {
+  await admin.goto("/#/msp");
+  const link = admin.getByTestId(`msp-client-${client}`).getByRole("link", { name: "Admin console" });
+  const orgId = /organizations\/([0-9a-f-]{36})/.exec((await link.getAttribute("href"))!)![1];
+  await admin.goto("/#/vault");
+  await admin.goto(`/#/organizations/${orgId}/members`);
+  await admin.getByRole("button", { name: "Invite member" }).click();
+  const dialog = admin.getByRole("dialog", { name: /Invite member/ });
+  await dialog.getByRole("textbox", { name: /Email/ }).fill(email);
+  await dialog.getByRole("button", { name: "Invite", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  return orgId;
+}
