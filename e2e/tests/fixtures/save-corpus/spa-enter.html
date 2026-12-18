@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Chat</title>
+  </head>
+  <body>
+    <!-- A single-page app that signs in when Enter is pressed in the
+         password field: no form element, no button, a fetch to the site's
+         API, and the page never loads another. -->
+    <main id="app">
+      <h1>Sign in to chat</h1>
+      <label for="username">Username</label>
+      <input id="username" type="text" autocomplete="username" />
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" />
+      <p>Press Enter to sign in.</p>
+    </main>
+    <script>
+      document.getElementById("password").addEventListener("keydown", async (event) => {
+        if (event.key !== "Enter") {
+          return;
+        }
+        const answer = await fetch("/save/api/sign-in", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            username: document.getElementById("username").value,
+            password: document.getElementById("password").value,
+          }),
+        });
+        if (answer.ok) {
+          document.getElementById("app").innerHTML = "<h1>Your chats</h1><p>You're signed in.</p>";
+        }
+      });
+    </script>
+  </body>
+</html>

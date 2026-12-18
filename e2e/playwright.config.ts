@@ -97,14 +97,15 @@ export default defineConfig({
     { name: "cli", testDir: "tests/cli" },
     {
       name: "chromium",
-      testIgnore: ["api/**", "mail/**", "cli/**", "firefox/**", "autofill-corpus.spec.ts"],
+      testIgnore: ["api/**", "mail/**", "cli/**", "firefox/**", "autofill-corpus.spec.ts", "save-corpus.spec.ts"],
       use: { ...devices["Desktop Chrome"] },
     },
-    // The autofill corpus and scoreboard, ours and upstream's extension
-    // (KK_UPSTREAM_EXTENSION), in a tier 1 job of its own.
+    // The autofill corpus and the save corpus, with their scoreboards, ours
+    // and upstream's extension (KK_UPSTREAM_EXTENSION), in a tier 1 job of
+    // their own.
     {
       name: "corpus",
-      testMatch: "autofill-corpus.spec.ts",
+      testMatch: ["autofill-corpus.spec.ts", "save-corpus.spec.ts"],
       use: { ...devices["Desktop Chrome"] },
     },
     // The extension's Firefox build in a real Firefox (KK_FIREFOX), through
