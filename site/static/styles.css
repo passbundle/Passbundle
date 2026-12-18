@@ -5056,6 +5056,328 @@ main.doc > .paper {
 }
 
 /* ======================================================================
+   Rollout guides (/msp/rollout/, its script, /business/rollout/): reading
+   pages wrapped in .guide, with a timeline, the script's lines beside what
+   to show, and a print layout that fits each on one or two sheets.
+   ====================================================================== */
+.paper .guide-links {
+  font-size: 15px;
+  color: var(--muted);
+  margin-top: 16px;
+}
+
+/* The week, day by day: the day on the left, what to do beside it. */
+.timeline {
+  display: grid;
+  grid-template-columns: 9em minmax(0, 1fr);
+  margin: 28px 0 0;
+}
+
+.timeline dt {
+  font-weight: 700;
+  color: var(--brand-strong);
+  padding: 16px 16px 16px 0;
+  border-top: 1px solid var(--divider);
+}
+
+.timeline dd {
+  margin: 0;
+  padding: 16px 0;
+  border-top: 1px solid var(--divider);
+}
+
+.paper .timeline dd > p {
+  margin-top: 8px;
+}
+
+.paper .timeline dd > p:first-child {
+  margin-top: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  .timeline dt {
+    color: var(--brand);
+  }
+}
+
+/* The script: each part's spoken lines, with what to show beside them. */
+.say {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid var(--divider);
+}
+
+.paper .say h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 21px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.say-count {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-grid;
+  place-items: center;
+  align-self: center;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+  background: var(--brand-tint-strong);
+  color: var(--brand-strong);
+}
+
+@media (prefers-color-scheme: dark) {
+  .say-count {
+    color: var(--brand);
+  }
+}
+
+.say-time {
+  margin-left: auto;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.say-body {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 24px;
+  margin-top: 14px;
+}
+
+.paper .say-label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.paper .say-lines ul {
+  list-style: none;
+  padding: 0;
+  margin-top: 6px;
+}
+
+.paper .say-lines li {
+  font-size: 18px;
+  line-height: 1.45;
+}
+
+.paper .say-lines li + li {
+  margin-top: 10px;
+}
+
+.say-show {
+  align-self: start;
+  background: var(--inset);
+  border-radius: 12px;
+  padding: 14px 16px;
+  font-size: 15px;
+  color: var(--label);
+}
+
+.paper .say-show p + p {
+  margin-top: 8px;
+}
+
+.paper .say-show .say-label + p {
+  margin-top: 6px;
+}
+
+@media (max-width: 640px) {
+  .timeline {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .timeline dt {
+    padding-bottom: 4px;
+  }
+
+  .timeline dd {
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  .say-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+}
+
+/* Printed, a guide is black on white with no header or footer, a little
+   smaller, and its parts aren't split across sheets. Printing follows the
+   light palette whichever theme is showing. */
+@media print {
+  :root:root:has(.guide) {
+    --ground: #ffffff;
+    --surface: #ffffff;
+    --inset: #ffffff;
+    --chip: #eceeeb;
+    --divider: #c9cdc8;
+    --text: #000000;
+    --label: #1c2421;
+    --muted: #3c4743;
+    --brand: #0e7a5a;
+    --brand-strong: #0b6249;
+    --brand-tint-strong: #d5ebe0;
+    --link: #0b6249;
+    --shadow-resting: none;
+    color-scheme: light;
+  }
+
+  body:has(.guide) {
+    font-size: 10.5pt;
+    line-height: 1.4;
+    background: #ffffff;
+  }
+
+  body:has(.guide)::before,
+  body:has(.guide) .skip,
+  body:has(.guide) .site-header,
+  body:has(.guide) .site-footer {
+    display: none;
+  }
+
+  body:has(.guide) main.doc {
+    padding: 0;
+  }
+
+  body:has(.guide) main.doc > .paper {
+    max-width: none;
+    padding: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: none;
+  }
+
+  .paper .guide h1 {
+    font-size: 20pt;
+  }
+
+  .paper .guide .lead {
+    font-size: 11.5pt;
+    margin-top: 6px;
+  }
+
+  .paper .guide-links,
+  .paper .guide .fine {
+    font-size: 9pt;
+    margin-top: 6px;
+  }
+
+  .paper .guide h2 {
+    font-size: 13pt;
+    margin-top: 14px;
+    padding-top: 10px;
+    break-after: avoid;
+  }
+
+  .paper .guide p,
+  .paper .guide ul,
+  .paper .guide ol {
+    margin-top: 6px;
+  }
+
+  .paper .guide li + li {
+    margin-top: 3px;
+  }
+
+  .paper .guide ol.steps li {
+    padding-left: 30px;
+  }
+
+  .paper .guide ol.steps li::before {
+    width: 20px;
+    height: 20px;
+    font-size: 9pt;
+  }
+
+  .timeline {
+    margin-top: 12px;
+  }
+
+  .timeline dt,
+  .timeline dd {
+    padding-top: 8px;
+    padding-bottom: 8px;
+    break-inside: avoid;
+  }
+
+  .say {
+    margin-top: 10px;
+    padding-top: 8px;
+    break-inside: avoid;
+  }
+
+  .paper .say h2 {
+    font-size: 12pt;
+    margin: 0;
+    padding: 0;
+  }
+
+  .say-count {
+    width: 20px;
+    height: 20px;
+    font-size: 9pt;
+  }
+
+  .say-time {
+    font-size: 9pt;
+  }
+
+  .say-body {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 14px;
+    margin-top: 4px;
+  }
+
+  .paper .say-label {
+    font-size: 7.5pt;
+  }
+
+  .paper .say-lines ul {
+    margin-top: 2px;
+  }
+
+  .paper .say-lines li {
+    font-size: 10.5pt;
+    line-height: 1.35;
+  }
+
+  .paper .say-lines li + li {
+    margin-top: 3px;
+  }
+
+  .say-show {
+    padding: 6px 10px;
+    border: 1px solid #c9cdc8;
+    border-radius: 8px;
+    font-size: 9pt;
+  }
+
+  .guide a {
+    color: inherit;
+  }
+
+  .guide code {
+    background: none;
+    padding: 0;
+    font-weight: 600;
+  }
+}
+
+/* ======================================================================
    Footer
    ====================================================================== */
 .site-footer {

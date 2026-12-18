@@ -1,0 +1,45 @@
+<!--
+title: Rolling out PassBundle
+description: A plan for technicians rolling PassBundle out at a client, day by day: the announcement, the install, one-on-ones, follow-ups, and password changes.
+-->
+<div class="guide">
+<h1>Rolling out PassBundle</h1>
+<p class="lead">For technicians, at each client. People rarely read rollout emails, so this happens in person. The 15 minutes with each person matter most.</p>
+<p class="guide-links">Also: <a href="/msp/rollout/script/">What to say</a>, the one-on-one script, and <a href="/business/rollout/">Before your team starts</a>, for the client's owner or manager.</p>
+
+<dl class="timeline">
+  <dt>Before</dt>
+  <dd>
+    <p>Get the owner or manager to tell everyone that PassBundle is required, and from which date. Send them <a href="/business/rollout/">Before your team starts</a>.</p>
+    <p>Pick one person to go first, usually the office manager. Set them up a few days early, so coworkers have someone to ask.</p>
+  </dd>
+
+  <dt>Day 0</dt>
+  <dd>
+    <p>Run the client's install command from your RMM (in the MSP console, the client's Install command). It installs PassBundle, turns off Chrome's, Edge's, and Firefox's own password saving, and points PassBundle at the client, so people are asked to join it when they sign in. The extension comes with it once it's in the Chrome and Edge stores.</p>
+  </dd>
+
+  <dt>Day 1</dt>
+  <dd>
+    <p>15 minutes with each person: one on one if you can, a small group if you can't. Read from <a href="/msp/rollout/script/">What to say</a>, and go through <code>passbundle.com/test/start/</code> on their own computer.</p>
+  </dd>
+
+  <dt>Days 2 to 7</dt>
+  <dd>
+    <p>Open Rollout in the MSP console. Go and see everyone marked "Never started" or "Stopped using it". Five minutes at their desk does more than a reminder email.</p>
+  </dd>
+
+  <dt>Day 7</dt>
+  <dd>
+    <p>Change the passwords of the company's systems and shared logins once, and save each new one in the client's shared folders as you go. The old ones people remember stop working, and the new ones live only in PassBundle.</p>
+    <p>Have each person change their own passwords on company systems the same way, with PassBundle's generator. Leave out the one they type to sign in to their computer, which they have to remember. Where a system can, make them change it at their next sign-in.</p>
+    <p>Where a system lets you, set a minimum password length: 15 characters, or 8 where two-step login is on too.</p>
+    <p>After that, don't change passwords on a schedule, such as every 90 days: current NIST guidance (SP 800-63B) says not to. Change one when it may have leaked, or when someone who knew it leaves.</p>
+  </dd>
+
+  <dt>When someone leaves</dt>
+  <dd>
+    <p>Remove them from the client, on Members in its admin console. PassBundle then lists the logins whose passwords they could see. Change those.</p>
+  </dd>
+</dl>
+</div>
