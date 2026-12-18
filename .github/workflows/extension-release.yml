@@ -15,11 +15,11 @@
 # the build's own code (npm packages' install scripts, webpack):
 #
 #   plan     the version, the commit, and the notes; read-only
-#   build    the extension, branded and zipped, for Chromium and Firefox; no
-#            secrets, read-only
+#   build    the extension, branded and zipped, for Chromium and Firefox,
+#            and the store packages; no secrets, read-only
 #   check    checks the zips and writes release.json and SHA256SUMS with
-#            unzip, jq, and coreutils, running nothing from any repository;
-#            read-only
+#            unzip, jq, diff, and coreutils, running nothing from any
+#            repository; read-only
 #   publish  the only job that can write: gh release create; no secrets
 #
 # Tagged extension-v<version>.<build>: the version is the extension's own
@@ -45,6 +45,27 @@
 # keep it installed with xpinstall.signatures.required set to false. Its
 # name, the notes, its README.txt, and the Download page say so (DESIGN.md,
 # "The extension in Firefox").
+#
+# Each release also carries what the stores take, uploaded by hand by the
+# owner (store/listings.md has the steps; this workflow submits nothing):
+#
+#   passbundle-extension-chromium-store.zip   the Chromium zip without the
+#       manifest's key, for the Edge Add-ons store (and the Chrome Web Store
+#       later): a store gives its copy an ID of its own and updates it
+#       itself, so there's no update_url either. Every other file is the
+#       Chromium zip's.
+#   passbundle-extension-firefox-amo.zip   the Firefox build, for Firefox
+#       Add-ons to sign (unlisted, for now). Mozilla keeps its add-on ID.
+#   passbundle-extension-firefox-source.zip   its source, which Mozilla asks
+#       for with bundled, minified code: passbundle-clients at the commit
+#       (git archive), with BUILD-FIREFOX.md and build-firefox.sh, the steps
+#       that built the package above. The build job builds it that way, from
+#       the archive unpacked in a folder of its own, and the check job
+#       compares it file by file with the unsigned Firefox zip, built in the
+#       checkout: the same files, README.txt aside, or the steps don't
+#       reproduce it and nothing is released.
+#
+# DESIGN.md, "The extension in the stores".
 name: Extension release
 
 on:
@@ -207,6 +228,8 @@ jobs:
             echo
             echo "passbundle-extension-firefox-unsigned.zip is the same version for Firefox. Mozilla hasn't signed it, and release Firefox runs only signed extensions, so it works in two places: as a temporary add-on in any Firefox, which Firefox removes when it quits (open about:debugging, choose This Firefox, then Load Temporary Add-on, and pick the zip); and in Firefox Developer Edition, Nightly, or ESR with xpinstall.signatures.required set to false in about:config (in about:addons, choose Install Add-on From File from the gear menu, and pick the zip). It doesn't update itself, and in Firefox it doesn't unlock with Windows Hello. Steps: https://passbundle.com/download/#firefox"
             echo
+            echo "The other three are for the browsers' stores, not for installing by hand: passbundle-extension-chromium-store.zip is the Chromium zip without the key that fixes its ID, for the Edge Add-ons store, which gives its copy an ID of its own; passbundle-extension-firefox-amo.zip is the Firefox zip for Firefox Add-ons to sign; and passbundle-extension-firefox-source.zip is its source, with the steps that build it (BUILD-FIREFOX.md)."
+            echo
             echo "release.json names each zip with its size and SHA-256, and SHA256SUMS lists every file's SHA-256."
           )
           echo "$notes"
@@ -218,7 +241,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Two installs and three builds: Chromium, Firefox, and Firefox again
+    # from the source archive.
+    timeout-minutes: 90
     # No secrets here, and nothing it can write: this is where the build's
     # own code runs.
     permissions:
@@ -277,6 +302,26 @@ jobs:
           # the one to load.
           (cd stage && zip -q -r -X ../dist/passbundle-extension-chromium.zip .)
           ls -l dist
+      # The same files for the Edge Add-ons store, and later the Chrome Web
+      # Store, but the manifest's key: a store gives its copy an ID of its
+      # own (Edge's can't be chosen), and a new item can't carry a key. It
+      # has no update_url: the store updates it.
+      - name: The package for the Edge Add-ons store
+        run: |
+          mkdir stage-store
+          cp -R stage/. stage-store/
+          jq 'del(.key)' stage/manifest.json > stage-store/manifest.json
+          {
+            echo "PassBundle extension $VERSION, packaged for the browser's extension store,"
+            echo "which installs and updates it. To install PassBundle by hand instead, use"
+            echo "the extension zip from https://passbundle.com/download/#extension"
+            echo
+            echo "Free software under the GNU General Public License, version 3 (LICENSE.txt),"
+            echo "based on the open-source Bitwarden clients. Its source:"
+            echo "https://github.com/passbundle/passbundle-clients/tree/$SHA/apps/browser"
+          } > stage-store/README.txt
+          (cd stage-store && zip -q -r -X ../dist/passbundle-extension-chromium-store.zip .)
+          ls -l dist
       # The same version for Firefox, as tier 1's other-browsers job builds it.
       # Mozilla doesn't sign it here (that takes the owner's add-on keys), and
       # its name says so.
@@ -326,6 +371,134 @@ jobs:
           # Firefox wants manifest.json at the top of the zip.
           (cd stage-firefox && zip -q -r -X ../dist/passbundle-extension-firefox-unsigned.zip .)
           ls -l dist
+      # For Firefox Add-ons: the source Mozilla asks for with bundled,
+      # minified code, which is this commit as git archive writes it, plus
+      # BUILD-FIREFOX.md and build-firefox.sh; and the package, built by
+      # build-firefox.sh from that archive unpacked in a folder of its own,
+      # as a reviewer builds it. The check job compares its files with the
+      # Firefox zip's above, built in the checkout.
+      - name: The source for Firefox Add-ons, and the package it builds
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+        run: |
+          extra="$RUNNER_TEMP/amo-extra"
+          mkdir "$extra"
+          cat > "$extra/build-firefox.sh" <<'SCRIPT'
+          #!/bin/sh
+          # Builds passbundle-extension-firefox-amo.zip, PassBundle extension
+          # @VERSION@ for Firefox, from this folder: passbundle/passbundle-clients
+          # at @SHA@. BUILD-FIREFOX.md says what it needs and what each step does.
+          set -eu
+          cd "$(dirname "$0")"
+
+          # 1. brand/apply.mjs reads and restores files through git, so this
+          #    folder becomes a repository with one commit, if it isn't one.
+          if [ ! -e .git ]; then
+            git init -q
+            git add -A
+            git -c user.name=PassBundle -c user.email=build@passbundle.invalid -c commit.gpgsign=false \
+              commit -q -m "passbundle-clients @SHA@"
+          fi
+
+          # 2. The dependencies, at the exact versions package-lock.json names.
+          npm ci --no-audit --no-fund
+
+          # 3. PassBundle's name, icons, and add-on ID, from brand/brand.json.
+          node brand/apply.mjs
+
+          # 4. webpack transpiles, bundles, and minifies apps/browser for Firefox.
+          (cd apps/browser && npm run build:prod:firefox)
+
+          # 5. The package: the build without its source maps, with the license
+          #    and a README, zipped with manifest.json at the top.
+          rm -rf stage-amo passbundle-extension-firefox-amo.zip
+          mkdir stage-amo
+          cp -R apps/browser/build/. stage-amo/
+          find stage-amo -name '*.map' -delete
+          cp LICENSE.txt stage-amo/LICENSE.txt
+          cat > stage-amo/README.txt <<'EOF'
+          PassBundle extension @VERSION@ for Firefox.
+
+          Free software under the GNU General Public License, version 3 (LICENSE.txt),
+          based on the open-source Bitwarden clients. Its source:
+          https://github.com/passbundle/passbundle-clients/tree/@SHA@/apps/browser
+          EOF
+          (cd stage-amo && zip -q -r -X ../passbundle-extension-firefox-amo.zip .)
+          echo "Built $(pwd)/passbundle-extension-firefox-amo.zip"
+          SCRIPT
+          cat > "$extra/BUILD-FIREFOX.md" <<'DOC'
+          # Building PassBundle's Firefox extension
+
+          This folder is the source of PassBundle extension @VERSION@ for Firefox
+          (version @BASE@ in its manifest): passbundle/passbundle-clients at commit
+          @SHA@, as `git archive` writes it, with this file and `build-firefox.sh`
+          added (https://github.com/passbundle/passbundle-clients/tree/@SHA@). It's
+          free software under the GNU General Public License, version 3
+          (`LICENSE.txt`), based on the open-source Bitwarden clients.
+
+          ## What built the package
+
+          - Ubuntu 24.04 on x86-64 (GitHub Actions' ubuntu-24.04 runner)
+          - Node.js @NODE@ with npm @NPM@ (`.nvmrc` asks for Node 24, and
+            `package.json` for Node 24.17.0 or later with npm 11)
+          - git, zip, and a POSIX shell
+          - Network access to registry.npmjs.org, and about 5 GB of free disk
+
+          Every tool is open source and runs locally. npm installs the packages
+          `package-lock.json` names, at those exact versions, checked against
+          their integrity hashes. Another Node 24 release, or ARM64, should give
+          the same files; if it doesn't, use the versions above.
+
+          ## Steps
+
+          Run `sh build-firefox.sh` in this folder. It writes
+          `passbundle-extension-firefox-amo.zip` here, holding the same files as
+          the package uploaded to Firefox Add-ons (also left unzipped in
+          `stage-amo/`). Step by step, it:
+
+          1. Makes this folder a git repository with one commit, if it isn't
+             one: `brand/apply.mjs` reads and restores files through git.
+          2. Runs `npm ci --no-audit --no-fund`.
+          3. Runs `node brand/apply.mjs`, which puts PassBundle's name, icons,
+             colors, and add-on ID (from `brand/brand.json`) into the source, in
+             place. `node brand/apply.mjs --revert` undoes it.
+          4. Runs `npm run build:prod:firefox` in `apps/browser`: webpack
+             transpiles the TypeScript, then bundles and minifies it into
+             `apps/browser/build` (Manifest V2).
+          5. Copies `apps/browser/build` without its source maps (`*.map`), adds
+             `LICENSE.txt` and a `README.txt`, and zips it with `manifest.json`
+             at the top.
+
+          The release workflow that made the package (passbundle/Passbundle,
+          `.github/workflows/extension-release.yml`) ran this script on this
+          archive, unpacked in a folder of its own, and compared every file with
+          a second build of the same commit in another folder before it kept the
+          package.
+
+          ## Where the code is
+
+          The extension is `apps/browser`, and most of what it runs is shared
+          with the web vault in `libs/`. The other apps in this repository (the
+          web vault, the desktop app, and the command-line tool) are here
+          because `npm ci` installs the whole workspace; the Firefox build uses
+          only what `apps/browser` imports.
+          DOC
+          sed -i -e "s/@VERSION@/$VERSION/g" -e "s/@BASE@/$BASE/g" -e "s/@SHA@/$SHA/g" \
+            -e "s/@NODE@/$(node --version)/g" -e "s/@NPM@/$(npm --version)/g" \
+            "$extra/build-firefox.sh" "$extra/BUILD-FIREFOX.md"
+          if grep -n '@[A-Z]*@' "$extra/build-firefox.sh" "$extra/BUILD-FIREFOX.md"; then
+            echo "A placeholder above wasn't filled in." >&2
+            exit 1
+          fi
+          # This commit as it is in git, never the branded checkout.
+          git archive --format=zip --prefix=passbundle-extension-firefox-source/ \
+            --add-file="$extra/BUILD-FIREFOX.md" --add-file="$extra/build-firefox.sh" \
+            -o dist/passbundle-extension-firefox-source.zip "$SHA"
+          mkdir "$RUNNER_TEMP/amo"
+          unzip -q dist/passbundle-extension-firefox-source.zip -d "$RUNNER_TEMP/amo"
+          sh "$RUNNER_TEMP/amo/passbundle-extension-firefox-source/build-firefox.sh"
+          mv "$RUNNER_TEMP/amo/passbundle-extension-firefox-source/passbundle-extension-firefox-amo.zip" dist/
+          ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: passbundle-extension-${{ needs.plan.outputs.version }}-unchecked
@@ -361,12 +534,16 @@ jobs:
         run: |
           chromium=passbundle-extension-chromium.zip
           firefox=passbundle-extension-firefox-unsigned.zip
+          store=passbundle-extension-chromium-store.zip
+          amo=passbundle-extension-firefox-amo.zip
+          source=passbundle-extension-firefox-source.zip
+          all=("$chromium" "$firefox" "$store" "$amo" "$source")
           made=$(find unchecked -mindepth 1 -printf '%P\n' | sort)
-          if [ "$made" != "$(printf '%s\n' "$chromium" "$firefox" | sort)" ]; then
-            echo "The build made $(tr '\n' ' ' <<< "$made"), not $chromium and $firefox alone." >&2
+          if [ "$made" != "$(printf '%s\n' "${all[@]}" | sort)" ]; then
+            echo "The build made $(tr '\n' ' ' <<< "$made"), not ${all[*]} alone." >&2
             exit 1
           fi
-          for zip in "$chromium" "$firefox"; do
+          for zip in "${all[@]}"; do
             # Plain files and folders only, all inside the folder it unzips to.
             if unzip -Z "unchecked/$zip" | sed '1,2d;$d' | grep -v '^[-d]'; then
               echo "$zip holds something that isn't a file or a folder." >&2
@@ -376,6 +553,13 @@ jobs:
               echo "$zip has a path outside its folder." >&2
               exit 1
             fi
+            # Firefox Add-ons takes at most 200 MB, the package and the source.
+            if [ "$(stat -c %s "unchecked/$zip")" -gt 200000000 ]; then
+              echo "$zip is over 200 MB." >&2
+              exit 1
+            fi
+          done
+          for zip in "$chromium" "$firefox" "$store" "$amo"; do
             for file in manifest.json LICENSE.txt README.txt _locales/en/messages.json; do
               if ! unzip -Z1 "unchecked/$zip" | grep -qxF "$file"; then
                 echo "$zip has no $file at its top." >&2
@@ -399,22 +583,109 @@ jobs:
             echo "$firefox's manifest.json isn't Manifest V2 at version $BASE with the add-on ID $FIREFOX_ID." >&2
             exit 1
           fi
-          mkdir dist
-          cp "unchecked/$chromium" "unchecked/$firefox" dist/
-          entry() {
-            jq -n -c --arg name "$1" --arg browsers "$2" --argjson size "$(stat -c %s "dist/$1")" \
-              --arg sha "$(sha256sum "dist/$1" | cut -d' ' -f1)" \
-              '{name: $name, browsers: $browsers, size: $size, sha256: $sha}'
+          # Two zips hold the same files, but the top-level ones named.
+          same() { # zip zip name...
+            local a="$RUNNER_TEMP/same-a" b="$RUNNER_TEMP/same-b" one="$1" two="$2"
+            shift 2
+            rm -rf "$a" "$b"
+            unzip -q "unchecked/$one" -d "$a"
+            unzip -q "unchecked/$two" -d "$b"
+            for name in "$@"; do rm -f "$a/$name" "$b/$name"; done
+            if ! diff -r -q "$a" "$b"; then
+              # Where the first few differing files first differ, for a
+              # build that doesn't come out the same twice.
+              diff -r -q "$a" "$b" | sed -n 's/^Files \(.*\) and \(.*\) differ$/\1 \2/p' | head -5 |
+                while read -r x y; do
+                  at=$(cmp "$x" "$y" | sed -n 's/.* byte \([0-9]*\).*/\1/p')
+                  echo "${x#"$a"/} first differs at byte $at:"
+                  for f in "$x" "$y"; do
+                    tail -c +"$(( at > 120 ? at - 120 : 1 ))" "$f" | head -c 240
+                    echo
+                  done
+                done
+              echo "$two doesn't hold the same files as $one (all but $*)." >&2
+              exit 1
+            fi
+            rm -rf "$a" "$b"
           }
-          # The Firefox entry says it's unsigned, as its name does.
-          files=$(jq -s -c '.' <(entry "$chromium" chromium) <(entry "$firefox" firefox | jq -c '. + {signed: false}'))
+          # The store package: the Chromium zip without the key (a store
+          # gives its copy an ID of its own) and with no update_url (the
+          # store updates it), its README aside.
+          if ! unzip -p "unchecked/$store" manifest.json |
+            jq -e --arg v "$BASE" '.manifest_version == 3 and .version == $v and (has("key") or has("update_url") | not)' > /dev/null; then
+            echo "$store's manifest.json isn't Manifest V3 at version $BASE without a key and an update_url." >&2
+            exit 1
+          fi
+          if [ "$(unzip -p "unchecked/$store" manifest.json | jq -S .)" != "$(unzip -p "unchecked/$chromium" manifest.json | jq -S 'del(.key)')" ]; then
+            echo "$store's manifest.json isn't $chromium's without its key." >&2
+            exit 1
+          fi
+          same "$chromium" "$store" manifest.json README.txt
+          # The package for Firefox Add-ons: our add-on ID, which Mozilla
+          # keeps; what it may send off the device, which Mozilla requires of
+          # a new add-on and Firefox shows from version 140; no update_url,
+          # so Firefox keeps a signed copy up to date only from Firefox
+          # Add-ons (DESIGN.md, "The extension in the stores").
+          if ! unzip -p "unchecked/$amo" manifest.json |
+            jq -e --arg v "$BASE" --arg id "$FIREFOX_ID" '
+              .manifest_version == 2 and .version == $v
+              and .browser_specific_settings.gecko.id == $id
+              and (.browser_specific_settings.gecko.strict_min_version // "0" | split(".")[0] | tonumber) >= 140
+              and (.browser_specific_settings.gecko.data_collection_permissions.required | type == "array" and length > 0)
+              and (has("update_url") or (.browser_specific_settings.gecko | has("update_url")) | not)' > /dev/null; then
+            echo "$amo's manifest.json isn't Manifest V2 at version $BASE with the add-on ID $FIREFOX_ID, Firefox 140 or later, its data collection, and no update_url." >&2
+            exit 1
+          fi
+          # Built from the source archive in a folder of its own, the same
+          # files as the Firefox zip built in the checkout: the steps in the
+          # source reproduce the package.
+          same "$firefox" "$amo" README.txt
+          # The source: this commit, in one folder, with the steps, the
+          # lockfile, and the branding script, and nothing it shouldn't hold
+          # (CLEAN_ROOM.md).
+          top=passbundle-extension-firefox-source
+          if unzip -Z1 "unchecked/$source" | grep -v "^$top/"; then
+            echo "$source has files outside $top/." >&2
+            exit 1
+          fi
+          for file in BUILD-FIREFOX.md build-firefox.sh package.json package-lock.json .nvmrc LICENSE.txt \
+            brand/apply.mjs brand/brand.json apps/browser/package.json apps/browser/src/manifest.json; do
+            if ! unzip -Z1 "unchecked/$source" | grep -qxF "$top/$file"; then
+              echo "$source has no $file." >&2
+              exit 1
+            fi
+          done
+          if unzip -Z1 "unchecked/$source" | grep -E '(^|/)(node_modules|\.git|bitwarden_license)(/|$)'; then
+            echo "$source holds installed packages, git's own files, or a bitwarden_license folder." >&2
+            exit 1
+          fi
+          if ! unzip -p "unchecked/$source" "$top/BUILD-FIREFOX.md" | grep -qF "$SHA" ||
+            ! unzip -p "unchecked/$source" "$top/build-firefox.sh" | grep -qF "$SHA"; then
+            echo "$source's steps don't name the commit $SHA." >&2
+            exit 1
+          fi
+          mkdir dist
+          cp "${all[@]/#/unchecked/}" dist/
+          entry() { # name browsers use
+            jq -n -c --arg name "$1" --arg browsers "$2" --arg use "$3" --argjson size "$(stat -c %s "dist/$1")" \
+              --arg sha "$(sha256sum "dist/$1" | cut -d' ' -f1)" \
+              '{name: $name, browsers: $browsers, use: $use, size: $size, sha256: $sha}'
+          }
+          # The Firefox entries say they're unsigned, as the zip's name does:
+          # Mozilla signs the package for Firefox Add-ons once it's uploaded.
+          files=$(jq -s -c '.' \
+            <(entry "$chromium" chromium install) \
+            <(entry "$firefox" firefox install | jq -c '. + {signed: false}') \
+            <(entry "$store" chromium store) \
+            <(entry "$amo" firefox store | jq -c '. + {signed: false}') \
+            <(entry "$source" firefox source))
           jq -n -c --arg tag "extension-v$VERSION" --arg version "$VERSION" --arg extension "$BASE" --arg commit "$SHA" \
             --arg notes "$NOTES" --argjson files "$files" \
             '{format: 1, app: "com.passbundle.extension", tag: $tag, version: $version, extensionVersion: $extension,
               commit: $commit, notes: $notes, files: $files}' \
             > dist/release.json
           cat dist/release.json
-          (cd dist && sha256sum "$chromium" "$firefox" release.json > SHA256SUMS && cat SHA256SUMS)
+          (cd dist && sha256sum "${all[@]}" release.json > SHA256SUMS && cat SHA256SUMS)
           ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

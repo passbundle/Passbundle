@@ -284,6 +284,42 @@ test("the install scripts and DESIGN.md name the extension's own ID as brand.jso
   expect(design).toContain(`- **Chrome and Edge:** \`${own}\``);
 });
 
+// A store gives its copy of the extension an ID of its own. brand.json
+// records it (edgeStoreId, chromeStoreId: "" until the store assigns one), and
+// each install script has it written in, to force-install from that store,
+// hand the settings to, and let reach the agent: a placeholder until then
+// (DESIGN.md, "The extension in the stores"). This keeps the two the same.
+test("the install scripts force-install the store IDs brand.json names, and placeholders until a store assigns one", () => {
+  const read = (file: string) => fs.readFileSync(path.join(installer, file), "utf8");
+  const stores = [
+    { key: "chromeStoreId", windows: "Chrome", name: "CHROME_EXTENSION", placeholder: "a".repeat(32) },
+    { key: "edgeStoreId", windows: "Edge", name: "EDGE_EXTENSION", placeholder: "b".repeat(32) },
+  ];
+  for (const store of stores) {
+    // A clients branch from before the store IDs has neither: placeholders.
+    const assigned: string = brand.extension[store.key] ?? "";
+    const id = assigned || store.placeholder;
+    expect(id, store.key).toMatch(/^[a-p]{32}$/);
+    expect(id, store.key).not.toBe(brand.extension.chromiumId);
+    expect(read("windows/Install-PassBundle.ps1"), store.key).toMatch(
+      new RegExp(`^ *${store.windows} *= @\\{ Id = "${id}"; UpdateUrl = "https://`, "m"),
+    );
+    for (const file of ["macos/install-passbundle.sh", "macos/make-profile.sh", "linux/install-passbundle.sh"]) {
+      expect(read(file), `${file}, ${store.key}`).toMatch(new RegExp(`^${store.name}="${id}"$`, "m"));
+    }
+    if (assigned) {
+      for (const file of [
+        "windows/Install-PassBundle.ps1",
+        "macos/install-passbundle.sh",
+        "macos/make-profile.sh",
+        "linux/install-passbundle.sh",
+      ]) {
+        expect(read(file), `${file} still has the ${store.windows} placeholder`).not.toContain(store.placeholder);
+      }
+    }
+  }
+});
+
 test("with the browsers' card and address autofill turned off, every command turns them off too, and the Mac profile does it for Chrome, Edge, and Firefox", async ({
   browser,
 }, testInfo) => {
