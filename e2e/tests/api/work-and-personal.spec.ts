@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
 
-import { type Account, Api, encString, publicKey } from "./support";
+import { type Account, Api, encString } from "./support";
 
 const REMOVE_INDIVIDUAL_VAULT = 5;
 const MOVED_TO_PERSONAL = 1194;
@@ -24,11 +24,7 @@ async function business(api: Api, owner: Account, name: string): Promise<string>
     collectionName: encString(`everyone-${name}`),
     adminsCollectionName: encString(`admins-${name}`),
     preset: "business",
-    key: encString(`org-key-for-${owner.email}`),
-    keys: {
-      publicKey: publicKey(`org-${name}`),
-      encryptedPrivateKey: encString(`org-private-${name}`),
-    },
+    ...(await api.orgCreation(owner, name)),
   });
   expect(created.status, JSON.stringify(created.body)).toBe(200);
   return created.body.id as string;
@@ -151,7 +147,7 @@ test("each member gets a folder of their own: made at confirm or by an owner or 
   // Confirmed with the folder's name, as every app of ours confirms: made then.
   const anaId = await api.addMember(owner, orgId, ana, "user", { confirm: false });
   const confirmed = await api.call(owner, "POST", `/api/organizations/${orgId}/users/${anaId}/confirm`, {
-    key: encString(`org-key-for-${ana.email}`),
+    key: await api.orgKeyFor(owner, ana),
     defaultUserCollectionName: encString("my-items-ana"),
   });
   expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
@@ -237,10 +233,11 @@ test("each member gets a folder of their own: made at confirm or by an owner or 
   const plain = await api.organization(owner, "No Policy Org");
   const plainMember = await api.account("own-plain");
   const plainId = await api.addMember(owner, plain, plainMember, "user", { confirm: false });
-  await api.call(owner, "POST", `/api/organizations/${plain}/users/${plainId}/confirm`, {
-    key: encString(`org-key-for-${plainMember.email}`),
+  const plainConfirmed = await api.call(owner, "POST", `/api/organizations/${plain}/users/${plainId}/confirm`, {
+    key: await api.orgKeyFor(owner, plainMember),
     defaultUserCollectionName: encString("my-items-plain"),
   });
+  expect(plainConfirmed.status, JSON.stringify(plainConfirmed.body)).toBe(200);
   expect((await synced(api, plainMember)).collections.filter((c) => c.type === 1)).toHaveLength(0);
   expect((await makeOwnFolder(api, owner, plain, plainId)).status).toBe(400);
 });
