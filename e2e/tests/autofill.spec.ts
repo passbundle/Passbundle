@@ -501,8 +501,14 @@ for (const codePage of codePages) {
     test.setTimeout(300_000);
     const user = userFor(`code-box-${codePage.file.replace(".html", "")}`, testInfo.repeatEachIndex);
     const web = await createAccount(context, user);
-    await addLogin(web, withKey);
-    await addLogin(web, withoutKey);
+    for (const login of [withKey, withoutKey]) {
+      await addLogin(web, login);
+      // The web vault shows each login it saves, in a dialog over the next
+      // one's Add button: closed first, as admin-console-folders.spec.ts does.
+      const view = web.getByRole("dialog", { name: "View Login" });
+      await view.getByRole("button", { name: "Close" }).first().click();
+      await expect(view).toBeHidden();
+    }
     await web.close();
     await logInPopup(await openPopup(context, extensionId), user);
 
