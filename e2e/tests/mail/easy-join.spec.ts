@@ -12,7 +12,7 @@ import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import { type Account, Api, encString, publicKey, withMasterPassword } from "../api/support";
 
-import { inviteParams, waitForMessage } from "./mailbox";
+import { inviteParams, verifyEmail, waitForMessage } from "./mailbox";
 
 const INVITED = 0;
 const ACCEPTED = 1;
@@ -332,16 +332,38 @@ test("the install command's code proves a work address before the server says an
     organizationName: c.orgName,
     account: false,
     invited: true,
+    listed: true,
     emailedInvitation: false,
     name: "Ivy Lane",
   });
   expect(typeof invitedAnswer.body.signUp).toBe("string");
 
   const existingAnswer = await verify(api, c.token, existing.email, codes.existing.challenge, codes.existing.code);
-  expect(existingAnswer.body).toMatchObject({ account: true, invited: false, signUp: null, name: null });
+  expect(existingAnswer.body).toMatchObject({ account: true, invited: false, listed: false, signUp: null, name: null });
 
-  const freshAnswer = await verify(api, c.token, fresh, codes.fresh.challenge, codes.fresh.code);
-  expect(freshAnswer.body).toMatchObject({ account: false, invited: false, name: null, newAccounts: null });
+  // Someone nobody invited isn't on the organization's list (D61): no
+  // account is offered, and the owners and admins see that they asked.
+  const notListed = await verify(api, c.token, fresh, codes.fresh.challenge, codes.fresh.code);
+  expect(notListed.body).toMatchObject({ account: false, invited: false, listed: false, signUp: null });
+  const asks = await api.call(c.admin, "GET", `/api/keykeeper/organizations/${c.orgId}/join-asks`);
+  expect(asks.status, JSON.stringify(asks.body)).toBe(200);
+  expect(asks.body.data.map((a: { email: string }) => a.email)).toContain(fresh);
+
+  // Invited, the address is on the list: its ask is gone, and a new code
+  // offers the account.
+  const invitedFresh = await api.call(c.admin, "POST", `/api/organizations/${c.orgId}/users/invite`, {
+    emails: [fresh],
+    type: USER,
+    collections: [],
+    groups: [],
+    permissions: {},
+  });
+  expect(invitedFresh.status, JSON.stringify(invitedFresh.body)).toBe(200);
+  const asksAfter = await api.call(c.admin, "GET", `/api/keykeeper/organizations/${c.orgId}/join-asks`);
+  expect(asksAfter.body.data.map((a: { email: string }) => a.email)).not.toContain(fresh);
+  const again = await code(api, c.token, fresh, c.orgName);
+  const freshAnswer = await verify(api, c.token, fresh, again.challenge, again.code);
+  expect(freshAnswer.body).toMatchObject({ account: false, invited: true, listed: true, name: null, newAccounts: null });
   // The answer says what joining means, for the page to say before the master password.
   expect(freshAnswer.body.accountRecovery).toBe(true);
   expect(typeof freshAnswer.body.publicKey).toBe("string");
@@ -431,4 +453,126 @@ test("someone the directory adds is invited with the directory's name", async ({
   const link = inviteParams(await waitForMessage(email, new RegExp(`Join ${orgName}`)));
   const asked = await who(api, link.get("organizationUserId")!, link.get("token")!);
   expect(asked.body).toEqual({ email, name: "Pat Rivera" });
+});
+
+test("someone nobody invited is refused by the install command, and the owners and admins see the ask, until they invite them", async ({
+  request,
+}) => {
+  const api = new Api(request);
+  const c = await command(api, "Asked");
+  const bob = await api.account("asked-bob", `bob-${randomUUID().slice(0, 8)}@${c.domain}`);
+  await verifyEmail(api, bob);
+
+  // Not on the list: refused by the command's first question and by its
+  // join, in the same words.
+  for (const path of ["/api/keykeeper/enrollment/info", "/api/keykeeper/enrollment/join"]) {
+    const refused = await api.call(bob, "POST", path, {
+      token: c.token,
+      resetPasswordKey: encString(`recovery-key-${bob.email}`),
+    });
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    expect(refused.body.message).toBe("Ask your IT team to invite you.");
+  }
+  expect((await api.members(c.admin, c.orgId)).map((m) => m.email)).not.toContain(bob.email);
+
+  // The ask, kept once, for the owners and admins; anyone else gets "not found".
+  const asks = await api.call(c.admin, "GET", `/api/keykeeper/organizations/${c.orgId}/join-asks`);
+  expect(asks.status, JSON.stringify(asks.body)).toBe(200);
+  expect(asks.body.data.filter((a: { email: string }) => a.email === bob.email)).toHaveLength(1);
+  const stranger = await api.account("asked-stranger");
+  expect((await api.call(stranger, "GET", `/api/keykeeper/organizations/${c.orgId}/join-asks`)).status).toBe(404);
+  expect((await api.call(bob, "GET", `/api/keykeeper/organizations/${c.orgId}/join-asks`)).status).toBe(404);
+  expect((await api.call(null, "GET", `/api/keykeeper/organizations/${c.orgId}/join-asks`)).status).toBe(401);
+  expect(
+    (await api.call(stranger, "DELETE", `/api/keykeeper/organizations/${c.orgId}/join-asks/${encodeURIComponent(bob.email)}`))
+      .status,
+  ).toBe(404);
+
+  // Invite, the Members page's one click: the ask goes, and the command joins them.
+  const invited = await api.call(c.admin, "POST", `/api/organizations/${c.orgId}/users/invite`, {
+    emails: [bob.email],
+    type: USER,
+    collections: [],
+    groups: [],
+    permissions: {},
+  });
+  expect(invited.status, JSON.stringify(invited.body)).toBe(200);
+  const after = await api.call(c.admin, "GET", `/api/keykeeper/organizations/${c.orgId}/join-asks`);
+  expect(after.body.data.map((a: { email: string }) => a.email)).not.toContain(bob.email);
+  const joined = await api.call(bob, "POST", "/api/keykeeper/enrollment/join", {
+    token: c.token,
+    resetPasswordKey: encString(`recovery-key-${bob.email}`),
+  });
+  expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+  expect(joined.body.status).toBe(ACCEPTED);
+
+  // Dismiss: another ask, gone for good from the list.
+  const eve = await api.account("asked-eve", `eve-${randomUUID().slice(0, 8)}@${c.domain}`);
+  await api.call(eve, "POST", "/api/keykeeper/enrollment/join", { token: c.token });
+  const dismissed = await api.call(
+    c.admin,
+    "DELETE",
+    `/api/keykeeper/organizations/${c.orgId}/join-asks/${encodeURIComponent(eve.email)}`,
+  );
+  expect(dismissed.status, JSON.stringify(dismissed.body)).toBe(200);
+  const left = await api.call(c.admin, "GET", `/api/keykeeper/organizations/${c.orgId}/join-asks`);
+  expect(left.body.data.map((a: { email: string }) => a.email)).not.toContain(eve.email);
+});
+
+test("an invitation follows the email into a vault made without its link, and joins with the account's click once the email is verified", async ({
+  request,
+}) => {
+  const api = new Api(request);
+  const owner = await api.account("follows-owner");
+  const orgName = `Follows ${randomUUID().slice(0, 6)}`;
+  const orgId = await api.organization(owner, orgName);
+  const email = `gil-${randomUUID().slice(0, 8)}@easy.example.test`;
+  expect((await invite(api, owner, orgId, { [email]: "Gil Park" })).status).toBe(200);
+
+  // Gil ignores the invitation and makes an account the ordinary way.
+  const gil = await api.account("Gil", email);
+  const mine = await api.call(gil, "GET", "/api/keykeeper/invitations/mine");
+  expect(mine.status, JSON.stringify(mine.body)).toBe(200);
+  const waiting = mine.body.data.find((i: { organizationId: string }) => i.organizationId === orgId);
+  expect(waiting).toMatchObject({ organizationName: orgName, accountRecovery: false });
+  // No squatting: until the email is verified, the vault offers no Join, and
+  // the server takes none.
+  expect(mine.body.verified).toBe(false);
+  const early = await api.call(gil, "POST", `/api/keykeeper/invitations/${waiting.memberId}/join`, {});
+  expect(early.status, JSON.stringify(early.body)).toBe(400);
+  expect(early.body.message).toContain("Verify your email address first");
+
+  // Someone else's invitation is "not found"; signed out, 401.
+  const other = await api.account("follows-other");
+  expect((await api.call(other, "POST", `/api/keykeeper/invitations/${waiting.memberId}/join`, {})).status).toBe(404);
+  expect((await api.call(null, "POST", `/api/keykeeper/invitations/${waiting.memberId}/join`, {})).status).toBe(401);
+  expect((await api.call(null, "GET", "/api/keykeeper/invitations/mine")).status).toBe(401);
+
+  await verifyEmail(api, gil);
+  expect((await api.call(gil, "GET", "/api/keykeeper/invitations/mine")).body.verified).toBe(true);
+  const joined = await api.call(gil, "POST", `/api/keykeeper/invitations/${waiting.memberId}/join`, {});
+  expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+  expect((await api.members(owner, orgId)).find((m) => m.email === email)?.status).toBe(ACCEPTED);
+  // Joined: it's gone from the list.
+  const after = await api.call(gil, "GET", "/api/keykeeper/invitations/mine");
+  expect(after.body.data.map((i: { organizationId: string }) => i.organizationId)).not.toContain(orgId);
+});
+
+test("accepting an invitation by its emailed link verifies the account's email", async ({ request }) => {
+  const api = new Api(request);
+  const owner = await api.account("link-verifies-owner");
+  const orgName = `Link Verifies ${randomUUID().slice(0, 6)}`;
+  const orgId = await api.organization(owner, orgName);
+  const hana = await api.account("Hana");
+  expect((await api.call(hana, "GET", "/api/accounts/profile")).body.emailVerified).toBe(false);
+  expect((await invite(api, owner, orgId, { [hana.email]: null })).status).toBe(200);
+  const link = inviteParams(await waitForMessage(hana.email, new RegExp(`Join ${orgName}`)));
+  const accepted = await api.call(
+    hana,
+    "POST",
+    `/api/organizations/${orgId}/users/${link.get("organizationUserId")}/accept`,
+    { token: link.get("token") },
+  );
+  expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+  expect((await api.call(hana, "GET", "/api/accounts/profile")).body.emailVerified).toBe(true);
 });
