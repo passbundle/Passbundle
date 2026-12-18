@@ -6056,11 +6056,104 @@ Icons, change-password pages, event destinations, phones' push endpoints ("Push 
 
 A string sliced at a byte that isn't a character boundary panics, and the release builds that abort on a panic (`release-micro`, CI's `ci` profile) stop the whole server. SCIM sliced attribute names at byte 4, so a directory sending a name like "€€x" made every later list of users fail; and upstream's code that hides part of an email for two-step login cut at byte 2. Both compare or count characters now, and the server's unit tests and an API test send such text.
 
-## Browser extension management (later)
+## Browser extension management
 
-- Version 1: an inventory of other installed extensions and their permissions, plus alerts for newly added extensions with broad permissions.
-- Later: allow and block lists through policy.
-- Never force-install third-party extensions.
+Version 1 (D58, the owner's decision of December 17, 2026): an inventory of the browser extensions on each computer, with alerts. Browser security products (LayerX, Push Security and the like) report on extensions and later control them; an MSP should see "14 computers still have LastPass" without asking anyone. Version 1 only reads and reports: it never changes a browser, a profile, or an extension.
+
+### What the computer reads
+
+Our desktop app reads each browser profile's extensions from the profile's own files, on Windows, the Mac, and Linux, for the browsers the import already finds ("Automatic import"): Chrome, Edge, Brave, Vivaldi, Opera, Chromium, and Firefox (passbundle-apps `browsers/src/extensions.rs`). It runs in the app, through the core, as the import does, not in the tray agent: the agent has no sign-in to send with, and the app is where the person's work account is signed in. One reader for every computer, so a computer without the agent (Linux, or the app installed alone) reports the same way.
+
+- **Chromium browsers:** the profile's `Preferences` and `Secure Preferences`, only their `extensions.settings`, and in it only, for each extension: `location`, `from_webstore`, `was_installed_by_default` and `was_installed_by_oem`, `state` and `disable_reasons` (on or off), `blacklist_state` or `blocklist_state` (taken down, below), `active_permissions` (`api`, `explicit_host`, `scriptable_host`, `manifest_permissions`), `path`, and its manifest's `name`, `version`, `default_locale`, `update_url`, `permissions`, `optional_permissions` (never counted: not granted), `host_permissions`, `content_scripts` (their `matches` only), and `theme`. Where the preferences don't carry the manifest, the extension's own `manifest.json`, from the profile's `Extensions` folder for an installed one (a plain relative path, never `..`) or from the folder an unpacked one was loaded from; a name like `__MSG_appName__` is that one message from its `_locales/<default_locale>/messages.json`.
+- **Firefox:** the profile's `extensions.json`, only each add-on's `id`, `type`, `location`, `version`, `active`, `userDisabled`, `appDisabled`, `defaultLocale.name`, `userPermissions` (`permissions`, `origins`), `foreignInstall`, `blocklistState`, and `installTelemetryInfo.source`.
+- **Never:** history, cookies, other browsing data, an extension's storage (`Local Extension Settings`, `storage.js`, IndexedDB) or its code, or any other preference. The files are read as they are, never written; nothing is changed in a profile. The browser can be open.
+- **Left out:** the browser's own parts (Chromium's component extensions, `location` 5 and 10; Firefox's built-in and system add-ons, `app-builtin`, `app-system-defaults`, and `app-system-addons`), themes, dictionaries, and language packs.
+
+Each extension is reported with its id, name, version, where it came from, whether it's on, its permissions (API names), its host access (patterns), and its flags. Where it came from:
+
+| | Chromium | Firefox |
+|---|---|---|
+| `store` | Installed from its store (`location` 1, `from_webstore` or a store's update address), or with the browser by default (`was_installed_by_default`, `was_installed_by_oem`) | `app-profile`, from addons.mozilla.org or the Add-ons page, or with no source recorded |
+| `policy` | `location` 7 or 9 (an administrator's policy) | `installTelemetryInfo.source` `enterprise-policy` |
+| `unpacked` | `location` 4 or 8 (loaded unpacked, or from the command line) | `app-temporary`, or `temporary-addon` |
+| `sideloaded` | `location` 2, 3, or 6 (another program put it there), `location` 1 not from a store (a file), or anything else | `foreignInstall`, the system's or registry's folders, or `file-url` |
+
+### Flags
+
+One list (`browsers/src/extensions.rs`, `flags`), with the password managers as data (`browsers/src/password_managers.json`):
+
+- **`passwordManager`, Password manager:** another password manager, by its store id (Chrome Web Store, Edge Add-ons, Firefox Add-ons) or its name, by whole words: LastPass, 1Password, Dashlane, Keeper, Bitwarden's own extension, NordPass, RoboForm, Enpass, Proton Pass, Zoho Vault, Norton Password Manager, Avira Password Manager, Kaspersky Password Manager, Sticky Password, Passbolt, KeePassXC-Browser, iCloud Passwords, and Microsoft Autofill. PassBundle's own extension never is.
+- **`allSites`, All sites:** host access to every site: a host permission, or a content script's match, whose host is `*` (`<all_urls>`, `*://*/*`, `http://*/*`, `https://*/*`).
+- **`everyPage`, Reads or changes every page:** content scripts on every site; all-site access with `scripting`, `tabs`, `webRequest`, `webRequestBlocking`, or `declarativeNetRequestWithHostAccess`; or `debugger` or `proxy`, which reach every page by themselves.
+- **`cookies`, Reads cookies:** the `cookies` permission.
+- **`managesExtensions`, Manages other extensions:** `management`.
+- **`capturesScreen`, Captures the screen:** `desktopCapture` or `tabCapture`.
+- **`sideloaded`, Sideloaded** and **`unpacked`, Unpacked:** by where it came from.
+- **`offStore`, Taken down from its store:** only where the browser says so on the computer: Chromium's blocklist state in the preferences (malware, a security problem, a policy violation, or potentially unwanted) and Firefox's `blocklistState` 2 (blocked). Nothing is looked up, so an extension its developer took down without the browser marking it isn't flagged.
+
+An extension that's turned off is still listed, as Off, with its flags: it's still installed, and one click turns it on.
+
+### Which profiles
+
+- **On a computer the install command set up** (the app's managed setting has a server or an organization key fingerprint, "The managed setting (piece 6)"): every profile the import finds, work and personal. Machine policy already reaches personal profiles there, and the setting says so (D7).
+- **On a computer nobody manages:** only work profiles. A person's own laptop, with their work account signed in to PassBundle, tells the organization nothing about their personal profiles.
+- **A work profile** is one signed in with the person's PassBundle email, or with an email at one of the email domains of an organization that sees the inventory, or managed by one of those domains (Chrome's `hosted_domain`): "Which browser profiles" rules 1 and 2, as the import decides, plus Chrome's managing domain. The browser's default profile isn't work by being the default. A work profile is sent as Work, with its name ("Work", "Acme Dental").
+- **Any other profile** is sent only as "Another profile on this computer": no name, no email, no folder. The server refuses a report that names one.
+
+### Reporting
+
+- **Who sends:** only a member's work account: an account that's a confirmed member of an organization that sees the inventory, not through an MSP (a client never sees its MSP's people's computers). The core asks first (`GET /api/keykeeper/extension-inventory/seen-by`) and sends nothing while it's empty. A personal account, an account whose organizations have it off, and a vault on this device only never send anything.
+- **When:** after a sync, at most once an hour while an account is unlocked (and at the first sync after unlocking), the core reads the profiles and builds the report; it sends it when it differs from the last one this account sent from this computer, or a day after that one. What was sent last (a SHA-256 of the report and when) is kept in the account's folder, so a restart doesn't send it again.
+- **Per computer:** the server keeps one report per account and device: the device the app's sign-in already is (one identifier per install, `Device::this_one`), from the access token, only from our desktop app's device types (Windows, macOS, Linux). Two accounts on one computer share the device, so the computer is the same in both organizations' lists. A report names the computer by its own name (the OS's computer name, at most 64 characters), so IT can tell computers apart; nothing else about it.
+- **Its shape:** `PUT /api/keykeeper/extension-inventory` with `{computer, profiles: [{browser, work, name (work only), extensions: [{id, name, version, source, enabled, permissions, hosts, flags}]}]}`. The server checks every field (known browsers, sources, and flags; lengths; at most 50 profiles and 300 extensions in each) and keeps only those, as it rewrites them; a field it doesn't know is dropped. It answers `{kept, seenBy, alerts}`. While no organization sees it, it keeps nothing, deletes this account's reports, and answers `kept: false`, not a refusal: a report can cross a switch turning off.
+- **Limits:** an account sends 10 reports at once, then 6 an hour; past that, 429, and the core tries again at its next check.
+- **Deleted once nobody sees them:** when the last organization that sees an account's computers turns the inventory off, or the person leaves it, is removed, or is revoked there (from the same places as "Members' own passwords", `MemberHealth::forget_unless_seen`), or the account is deleted.
+
+### Alerts
+
+A flagged extension new to a computer is an event in each organization's log that sees the computer, and so goes to its security tools ("Sending events to security tools"): 1679, "Found a flagged browser extension", medium, about the member (their membership), by them and their device, with the computer, the extension, and its flags in words in its detail ("LastPass 4.150.0 (hdokiejnpimakedhajhdlcegeplioahd) in Chrome on DESKTOP-7Q2: another password manager"). Never more than one per extension per computer in an organization (`keykeeper_extension_alerts`, by organization, device, and extension id), whichever profile, browser, or account it turns up in, and even if it's removed and comes back. A computer's first report alerts every flagged extension on it. At most 20 new alerts a report; the rest come with the next one.
+
+### The setting
+
+"Browser extensions on computers", an organization's switch on Settings, Joining and security, for its owners and admins and its MSP's admins (not technicians), as "Members' own passwords" is (`GET`/`PUT /api/keykeeper/organizations/<id>/extension-inventory-setting`, `{enabled, msp}`); anyone else gets "not found". On by default for a business (made with the Business preset) and an MSP's client; off for one made the upstream way (a family or a group). Without a row the default holds, so nothing marks existing organizations. Turning it on or off is in the organization's log (1677, 1678, medium, kept for its security tools), and for an MSP's client in the MSP's activity (`client_extension_inventory_set`, 9197). Off, the reports no other organization sees are deleted, and the apps stop sending; the alerts already made stay in the log.
+
+### Telling people
+
+- **In our desktop app,** Settings, Browser extensions, while an organization sees the inventory: on a computer the install command set up, "Your organization sees which browser extensions are on this computer, for every profile. Never what you do in the browser."; elsewhere, "Your organization sees which browser extensions are in your work profiles on this computer. Never what you do in the browser." From the `seen-by` the core asked (`pb_extension_inventory_seen_by`), forgotten when the vault locks.
+- **On the admin's page,** the same: "Your people's PassBundle apps report which browser extensions are on their computers: every profile on computers your install command set up, and work profiles on others. Never what anyone does in the browser."
+
+### The admin console
+
+Reports, **Browser extensions** (`organizations/<id>/reporting/reports/browser-extensions-report`), for owners and admins (`GET /api/keykeeper/organizations/<id>/extension-inventory`: `{on, computers: [{memberId, email, name, deviceId, deviceType, computer, reportedAt, profiles}]}`; 404 for anyone else, never 403). Two views:
+
+- **By extension:** each extension once, by id, with its name, its flags, and on how many computers, flagged ones first, then by how many computers; each opens to which computers (computer name and person).
+- **By computer:** each computer with its person and when it last reported, and each of its profiles (browser, Work and its name, or "Another profile on this computer") with its extensions: name, version, where it came from, on or off, and flags.
+
+With the inventory off it says so and links to the setting. Upstream's event log names the new events in words (`event.service.ts`).
+
+### The MSP console
+
+A **Browser extensions** column per client, for staff who manage it (as "Members' own passwords": a client they reach where they're a confirmed owner or admin): how many computers report, how many flagged extensions, and how many computers have another password manager, or that it's off (`GET /api/keykeeper/msp/<id>/extension-inventory`: `{organizationId, on, computers, flagged, passwordManagers, computersWithPasswordManagers}` per client). It opens the client's own Browser extensions page, the same page, in its admin console.
+
+### Not now
+
+- Blocking or allowing extensions by policy (the browsers' `ExtensionInstallBlocklist`, `ExtensionInstallAllowlist`, and Firefox's `ExtensionSettings`), and never force-installing anyone else's extension: the installer still force-installs only PassBundle's own ids.
+- The agent reporting without the app: the agent has no sign-in, so a computer reports while the app is open and unlocked. Next, the agent reading the profiles and the extension sending the report with its own session ("What the desktop agent will report", in "Addresses and cards").
+- Safari's extensions; a lookup service for extensions taken down from their stores; risk scores; "allowed" marks an admin sets on an extension.
+- The setting as one of an MSP's default policies (required for every client): today it's each client's own switch, on by default.
+- Real browsers seeded with real extensions (tier 2): the tests use made-up profiles written the way Chrome and Firefox write theirs.
+
+### Tests
+
+- **The browsers crate** (`browsers/src/extensions.rs`'s tests, on Windows, the Mac, and Linux in CI), on made-up profiles for each browser and each platform's layout, with real-looking preferences and manifests and no extension code (`fixtures.rs`, `ChromiumExtension`, `FirefoxAddOn`): every source, on and off, permissions and host access from the preferences and from a manifest on disk, a localized name, component and built-in add-ons left out, each flag and each password manager by id and by name (and PassBundle's own not), and nothing read beyond the listed fields: history, cookies, other preferences, and an extension's storage in the fixtures, with values of their own, never appear in what's read.
+- **The core** (`core/tests/extension_inventory.rs`): work and other profiles (by email, by an organization's domain, by Chrome's managing domain; another profile's name and email never sent), every profile on a managed computer and work profiles only elsewhere, nothing sent while no organization sees it or for an account in no organization, sent once and again only when the list changes or a day passes, kept across a restart, and a server without the endpoints asked no more.
+- **The server** (`keykeeper_extension_inventory.rs`'s unit tests, and `e2e/tests/api/extension-inventory.spec.ts`): a report's fields checked and only they kept; only a member's work account reports (a personal account, a member of an organization with it off, an MSP's people in a client, and a phone or web vault device keep nothing); only the organization's owners and admins and its MSP's staff who manage it see it (a member, a custom role, another organization's owner, another MSP's staff, and someone signed out refused); the default for a business, a family, and an MSP's client; the setting's permission matrix and its events; reports deleted when the last organization turns it off; one alert per extension per computer, across profiles, browsers, and accounts, and again for none; and the limits.
+- **The web vault** (jest): the views by extension and by computer, the flags' words, "Another profile on this computer", the setting, the MSP column's words, and the event log's sentence.
+- **End to end** (`e2e/tests/extension-inventory.spec.ts`): a made-up Chrome profile with LastPass, signed in with the person's email, and another profile with an extension of its own, read and sent by the core's interop tool; the owner's Browser extensions page shows LastPass flagged as a password manager on that computer, in the Work profile, and the other profile only as "Another profile on this computer", and the event log has the alert.
+
+### Status
+
+Built (December 2026): the reader and flags (passbundle-apps `browsers/src/extensions.rs`), the report (`core/src/extension_inventory.rs`) and the app's line (`app/lib/extension_inventory.dart`); the server (`keykeeper_extension_inventory.rs`, its migration for SQLite and PostgreSQL); the admin console's page and setting, the MSP console's column, and the event log's words (passbundle-clients `apps/web/src/app/keykeeper/extensions/`).
 
 ## Capacity
 
