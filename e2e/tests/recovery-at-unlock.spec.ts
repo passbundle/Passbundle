@@ -11,7 +11,7 @@
 // refuses and says so in its log, and with the organization's own it
 // enrolls. Runs on the server that sends email, which only offers account
 // recovery with email.
-import { constants, createHash, createPrivateKey, privateDecrypt, randomBytes } from "node:crypto";
+import { constants, createHash, createPrivateKey, privateDecrypt } from "node:crypto";
 
 import {
   type APIRequestContext,
@@ -30,11 +30,12 @@ import { test as extensionTest, logInPopup, openPopup } from "./support/extensio
 import { answerTwoStep, giveAuthenticator } from "./support/two-step";
 import {
   encrypt,
-  encryptTo,
+  newOrganizationKeys,
   type RealAccount,
   realAccount,
   type RealOrganization,
   rsaKeyPair,
+  wrapOrganizationKey,
 } from "./support/vault-crypto";
 
 const mailServer = `https://127.0.0.1:${mailServerPort}`;
@@ -49,38 +50,37 @@ const asAccount = (a: RealAccount): Account => ({
 
 /** An MSP's new client, with a real organization key and key pair, owned by the MSP admin who adds it. */
 async function realClient(api: Api, admin: RealAccount, mspId: string, name: string) {
-  const key = randomBytes(64);
-  const { publicKey, privateKey } = rsaKeyPair();
+  const made = newOrganizationKeys(admin);
   const created = await api.call(asAccount(admin), "POST", `/api/keykeeper/msp/${mspId}/clients`, {
     name,
-    collectionName: encrypt(key, "Default collection"),
-    key: encryptTo(admin.publicKey, key),
-    keys: {
-      publicKey: publicKey.toString("base64"),
-      encryptedPrivateKey: encrypt(key, privateKey),
-    },
+    collectionName: encrypt(made.key, "Default collection"),
+    ...made.body,
   });
   expect(created.status, JSON.stringify(created.body)).toBe(200);
-  return { org: { id: created.body.id as string, key } satisfies RealOrganization, privateKey };
+  expect(created.body.id).toBe(made.id);
+  return {
+    org: { id: made.id, key: made.key, kem: made.kem } satisfies RealOrganization,
+    privateKey: made.rsa.privateKey,
+  };
 }
 
 /** A company's own organization, with a real organization key and key pair. */
 async function realOrg(api: Api, owner: RealAccount, name: string) {
-  const key = randomBytes(64);
-  const { publicKey, privateKey } = rsaKeyPair();
+  const made = newOrganizationKeys(owner);
   const created = await api.call(asAccount(owner), "POST", "/api/organizations", {
     name,
     billingEmail: owner.email,
-    collectionName: encrypt(key, "Default collection"),
-    key: encryptTo(owner.publicKey, key),
-    keys: {
-      publicKey: publicKey.toString("base64"),
-      encryptedPrivateKey: encrypt(key, privateKey),
-    },
+    collectionName: encrypt(made.key, "Default collection"),
+    ...made.body,
     planType: 0,
   });
   expect(created.status, JSON.stringify(created.body)).toBe(200);
-  return { org: { id: created.body.id as string, key } satisfies RealOrganization, publicKey, privateKey };
+  expect(created.body.id).toBe(made.id);
+  return {
+    org: { id: made.id, key: made.key, kem: made.kem } satisfies RealOrganization,
+    publicKey: made.rsa.publicKey,
+    privateKey: made.rsa.privateKey,
+  };
 }
 
 /**
@@ -105,7 +105,7 @@ function openRecoveryKey(sealed: string, privateKey: Buffer): Buffer {
 /**
  * Has an account join an organization through its emailed invitation, before
  * the organization uses account recovery (so without enrolling), and
- * confirms them with the organization's key wrapped to their public key.
+ * confirms them with the organization's key wrapped to their hybrid key.
  */
 async function joinByEmail(
   api: Api,
@@ -129,7 +129,7 @@ async function joinByEmail(
   });
   expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
   const confirmed = await api.call(asAccount(owner), "POST", `/api/organizations/${org.id}/users/${memberId}/confirm`, {
-    key: encryptTo(member.publicKey, org.key),
+    key: wrapOrganizationKey(member, org.id, org.key),
   });
   expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
   return memberId;
@@ -219,7 +219,7 @@ test("a member is enrolled at their next unlock when their organization turns on
     asAccount(admin),
     "POST",
     `/api/organizations/${client.id}/users/${techPlace.memberId}/confirm`,
-    { key: encryptTo(tech.publicKey, client.key) },
+    { key: wrapOrganizationKey(tech, client.id, client.key) },
   );
   expect(techConfirmed.status, JSON.stringify(techConfirmed.body)).toBe(200);
 

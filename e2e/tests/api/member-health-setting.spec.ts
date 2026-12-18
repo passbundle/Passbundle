@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
 
-import { type Account, Api, encString, publicKey, serverDatabase } from "./support";
+import { type Account, Api, encString, serverDatabase } from "./support";
 
 const MEMBER_HEALTH = 1002;
 
@@ -40,8 +40,7 @@ async function businessOrg(api: Api, owner: Account, name: string) {
     collectionName: encString(`everyone-${name}`),
     adminsCollectionName: encString(`admins-${name}`),
     preset: "business",
-    key: encString(`org-key-for-${owner.email}`),
-    keys: { publicKey: publicKey(`org-${name}`), encryptedPrivateKey: encString(`org-private-${name}`) },
+    ...(await api.orgCreation(owner, name)),
   });
   expect(created.status, JSON.stringify(created.body)).toBe(200);
   return created.body.id as string;

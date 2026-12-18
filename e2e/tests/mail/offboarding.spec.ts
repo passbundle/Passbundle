@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import { mailServerPort } from "../../paths.mjs";
-import { type Account, Api, encString, withMasterPassword } from "../api/support";
+import { type Account, Api, encString, standInKemKeys, withMasterPassword } from "../api/support";
 import { message, ssoOrg, ssoSignIn } from "../support/entra";
 
 import { joinByEmail, verifyEmail, waitForMessage } from "./mailbox";
@@ -69,7 +69,7 @@ test("someone removed, or who left, who rejoins with the install command they ke
   const confirm = async (who: Account) => {
     const member = (await memberOf(api, admin, orgId, who))!;
     const confirmed = await api.call(admin, "POST", `/api/organizations/${orgId}/users/${member.id}/confirm`, {
-      key: encString(`org-key-for-${who.email}`),
+      key: await api.orgKeyFor(admin, who),
     });
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
     return member.id;
@@ -215,6 +215,7 @@ test("someone whose first sign-in is with single sign-on joins an organization t
     masterPasswordHint: null,
     orgIdentifier: identifier,
     keys: { publicKey: Buffer.from(`public-${email}`).toString("base64"), encryptedPrivateKey: encString(`private-${email}`) },
+    ...standInKemKeys(),
     kdf: 0,
     kdfIterations: 600000,
   });

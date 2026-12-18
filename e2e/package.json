@@ -6,6 +6,7 @@
     "test": "playwright test"
   },
   "devDependencies": {
+    "@noble/post-quantum": "0.8.0",
     "@playwright/test": "1.60.0",
     "@puppeteer/browsers": "3.2.6",
     "@simplewebauthn/browser": "14.0.0",
