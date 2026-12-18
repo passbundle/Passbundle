@@ -368,6 +368,7 @@ The MSP side is where we win, so it gets the most care: one place to run every c
 - **Next steps, not dead ends:** with no clients, an admin is told to add the first one below, and a technician that an MSP admin chooses their clients, with one to ask by name. A client where someone's role has nothing in its admin console (by upstream's own rule, `canAccessOrgAdmin`) has no Admin console link, which the admin console would refuse, but their items in their vault, or "No admin console" with why. The console's own technician roles always have something there; this covers a server with event logs off and anything set outside the console (`client-console.ts`, with unit tests).
 - **Seats:** each client's seats by month, with a CSV, for MSP admins who bill each client for its own (see "Seats by client").
 - **Members' own passwords:** for each client someone manages, a line under its name adds up how many of its members' own passwords are weak, reused, or exposed, or says it's off, and opens the client's panel, which lists each member's numbers by name. Never which items, and never the MSP's own people (see "Members' own passwords").
+- **Rollout:** a page of its own, one card per client with who's invited, joined, set up, using PassBundle, stopped, or never started, the clients that need help first, and each client's people with when they were last active and what they last did (see "Rollout").
 
 ### Roles and permissions
 
@@ -382,7 +383,7 @@ Two layers: what a client's own people can manage, and what each MSP technician 
 - **Never more than they have (security review, October 2026; groups and shared folders, November 2026):** a custom member gives others only collections they reach themselves (every one, if they have access to all items), never with more access than their own, and never the right to manage a collection: no custom role gives manage, to anyone (our choice; the owner can open it later). Editing someone leaves that person's other collections alone. Without manage groups they don't add people to groups or change anyone's groups. They can read the groups, which the Members page and the member dialogs show, and in each group a custom member sees only the collections they reach themselves, without a directory's id. Otherwise a role that manages members could give a second account of its own every item, and "no vault items" would mean nothing.
 - **Manage shared folders** (`check_folder_access`): make shared folders, and rename, delete, and set who reaches the ones they reach, on the admin console's Collections page (the apps can make one too). A folder they make gives them every permission but manage (what access to all items gives), whatever the dialog asked for them; it takes no directory id. In a folder they reach, they give a regular member other than themselves access, change it, or take it away, within their own and never manage; everyone else's grant (their own, a manager's, another custom member's) stays exactly as it was, sent back unchanged or refused. A group gets access, or more of it, only within theirs and only when no one in it could be raised past the role: not a manager, another custom member, or themselves (owners, admins, and anyone with access to all items already have everything a custom role can give, so they don't stop it). A group's access can be lowered or taken away. Deleting a folder needs the delete permission in it, since it takes the folder's items from everyone without access to all items. They read only the folders they reach.
 - **Manage groups** (`check_group_change`): make, edit, and delete groups, and choose who's in them, on the Groups page and in the member dialogs. Never access to all items for a group. In a group, they set only the collections they reach, each within their own access and never manage; the collections they don't reach (which they don't see) stay as they were. Adding a collection or more access needs everyone in the group to be someone they can't raise past the role, as for shared folders. People they add or take out are regular members other than themselves, and only in a group within their reach: one whose every collection they reach with no more than their own access, and without access to all items, so no one they add gets something they don't have. Deleting a group needs it within their reach too. Renaming any group, or lowering one, is fine.
-- **Access reports:** the organization's reports pages (weak, reused, and exposed passwords, unsecured websites, inactive two-step login, and expiring items), which read the organization's items. A custom member without access to all items gets only the items they reach, as their own vault shows them, so a report shows them only those; with access to all items, every item. Upstream's member access report is in its commercial code and isn't in our web vault. Members' own passwords (the member health report) stays with owners and admins: it's about people, not items.
+- **Access reports:** the organization's reports pages (weak, reused, and exposed passwords, unsecured websites, inactive two-step login, and expiring items), which read the organization's items. A custom member without access to all items gets only the items they reach, as their own vault shows them, so a report shows them only those; with access to all items, every item. Upstream's member access report is in its commercial code and isn't in our web vault. Members' own passwords (the member health report) stays with owners and admins: it's about people, not items. Access reports also opens the Rollout page (December 2026), which shows who's using PassBundle from counts and dates the server keeps and loads no items, without its weak, reused, and computers numbers, which stay with owners and admins (see "Rollout").
 - **Access to all items:** owners and admins give a client's own custom role access to all items, as an MSP gives a technician vault items: every permission but manage in every folder, export included (`Grid::EVERY_ITEM` in passbundle-server), so it exports every folder's items from its own synced items. With import and export as well, it exports the whole organization from the server's export, items in no folder too ("Export"). A custom role with only access to all items is a member who sees everything and manages nothing. Custom members can't give it.
 - **Export needs access to all items:** the export holds every item in the organization, so it refuses a custom role without access to all items; without it, import and export covers import, and the admin console's Export gives that role the shared folders where its grid gives export, from its own synced items, as any member's Export does ("Folders and permissions", B39). A technician given import and export must also be given vault items.
 - **Upstream's "Manage all collections"** (its three collection permissions on Custom, from an upstream client) is still upstream's manager of every collection on its own, and refused beside our permissions. Our member dialog doesn't offer it: editing such a member there shows, and saves, the closest of ours, manage shared folders with access to all items.
@@ -662,6 +663,113 @@ An MSP signs up by itself on the hosted service: the website's MSP page sends it
 - **An existing organization joining or moving:** its permission matrix, codes, joins, and moves over the API (`e2e/tests/api/msp-link.spec.ts`), server unit tests (`keykeeper_msp_link.rs`), and the owner joining and confirming the MSP's admin in the web vault (`e2e/tests/msp-link-existing.spec.ts`). See "An organization that already uses PassBundle".
 - **Signing up from the website:** a server that doesn't allow it, over the API (`e2e/tests/api/msp-signup.spec.ts`), and the link followed by someone new and someone with an account, and to a server that doesn't allow it, in the web vault (`e2e/tests/msp-signup.spec.ts`). See "Signing up from the website".
 - **Mail tests:** a second test server sends email to a local mail catcher (`e2e/mail-server.mjs`), so tests follow real emailed invites and cover features the server only offers with email, such as account recovery.
+
+## Rollout
+
+A rollout works when people start using PassBundle and keep using it. People who remember their passwords drift back to typing them, and vendor surveys put usage at about twice as high where a company requires it. So an MSP needs to see, per client and per person, whether a rollout landed and whom to go and help, and a company running its own rollout needs the same for itself. The owner's request, December 17, 2026: "make it pretty and easy to look at".
+
+### Where it is
+
+- **The MSP console's Rollout page** (`/msp/rollout`, linked from the top of the console, above its clients): one card per client the person sees (see "Who sees it"), the clients that need help first, each card opening that client's people. Needing help first means the smallest share of its people using PassBundle first, then the most who stopped or never started, then by name; a client with nobody in it yet comes last, with "Nobody invited yet."
+- **Each organization's Rollout page** (its admin console, Reporting, Rollout: `organizations/<id>/reporting/rollout`): the same card and people for that company only. Not for a family, which has no company features.
+- **Both link the rollout guide** on the website, "How to run a rollout": the MSP console's to `/msp/rollout/`, an organization's to `/business/rollout/`, on the brand's website (`brand.json`), made by the brand step as the Pricing page's link is (`keykeeperMspRolloutGuide`, `keykeeperBusinessRolloutGuide`).
+
+### The numbers
+
+"People" here means a client's own people: its members who are invited, waiting for approval, or joined. Never a revoked member, and never an MSP's own people in a client, as "Members' own passwords" leaves them out. Every number has its one-line explanation under the pointer and to screen readers, in the words below.
+
+| Group | Number | Where it comes from | The line under the pointer |
+|---|---|---|---|
+| People | Invited | Members invited who haven't accepted | "Invited, and haven't joined yet." |
+| | Waiting for approval | Members who accepted and aren't confirmed | "Joined, and waiting for an owner or admin to let them in." |
+| | Joined | Confirmed members | "Joined and let in." |
+| Set up | Extension | Joined people with a browser extension device (Chrome, Firefox, Edge, Opera, Vivaldi, Safari), from the server's own record of each device that signed in | "Joined people who signed in to the browser extension." |
+| | Desktop app | The same, for our app on Windows, the Mac, or Linux | "Joined people who signed in to the desktop app." |
+| | Phone | The same, for Android or the iPhone | "Joined people who signed in on a phone." |
+| Moved in | In shared folders | The organization's logins, not in the trash, in at least one of its shared folders | "Logins in the organization's shared folders." |
+| | In their own folders | The logins in joined people's own folders ("Each member's own folder", D57.2) | "Logins in people's own folders." |
+| | Imported | Joined people with a login that their own import sorted into Work (D57.6's marks) | "Joined people who imported logins into Work." |
+| Using it | Active this week | Joined people whose last activity (below) was in the last 7 days | "Signed in, or used one of the organization's items, in the last 7 days." |
+| | Stopped using it | Joined people who were active, with nothing for 14 days or more | "Used it before, and nothing for 14 days or more." |
+| | Never started | Joined people with no activity at all | "Joined, and haven't used it yet." |
+| Safer | Two-step login | Joined people with a two-step login method | "Joined people with two-step login on." |
+| | A way back | Joined people the organization can recover (enrolled in its account recovery), with a recovery code saved (D47.1), or who chose Strict (D54), which has no way back on purpose | "Joined people who can get back in if they forget their master password, or who chose Strict." |
+| | Weak, Reused | "Members' own passwords" added up over the joined people whose apps reported, while the organization has it on | "Weak (or reused) passwords in people's own items, as their apps reported them." |
+| Computers | Reporting | "Browser extension management": computers that report their extensions, while the organization has it on | "Computers whose desktop app reports their browser extensions." |
+| | Another password manager | Of those, computers with another password manager's extension | "Computers that still have another password manager's extension." |
+
+- **The bar:** each card's bar splits its people into Using it, Stopped using it, Never started, and Waiting (invited, or waiting for approval), each a block as wide as its share, in the console's own colors (success, danger, warning, and secondary), with "8 of 12 using it" beside it in words, so it never needs its colors read. The bar is plain blocks of the page's own elements, not a chart library.
+- **Moved in, before its sources are in:** the own folders and import marks are "Work and personal" (D57.2 and D57.6), on its own branch until it merges. Until then the server sends only "In shared folders", and the page shows only what the server sends.
+- **Computers** come from the extension inventory's own routes ("Browser extension management", D58), which the page asks itself; a server without them (404) shows no Computers group.
+
+### Activity, and each person's status
+
+- **Activity** is what a person did in the organization, from its own event log: signing in (1000), viewing one of its items or showing a secret in it (1107 to 1110, 1117, 1121, 1122, 1124, 1126, 1128, 1130, 1132), copying one (1111 to 1113, 1119, 1120, 1123, 1125, 1127, 1129, 1131), filling one (1114, 1133), and saving one, new or edited (1100, 1101). These are events the log already keeps: the server records sign-ins and saves itself, and the web vault, the extension, and our apps report views, copies, and fills of the organization's items ("Activity from the apps"). Nothing new is recorded for this page.
+- **Last active** is the newest of those. An event an app dates later than the server's clock counts as now.
+- **Each person's status:** "Waiting" for someone invited or waiting for approval (with which, under it); for someone who joined, "Never started" with no activity, "Stopped using it" when their last activity is 14 days old or more, and "Using it" otherwise. So someone last active 10 days ago is "Using it" but not "Active this week": a week is what active means to most rollout plans, and 14 days of nothing is when to go and help.
+- **Why the event log and not the devices:** an app that's left open keeps renewing its session (every hour or two while it's used), so a device's last sign-in or renewal says the app runs, not that anyone uses it. Someone who drifted back to typing their passwords still has the extension running; fills, copies, and saves say they use it. Each device's last renewal is still shown, with the person's devices.
+- **A server with its event log off** (`ORG_EVENTS_ENABLED=false`) has none of that: there, a person's activity is their devices' last sign-in or renewal, and the page says so ("This server doesn't keep an event log, so activity here is each device's last sign-in.").
+- **The honest limits:** what apps report is their word ("The honest limit", in "Activity from the apps"). Only the organization's items count, so someone who uses only Personal items looks like they stopped, which "Work and personal" (D57.1) makes rare by keeping work logins in the organization. Unlocking doesn't reach the server, so an unlock alone isn't activity.
+
+### Each person
+
+A client's card (or the company's own page) lists its people, "Stopped using it" and "Never started" first, then "Waiting", then "Using it", each group by name. For each:
+
+- **Who:** their name, or their email while they have none, with the email under it.
+- **Joined:** the date they were let in, from the event log (upstream's 1501, "confirmed"), or "Not recorded" (the organization's first owner, or a log that was off then).
+- **Devices:** each kind with when it last signed in or renewed its session, newest first ("Chrome extension, today", "iPhone, 6 days ago"), by device type only, never a device's name.
+- **Last active,** in words: "today", "yesterday", "6 days ago", "2 months ago", or "never".
+- **What they last did,** in words, and when: "Filled a login", "Copied a password", "Copied a secret", "Viewed an item", "Showed a secret", "Saved a new item", "Edited an item", or "Signed in". The kind of action only, never which item.
+- **Their own items** (with D57.2: the logins in their own folder) and **whether they imported** (with D57.6), once the server sends them.
+- **Two-step login** (on or off) and **their way back:** "The organization can recover it", "Recovery code saved", "Strict: no way back, by choice", or "No way back set up".
+- **Status:** as above.
+
+### Who sees it
+
+- **Owners, admins, and custom roles with Access reports** (upstream's "Access reports" permission, "Roles and permissions"), confirmed members, in each organization. **An MSP's staff** see the clients they reach (a technician limited to chosen clients reaches only those) by the same rule in each: a confirmed owner or admin there, or a custom role there with Access reports.
+- **No vault access needed.** Everything on the page is counts, dates, and device kinds the server already keeps, and names and emails of the organization's people. It loads no items and no organization key. So a "reports only" custom role (an office manager, say) sees who's using PassBundle without being able to open a single password: Access reports gives no items of its own, and their reports list only items they reach, which is none without a shared folder.
+- **Weak and reused, and Computers,** stay with owners and admins, as "Members' own passwords" and "Browser extension management" decided: they're about people's own passwords and computers. A custom role's page leaves those numbers out and says "Owners and admins see these."
+- **Everyone else gets "not found" (404):** a regular member, a manager, a custom role without Access reports ("You can't do that here.", B30), someone invited or waiting, a revoked member, another organization's people, and an MSP's staff for a client they don't reach or whose role there doesn't see it. Never 401 or 403, on which the web vault signs out. Someone signed out gets 401.
+- **In the web vault,** the admin console's Reporting menu shows Rollout to owners, admins, and custom roles with Access reports, where the organization has the company features, and its address turns everyone else away with "You can't do that here." (`organizationPermissionsGuard`). The MSP console shows the cards the server sends.
+
+### What it never shows
+
+- **Nothing about personal accounts.** A person's personal account is another account, which the organization never sees. The page reads only the work account's devices and the organization's own event log.
+- **Nothing that says which item:** no item's name, id, or website. What someone last did is the kind of action only.
+- **No device names, addresses, or places:** devices by kind.
+- **No new tracking.** The page reads what the server already keeps (memberships, devices, the event log, two-step login and recovery state, member health, the extension inventory) and records nothing of its own.
+
+### Telling people
+
+People are already told that admins see their views, copies, and fills. They're told, in the same places and style, that admins also see whether they use PassBundle and on which devices:
+
+- **The work-account notice** ("Saying plainly what's the company's", in "Work and personal"), after its sentence: "Admins at <organization> also see whether you're using PassBundle and on which devices." For an MSP's client: "Admins at <organization> and staff at <MSP> also see whether you're using PassBundle and on which devices."
+- **The apps' activity line** ("What the person sees", in "Activity from the apps"), after it: "They also see whether you're using PassBundle and on which devices."
+- **Status:** both of those are on their own branches (`work-and-personal`, `apps-access-events`) until they merge; the sentence goes into each then. The Rollout page shouldn't reach real people before it does (we have none before launch).
+
+### The look
+
+- The console's own components and colors (`bit-*` and the `--pb-*` tokens), so light and dark follow the theme. No chart library: the bar is blocks with widths, and every number is text.
+- **Big numbers first:** each group's numbers large (24px) with a small label under each, then the bar, then the list.
+- **Fits a laptop:** at 1280 px wide (and a 1366 by 768 laptop screen), cards wrap in a grid at least 22rem wide, and the people table wraps its devices and last-did cells, so nothing scrolls sideways.
+- **Plain words:** "today", "6 days ago", "never"; statuses as words with a dot of the bar's color beside them, never color alone.
+
+### The API
+
+- `GET /api/keykeeper/organizations/<id>/rollout`, for the organization's viewers above: `{asOf, eventLog, people: {invited, waiting, joined}, setUp: {extension, desktop, phone}, movedIn: {sharedLogins}, using: {activeWeek, using, stopped, neverStarted, waiting}, safer: {twoStep, wayBack}, health, members}`. `asOf` is the server's time, which statuses and "today" are worked out from. `health` is `{on, reported, weak, reused}` for owners and admins and null for a custom role. Each member: `{memberId, name, email, status ("using", "stopped", "neverStarted", "invited", "waiting"), joinedAt, lastActiveAt, lastAction ({type, at} or null), devices ([{type, kind, lastSeenAt}]), twoStep, wayBack ({organization, code, strict})}`.
+- `GET /api/keykeeper/msp/<id>/rollout`, for the MSP's staff: the same for each client they see, by `organizationId` with its `name`, without `members`; the console opens a client's people from the organization's own route. Anyone who isn't the MSP's staff gets "not found", as for the rest of the MSP's API.
+- The server's code is its own (`keykeeper_rollout.rs` in the API and in the models), outside upstream's.
+
+### Tests
+
+- **Server unit tests** (`keykeeper_rollout.rs`): each count and each status worked out from a seeded organization at a fixed time: a person active today, one last active exactly 14 days ago (stopped) and one 13 days and 23 hours ago (using it, not active this week), one who never started, one invited, one waiting; set up by device kind; a way back by each of its three kinds; two-step; logins in shared folders (not the trash, not in no folder, not another organization's, not a note); an MSP's people and revoked members left out; an event dated in the future counting as now; an event log off; and who sees it: owners, admins, and a custom role with Access reports, never a manager, a member, a custom role without it, someone waiting, or a revoked admin, and an MSP's staff only for the clients they reach where their role sees it.
+- **API tests** (`e2e/tests/api/rollout.spec.ts`): a seeded client with someone active (a sign-in), someone who stopped (a fill dated 20 days ago, as an app may date what it sends), someone who never started, and someone invited, and each count, status, and what they last did; a custom role with only Access reports sees the page and can't open the organization's item or load its items; a member, a manager without reports, a custom role without it, another organization's owner, and someone signed out are refused; an MSP's staff see only the clients they reach, another MSP's staff and the client's own admin get 404 from the MSP's route; and nothing in any answer names an item. The permission matrices have the route as a row (`org-permissions.spec.ts`, `custom-roles.spec.ts`).
+- **Jest** (passbundle-clients, `apps/web/src/app/keykeeper/rollout/`): the words for last active and what they last did, the order of people and of clients, the bar's shares, the numbers' explanations, the computers' counts from the extension inventory's answers (and none from a server without it), and both pages: the MSP page's cards in order with their numbers and a client opening its people, and the organization's page with the people list, "Owners and admins see these." for a custom role, the event log's note when it's off, and the guide's link.
+- **End to end** (`e2e/tests/rollout.spec.ts`): an MSP admin adds a client in the console; through the API it gets an active person, one who stopped, one who never started, and one invited; the console's Rollout page shows the client's card with its numbers and bar, opens its people with "Stopped using it" and "Never started" first and each one's last active in words, and the client's own admin console shows its Rollout page with the same people.
+
+### Status
+
+Built (December 2026): the server's routes (`keykeeper_rollout.rs`), the MSP console's Rollout page and each organization's (passbundle-clients `apps/web/src/app/keykeeper/rollout/`), and the tests above. Waiting for other branches to merge: own folders' and imports' counts (`work-and-personal`), and the sentence in the work-account notice and the apps' activity line (`work-and-personal`, `apps-access-events`). The Computers group reads the extension inventory's routes (`extension-inventory`), so it shows once that's merged, with nothing more to change.
 
 ## Onboarding
 
