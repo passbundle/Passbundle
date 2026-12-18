@@ -69,6 +69,14 @@ export type CoreRead = {
         opens: boolean;
       }[]
     | { refused: string };
+  /**
+   * The browser extension inventory (DESIGN.md, "Browser extension
+   * management"), from `{"action": "extensionInventory", home, managed,
+   * computer}`: which organizations see the computer's extensions, whether
+   * the core sent its report, and whether it reported every profile (a
+   * computer the install command set up) or work profiles only.
+   */
+  extensions?: { seenBy: string[]; sent: boolean; everyProfile: boolean };
 };
 
 /** The test server's certificate, for the core to trust (its usual trust is the OS's). */
@@ -97,4 +105,22 @@ export function core(dir: string, cert: string, user: { email: string; password:
     args.push(file);
   }
   return JSON.parse(execFileSync(coreTool!, args, { encoding: "utf8", timeout: 60_000 }));
+}
+
+/**
+ * Runs the core's browser extension inventory as the app does after a sync:
+ * it reads the made-up browser profiles in `home` (laid out as this computer
+ * lays out a home folder, inside `<home>/home`), and sends the report as
+ * `user`'s account, from a computer named `computer` that the install command
+ * set up (`managed`) or not.
+ */
+export function coreExtensionInventory(
+  dir: string,
+  cert: string,
+  user: { email: string; password: string },
+  home: string,
+  computer: string,
+  managed = true,
+): CoreRead {
+  return core(dir, cert, user, { action: "extensionInventory", home, managed, computer });
 }
