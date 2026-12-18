@@ -5414,42 +5414,43 @@ Filling is measured on every change; saving wasn't, and saving is where password
 - **A username the person didn't type** (`autofill-overlay-content.service.ts`): upstream reads a field when the person types in it, or when the page is first scanned, so a username the site fills in itself afterward was missed, and the sign-in had a password and no username. Now, when no username was typed, the submission takes the value of the one field in the password's form that the prompt would take for a username, when exactly one has a value.
 - **An account number as the username** (`isUnnamedUsernameField` in `inline-menu-field-qualification.service.ts`): filling already put the username in a text field just before a sign-in password field, whatever the page calls it ("How it keeps getting better"); saving now takes the username from the same field.
 - **The username from the page before** (`username-steps.ts`): upstream forgets a submission's form data once it has handled it, so a password page of its own had no username, and nothing was offered. Now a submission with a username and nothing secret is kept for its tab for ten minutes, and a later one in that tab, on the same base domain, with a password and no username of its own takes it. A lone one-time code is still never kept, so a code never takes a username.
-- **Enter in a single-page app** (`autofill-overlay-content.service.ts`): Enter in a login field, once a password was typed, counts as sending the sign-in when no form will: the field isn't in a form, or its form has no submit button, so the browser sends no submit event. Upstream heard only a form's submit event and a submit button's press, and asked the page for its values only while no field had focus, which is never the case when Enter was pressed in the password field.
+- **Enter in a single-page app** (`autofill-overlay-content.service.ts`): Enter in a login field, once a password was typed, counts as sending the sign-in when no form will: the field isn't in a form, or its form has no submit button, so the browser sends no submit event. Upstream heard only a form's submit event and a submit button's press, and otherwise asks the page for its values while the request is on its way, which the page answers only while no field has focus. Tier 1's page got upstream's prompt all the same (the field had lost focus by then), so this is for pages where it hasn't.
+- **A change-password form's current password** (`autofill-overlay-content.service.ts`): the field the menu treats as the current password of a change-password form (upstream's `isUpdateCurrentPasswordField`) is kept as the current password for the update prompt. Upstream also asks whether the field's words include a new password's, and reads them from the label beside it too, so on a form whose next label says "New password", the current password was never kept, and the form offered nothing at all, in ours and upstream's. Found by the save corpus's first tier 1 run.
 - **The account a change of password is for** (`byCurrentPassword` in `save-matches.ts`): on a form that names no username, the update is offered for the logins whose password is the current one typed, when some match; otherwise for all of the site's logins, as upstream does.
 - **Never a second login** (`sameSiteLogins` in `save-matches.ts`): before offering to save a new login, the prompt looks at every login with that username and a website on the same base domain, but websites set never to match. When one has that password, nothing is offered; otherwise the prompt offers to update it. Upstream looked only at the logins the person's match settings give the page. The update changes the password only.
 - **A sign-in the site turns down** (`sign-in-refused.ts`): once the page after a submission has loaded, before anything is offered, the background reads that page with a function that runs in it and answers yes or no (upstream's `executeFunctionInTab`, which works before the extension's own scripts are in the new page). A password field still shown, with a field marked invalid (`aria-invalid`) or an alert or error message (a message that a password changed aside), means turned down: nothing is offered, the submission is forgotten, and the tab stays watched for the next try. No words are read, so it works in any language. A sign-in answered with an error status (4xx or 5xx) offered nothing in upstream already.
 
 **The corpus** (`e2e/tests/save-corpus.spec.ts`, 26 flows): each flow is what a person does on a stand-in site of its own (`e2e/save-corpus-site.mjs`, pages in `e2e/tests/fixtures/save-corpus/`), each on its own base domain (www.harbor-shop.test, id.birch-mail.test, and so on), so no flow's logins match another's pages. The account starts with 11 logins, imported in the web vault, for the flows that need saved ones (two for one site, one with two websites, one set to match its host only). The stand-in checks a site's password where a flow needs it and answers a wrong one with its sign-in page and an error, as most sites do, and it answers every request at once, as the fill corpus's server does. The background's every prompt is recorded (each message in its queue), so one that offered a code or a mistyped password a moment before the right one counts against it. The person then answers the prompt (Save, or Update beside the one login it offers), and the vault is read back: what's new or changed, its name, websites, username, and password. A flow is right when every prompt during it was the one it must end with (or there was none, where nothing must be offered) and the vault then holds that login, with nothing else changed. Tier 1 runs it in the "Autofill scoreboard" job after the fill corpus, with our extension and then with upstream's (the same build of web-v2026.10.1), prints the two side by side, and keeps them flow by flow in the job's `autofill-scoreboard` artifact (`save-scoreboard.json`). As with filling, a flow ours gets right that stops being right fails the build, and so does a known miss that starts working; upstream's results are only reported.
 
-**Scoreboard** (what each does, read from the code when the corpus was written, December 17, 2026; every tier 1 run's `save-scoreboard.json` has what it measured):
+**Scoreboard,** as tier 1 measured it on December 18, 2026 (clients #184's first run, run 50233248940): ours 24 of 26 and upstream's 14 of 26. The two change-password flows offered nothing in either extension: the form's current password field was never kept for the prompt, since upstream reads the label beside it ("New password") as a new password's. That's fixed (below), so ours should now be 26 of 26; every tier 1 run's `save-scoreboard.json` has what it measured. "Ours before" is the clients as they were before this work, read from the code and that run.
 
-| Flow | Ours before | Ours now | Upstream's (web-v2026.10.1) |
+| Flow | Ours before | Ours now | Upstream's (web-v2026.10.1), measured |
 |---|---|---|---|
-| Sign-up with an email address | right | right | right* |
-| Sign-up with a username, then an email typed twice | saves the email's confirmation as the username | right | as ours before* |
+| Sign-up with an email address | right | right | no prompt* |
+| Sign-up with a username, then an email typed twice | saves the email's confirmation as the username | right | saves the email's confirmation as the username |
 | Sign-in with a login already saved | right | right | right |
-| Sign-in with a changed password | right | right | right* |
+| Sign-in with a changed password | right | right | right |
 | Username page, then password page | no prompt | right | no prompt |
-| Username sent with the page | right | right | right* |
+| Username sent with the page | right | right | right |
 | Username the site fills in after loading | no prompt | right | no prompt |
-| Code step, masked or tagged, typed or pasted (4 flows) | right | right | right* |
-| Code step known only by its label, typed or pasted (2 flows) | right | right | right, or offers the code when its first prompt went missing |
+| Code step, masked or tagged, typed or pasted (4 flows) | right | right | right |
+| Code step known only by its label, typed or pasted (2 flows) | right | right | right |
 | PIN beside the password | right | right | no prompt |
 | PIN after the password | right | right | no prompt |
 | Account number as the username | no prompt | right | no prompt |
-| Change-password form | right | right | right* |
-| Change-password form, two accounts on the site | asks which of the two | right | asks which of the two* |
-| Sign-in on a site with two accounts | right | right | right* |
-| Sign-in on another subdomain | right | right | right* |
-| Sign-in on a login's second website | right | right | right* |
-| Sign-in on a site whose login matches its host only | saves a second login | right | saves a second login* |
-| Saved login, a mistyped password, then the right one | offers to update to the mistake | right | offers to update to the mistake* |
-| New login, a mistyped password, then the right one | offers to save the mistake first | right | offers to save the mistake first* |
-| Single-page app with a button | right | right | right* |
-| Single-page app that signs in on Enter | no prompt | right | no prompt |
-| **Right, of 26** | **17** | **26** | **at most 15** |
+| Change-password form | no prompt | right (no prompt before the fix below) | no prompt |
+| Change-password form, two accounts on the site | no prompt | right (no prompt before the fix below) | no prompt |
+| Sign-in on a site with two accounts | right | right | right |
+| Sign-in on another subdomain | right | right | right |
+| Sign-in on a login's second website | right | right | right |
+| Sign-in on a site whose login matches its host only | saves a second login | right | saves a second login |
+| Saved login, a mistyped password, then the right one | offers to update to the mistake | right | offers to update to the mistake |
+| New login, a mistyped password, then the right one | offers to save the mistake first | right | offers to save the mistake first |
+| Single-page app with a button | right | right | right |
+| Single-page app that signs in on Enter | right | right | right |
+| **Right, of 26** | **16** | **26** | **14** |
 
-\* Upstream's prompt goes missing about half the time on a site that answers at once ("Missed save prompts on fast sites"), so its column changes from run to run: where it would offer anything, it sometimes offers nothing.
+\* Upstream's prompt goes missing about half the time on a site that answers at once ("Missed save prompts on fast sites"), so its column changes from run to run: where it would offer anything, it sometimes offers nothing. In this run that was the sign-up.
 
 **Not covered yet:**
 
@@ -5458,7 +5459,7 @@ Filling is measured on every change; saving wasn't, and saving is where password
 - An update for a login found on another page of its site doesn't add that page's address to its websites, so a login set to match its host only still doesn't fill there.
 - The name is the site's host, as upstream names it; a site's own name (its title, say) isn't read.
 
-**Tests:** unit tests, each failing without its change: the username a sign-up asks for over an email and its confirmation, a username the site filled in, an account number, and Enter on a page with no form (`autofill-overlay-content.service.spec.ts`), and how sure each field is (`save-username.spec.ts`); the username from the page before, and nothing offered after a sign-in the page says was turned down while the tab stays watched (`overlay-notifications.background.spec.ts`, `username-steps.spec.ts`), and what counts as turned down (`sign-in-refused.spec.ts`); the update for the account whose current password was typed, and an update instead of a second login, or nothing when it has the password (`notification.background.spec.ts`, `save-matches.spec.ts`). Tier 1: the save corpus above.
+**Tests:** unit tests, each failing without its change: the username a sign-up asks for over an email and its confirmation, a username the site filled in, an account number, a change-password form's current password beside a "New password" label, and Enter on a page with no form (`autofill-overlay-content.service.spec.ts`), and how sure each field is (`save-username.spec.ts`); the username from the page before, and nothing offered after a sign-in the page says was turned down while the tab stays watched (`overlay-notifications.background.spec.ts`, `username-steps.spec.ts`), and what counts as turned down (`sign-in-refused.spec.ts`); the update for the account whose current password was typed, and an update instead of a second login, or nothing when it has the password (`notification.background.spec.ts`, `save-matches.spec.ts`). Tier 1: the save corpus above.
 
 ### One-time codes never become passwords
 
