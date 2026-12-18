@@ -1,12 +1,12 @@
 <!--
 index: no
 title: Test page: sign-in, then a two-step code
-description: A sign-in, then a page asking for a two-step code, for watching the PassBundle extension fill the code, never the password. Nothing is sent.
+description: A sign-in, then a page asking for a two-step code, for watching the PassBundle extension keep the password out of the code box. Nothing is sent.
 script: test-pages
 -->
 <p class="test-notice">A test page. Nothing you type is sent anywhere. Use made-up details.</p>
 <h1>Sign-in, then a two-step code</h1>
-<p class="lead">Watch for: the code box gets your login's one-time code, never its password, and PassBundle never offers to save the code.</p>
+<p class="lead">Watch for: PassBundle never puts your password in the code box, and never offers to save the code as a password.</p>
 <form class="test-form" id="sign-in-form" data-then="code-form" aria-labelledby="form-title">
   <h2 id="form-title">Sign in to the test site</h2>
   <label for="email">Email</label>
