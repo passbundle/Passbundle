@@ -79,6 +79,11 @@ function matchesSite(h, d) {
   return h === d || h.endsWith(`.${d}`);
 }
 
+/** A host as the organization's items are compared by: without one leading "www.". */
+function bare(h) {
+  return h.startsWith("www.") ? h.slice(4) : h;
+}
+
 function classify(c) {
   const providers = new Set(vectors.personalProviders);
   const name = username(c.login.username);
@@ -98,6 +103,23 @@ function classify(c) {
   const work = [];
   const own = [];
   const hosts = (c.login.uris ?? []).map(host).filter((h) => h != null);
+
+  // Strong: the organization says the site is its own, or already keeps a
+  // login for it. Work, whatever the username.
+  const workSites = (c.work.workSites ?? []).map(domain).filter((d) => d !== "");
+  if (hosts.some((h) => workSites.some((d) => matchesSite(h, d)))) {
+    return "work";
+  }
+  const shared = new Set(
+    (c.work.sharedWebsites ?? [])
+      .map(host)
+      .filter((h) => h != null)
+      .map(bare),
+  );
+  if (hosts.some((h) => shared.has(bare(h)))) {
+    return "work";
+  }
+
   if (hosts.some((h) => [...orgDomains].some((d) => matchesSite(h, d)))) {
     work.push("website");
   }

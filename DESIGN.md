@@ -2077,18 +2077,21 @@ A work account holds the company's logins, and the company keeps them when someo
 
 ### One classifier (D57.5)
 
-One rule, on the device, says whether a login looks like work, looks personal, or the signals don't say ("unsure"). The save prompts' nudges and the imports use it. Nothing it reads or decides is sent anywhere: nothing about a personal account is ever sent to the work account's server or shown to the organization.
+One rule, on the device, says whether a login looks like work, looks personal, or the signals don't say ("unsure"). Company accounts are often made with a personal-looking email (a gmail address for the company's QuickBooks, say), so a username alone never decides against the organization's own sites (the owner, December 17, 2026). The save prompts' nudges and the imports use it. Nothing it reads or decides is sent anywhere: nothing about a personal account is ever sent to the work account's server or shown to the organization.
 
 - **What it reads**, all of it already on the device:
   - the work account's organizations' email domains (`keykeeperEmailDomains`: the install command's domain limit and the domains verified for single sign-on), and the domain of the work account's own email, unless that's a personal provider;
+  - the work sites the organizations' owners and admins listed ("Work sites", below);
+  - the websites of the logins in the organizations' folders the person reaches, their own folder included;
   - the work account's email, and the personal account's, when one is signed in on the device;
   - the usernames of the logins in each account;
   - a short list of personal email providers (gmail.com, outlook.com, icloud.com, yahoo.com, and the like), the same list in every app, kept in the test vectors.
+- **Work, whatever the username:** one of the login's websites is at one of the work sites or under it, or has the same host as a website of a login in one of the organizations' folders (a leading "www." left off both, so `www.ehr-vendor.test` and `ehr-vendor.test` are the same site and `portal.ehr-vendor.test` isn't). These win over every personal signal.
 - **Work signals:** one of the login's websites is at one of the organization's domains or under it (`portal.harbor-dental.example` for `harbor-dental.example`); the username is the work account's email; the username is an email address at one of the organization's domains (exact, as in "Which browser profiles": `mail.harbor-dental.example` isn't `harbor-dental.example`); the username is used in the work account's logins and not in the personal account's.
 - **Personal signals:** the username is the personal account's email; it's an email address at a personal provider that isn't one of the organization's domains; it's used in the personal account's logins and not in the work account's.
-- **The answer:** work when there's a work signal and no personal one; personal when there's a personal signal and no work one; unsure when they disagree or there are none.
+- **The answer:** work when the organization's own sites say so (above); otherwise work when there's a work signal and no personal one; personal when there's a personal signal and no work one; unsure when they disagree or there are none. Each app also says which signals it found, so the review can pre-sort an unsure row (below); the vectors check only the answer.
 - **Reading addresses the same way everywhere:** usernames and domains are compared trimmed and in lower case, a domain without a leading "@" or a trailing dot. A website's host is what comes before the first "/", "?", or "#", after "http://" or "https://" if it has one, without a user name or a port; any other scheme (an Android app's) isn't a website. No URL parser, so the apps and the clients can't read one differently.
-- **Test vectors:** `docs/vectors/work-or-personal-v1.json`, 40 cases with the list of providers, which `check-work-or-personal-vectors.mjs` answers from the rule written out on its own. The clients' copy (`libs/common/src/vault/keykeeper/work-or-personal-v1.vectors.json`) and the apps' (`core/tests/vectors/work-or-personal-v1.json`) are the same file, compared in Tier 1, and each answers every case with its own code (`work-or-personal.ts`, `core/src/work_or_personal.rs`), with a test that its own list of providers is the vectors' list.
+- **Test vectors:** `docs/vectors/work-or-personal-v1.json`, 50 cases with the list of providers, which `check-work-or-personal-vectors.mjs` answers from the rule written out on its own. The clients' copy (`libs/common/src/vault/keykeeper/work-or-personal-v1.vectors.json`) and the apps' (`core/tests/vectors/work-or-personal-v1.json`) are the same file, compared in Tier 1, and each answers every case with its own code (`work-or-personal.ts`, `core/src/work_or_personal.rs`), with a test that its own list of providers is the vectors' list.
 
 ### Nudges both ways (D57.4)
 
@@ -2108,7 +2111,8 @@ Before this, the automatic browser import stopped when an organization kept item
 - **Which imports:** the guided browser import (web vault and extension), the automatic browser import (the desktop app), and a file import from another password manager, in the web vault, the extension, and the apps, whenever the person is in a work account that the policy binds. An import whose destination is a shared folder the person chose takes every login there, as before; sorting is for the import that would have gone to Personal, which under the policy is their own folder.
 - **Work:** into the person's own folder.
 - **Personal:** into their personal account, when it's signed in and unlocked on the same device (the apps, the extension). Otherwise they aren't imported, and the last screen says how many and how to bring them in later. They stay in the browser (its saving is off, and nothing is deleted) or in the file.
-- **Unsure:** one short review screen before anything is saved: each row pre-sorted, with Work, Personal, and Skip, and one button to accept. Personal isn't offered when there's no personal account to put them in; Skip is.
+- **Unsure:** one short review screen before anything is saved: each row pre-sorted, with Work, Personal, and Skip, and one button to accept. A row whose signals disagree is pre-sorted Work (one of them was the organization's: its person checks it), and a row with none is pre-sorted Skip. Personal isn't offered when there's no personal account to put them in; Skip is.
+- **Already there, or different:** each login is compared with the account it's going to, by the guided import's rules: one already there (same site, username, and password) is left out, and one whose password differs from a login there for the same site and username goes to the person's own folder in Work, counted on the last screen ("<n> differ from a login you already have: compare them in My items."), or to "Check these: from <browser>" in the personal account.
 - **Weak and reused passwords** come in as they are. Health shows them afterwards, and the last screen says how many.
 - **No folder yet:** with the person's own folder not made yet ("When no confirm made it"), the import doesn't start: "Your folder in <organization> isn't ready yet. It's made the next time an owner or admin has PassBundle open. Try again later." Nothing is read from a browser before that.
 - **The words:**
@@ -2116,6 +2120,55 @@ Before this, the automatic browser import stopped when an organization kept item
   - The last screen, as many lines as apply: "<n> went to My items in <organization>." "<n> went to your personal account (<email>)." "<n> personal logins weren't imported. They're still in <browser>, with its password saving off. To bring them in, sign in to your personal account in the PassBundle app or the browser extension and import again." (from a file: "They're still in the file."). "<n> were skipped." "<n> have weak passwords and <n> are reused. Health lists them."
   - With the personal account signed in but locked, before Import: "Unlock <email> to bring your personal logins in too." Importing without unlocking it counts them as not imported.
 - **What the organization sees:** the work logins, in the person's own folder, like anything else there. Never how many personal logins there were, or that there were any.
+
+### Work sites
+
+Owners and admins keep a short list of the organization's work sites, so a login for one counts as work for everyone, whatever its username: the payroll provider, the practice management system, the bank the company uses.
+
+- **Where:** Settings, Joining and security, "Work sites", for the organization's owners and admins (an MSP's staff where that's their role in the client). One domain per line, at most 50; each covers its subdomains. The card says: "A login for one of these sites counts as work for everyone in <organization>, whatever its username: saving it offers Work, and imports put it in the person's own folder. Each person's apps check this on their own device; nothing about their logins is sent." Save says "Saved." A line that isn't a domain says "<line> isn't a website's domain, like example.com."
+- **The server:** `GET` and `PUT /api/keykeeper/organizations/<org>/work-sites` (`{sites: [...]}`), for its owners and admins; anyone else gets "not found", never 401 or 403. Kept as given, lower case, without a scheme, a path, or a trailing dot, each at most 253 characters (`keykeeper_work_sites`, one row per organization). A change is upstream's "organization updated" event in its log.
+- **Synced like the other organization settings:** each member's sync carries the list on its organization (`keykeeperWorkSites`, beside `keykeeperEmailDomains`), and only the classifier on their devices uses it.
+- **An MSP's clients:** each client keeps its own list, set in its admin console; no MSP default yet.
+
+### Fixing a sort (7 days)
+
+A sort can be wrong, so its person can move a login it sorted to the other account for 7 days after the import, from the one place that shows both accounts.
+
+- **Where:** "All accounts" in the apps, on the item's menu, and the browser extension's item view when both accounts are signed in and the other one is unlocked. The web vault is signed in to one account at a time, so it never shows both and doesn't offer it.
+- **Which logins:** only ones an import sorted (Work, Personal, or the review's choice), for 7 days after that import. Each import marks what it sorted on the server of the account it went to (`POST /api/keykeeper/ciphers/sorted`, `{ids, sortedAt}`: only the caller's own Personal items and items in their own folder, `sortedAt` no earlier than 7 days ago), and each person's sync says when (`keykeeperSortedAt` on the item, to that person only). A login moved keeps its import's date, so the 7 days don't start again.
+- **Moving one out of Work** is never silent: it's an event in the organization's log, by the item's id, like a delete ("Moved item <id> to its person's personal account", event 1690). The app saves the copy in the personal account first, then asks the work account's server to take the item out (`POST /api/keykeeper/ciphers/<id>/move-to-personal`), which deletes it for good and logs the event. The server allows it only for the person the item was sorted for, only from their own folder, and only within the 7 days; anything else is 400 ("Items in Work can be moved to Personal only in the 7 days after an import sorted them."). If the server refuses, the app deletes the copy it just made.
+- **Moving one into Work** saves a copy in the person's own folder, marks it sorted with the same date, and deletes the personal one for good. Nothing about the personal account goes to the work account's server but the new item itself.
+- **After 7 days,** neither move is offered, and the server refuses a move out of Work. A login can always be copied by hand.
+- **The words:** "Move to Personal" and "Move to Work" on the item's menu. Before moving out of Work: "Move <name> to your personal account? It leaves <organization>, and <organization>'s event log shows that one of your items moved to your personal account." with "Move" and "Cancel". Before moving into Work: "Move <name> to Work? <organization>'s owners and admins will be able to see it." with "Move" and "Cancel". After: "Moved to Personal." or "Moved to Work."
+
+### Trying it by hand
+
+A messy Chrome profile on a Mac, for the owner's own test.
+
+**Set up:** a business organization "Harbor Dental", its install command limited to `harbor-dental.example`, and Work sites `intuit.com` and `dentalsupply.example`. Its owner saves a QuickBooks login in Everyone: `https://qbo.intuit.com`, `harbor.books@gmail.com`, password Q. Ana joins with the install command as `ana@harbor-dental.example`, and adds her personal account `ana.lopez@gmail.com` in the desktop app as a second account (it holds one login: Spotify, `analopez88`), unlocked. In one Chrome profile, signed in to nothing, Chrome's own password manager holds:
+
+| # | Website | Username | Password | Lands as | Why |
+|---|---|---|---|---|---|
+| 1 | portal.harbor-dental.example | ana@harbor-dental.example | strong | Work | the organization's domain and her work email |
+| 2 | login.microsoftonline.com | ana@harbor-dental.example | strong | Work | her work email |
+| 3 | qbo.intuit.com | harbor.payroll@gmail.com | strong | Work | the organization already keeps a login for that site, and it's a work site; a gmail address doesn't change that |
+| 4 | www.dentalsupply.example | orders@gmail.com | `Supplies1` | Work, weak | a work site |
+| 5 | www.chase.com | ana.lopez@gmail.com | strong | Personal | her personal account's email |
+| 6 | www.netflix.com | ana.lopez@gmail.com | `netflix1` | Personal, weak | her personal account's email |
+| 7 | www.hulu.com | analopez88 | strong, P | Personal, reused | a username her personal account uses |
+| 8 | www.disneyplus.com | ana.lopez@gmail.com | P again | Personal, reused | her personal account's email |
+| 9 | www.amazon.com | ana@harbor-dental.example | strong | Work | her work email |
+| 10 | forum.example.org | ana | strong | Review, pre-sorted Skip | nothing says which |
+| 11 | portal.harbor-dental.example | ana.lopez@gmail.com | strong | Review, pre-sorted Work | the organization's site, her personal email: they disagree |
+| 12 | qbo.intuit.com | harbor.books@gmail.com | Q | Left out | already there, in Everyone |
+
+**Run it:** Import from browsers in the desktop app, in Ana's work account, with the Chrome profile chosen. The review lists 10 and 11; choose Personal for 10 and keep Work for 11, then Import.
+
+**Expected:** the last screen says 6 went to My items in Harbor Dental (1, 2, 3, 4, 9, 11), 5 went to her personal account (5, 6, 7, 8, 10), 1 was already there (12), and 2 have weak passwords and 2 are reused. Harbor Dental's owner sees those 6 in the folder named `ana@harbor-dental.example`, and nothing of the other 5. Chrome's saving is off, and its 12 passwords are still there.
+
+**The web vault's guided import instead,** from the same profile's export: the same 6 in Work (the review offers Work and Skip, with no personal account there), and "5 personal logins weren't imported", with how to bring them in.
+
+**Fixing one:** within 7 days, "All accounts" in the desktop app offers Move to Personal on 9 (Amazon); moving it puts "Moved item ... to its person's personal account" in Harbor Dental's event log. On the 8th day it isn't offered.
 
 ### No scanning (D57.7)
 
@@ -2129,6 +2182,8 @@ While someone is a member of a paying Business organization or MSP client, their
 
 - **D57.1:** server unit tests that the Business preset and a new MSP's defaults include "Remove individual vault" with no options; API tests (`e2e/tests/api/work-and-personal.spec.ts`) that a member of a client added with the default policies and of a company's own business organization can't save to Personal, and that the owner, an admin, and an MSP's technician with a custom role there still can.
 - **D57.2:** server unit tests for making a folder at confirm (with the policy on and a name: made once, type 1, the member's grant Can edit and nobody else's; without the policy, without a name, for an owner, an admin, or an MSP's staff: none), the list of who's missing one, and two makes at once; API tests (`work-and-personal.spec.ts`) for the permission matrix of both routes (owner, admin, member, custom role, another organization's owner, someone signed out), the 400s, the member seeing "My items" and the owner seeing it by email, a coworker not seeing it, the folder staying with the email after the member is removed, and a new one for someone who joins again; jest for the background work making the missing ones (only where the person is an owner or admin, with the organization's key, and a server without the route left alone).
+- **Work sites:** server unit tests for reading and keeping a list (lower case, the 50 limit, what isn't a domain); API tests (`work-and-personal.spec.ts`) for the permission matrix (owner, admin, an MSP's admin, member, custom role, another organization's owner, someone signed out), a 400 for a line that isn't a domain, the event, and the list in a member's sync; jest for the card (saving, the 400 said in its words, hidden on "not found").
+- **Fixing a sort:** server unit tests for marking (only one's own Personal items and own folder's, the date's limits) and for moving out (only the person, only from their own folder, only within 7 days, the event with the item's id, deleted for good); API tests (`work-and-personal.spec.ts`) for both routes' permission matrix and the 8th day refused; jest for the extension's item view (offered only with both accounts, only for 7 days, the copy deleted when the server refuses, the confirm's words); Flutter tests for "All accounts" (offered each way within 7 days and not after, the confirms).
 - **D57.5:** each app answers every vector (jest, `work-or-personal.spec.ts`; the core, `core/tests/work_or_personal.rs`) and its list of providers is the vectors'; Tier 1 checks the three files are one and that `check-work-or-personal-vectors.mjs` agrees with every case.
 - **D57.4:** jest for the extension's prompt (the nudge only with both accounts signed in, each way, never for unsure, "No" remembered for the site and nothing sent, "Save in Work" saving with the other account's keys into its own folder, and a locked other account asking to unlock); Flutter tests for Android's save in the apps (the line each way, the other account's editor, "No" remembered, nothing with one account).
 - **D57.6:** jest for the guided and file imports' sorting and review screen (work to the own folder, personal to the other account or counted, unsure to the review, the last screen's lines, no folder yet); the core's tests for the automatic import (`core/tests/browser_import.rs`: a stand-in server, sorting, the own folder, a personal account on the device and none, the review's answers, nothing sent about the personal account to the work account's server) and the app's (`app/test/browser_import_test.dart`: the review screen and the last screen).

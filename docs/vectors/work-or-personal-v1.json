@@ -1,5 +1,5 @@
 {
-  "about": "Whether a login looks like work, looks personal, or the signals don't say (meta repo DESIGN.md, \"Work and personal\", \"One classifier\"), as the web vault and the browser extension (passbundle-clients, libs/common/src/vault/keykeeper/work-or-personal.ts) and the apps' core (passbundle-apps, core/src/work_or_personal.rs) answer it, on the device, for the save prompts' nudges and the imports' sorting. Each case has the login (its username and its websites), what the work account knows (its organizations' email domains, its own email, and the usernames of its logins), and what the personal account signed in on the same device knows (its email and the usernames of its logins), or null when there's none. `expected` is \"work\", \"personal\", or \"unsure\". `personalProviders` is the list of personal email providers every app keeps, in this order. check-work-or-personal-vectors.mjs answers each case from the written rule on its own.",
+  "about": "Whether a login looks like work, looks personal, or the signals don't say (meta repo DESIGN.md, \"Work and personal\", \"One classifier\"), as the web vault and the browser extension (passbundle-clients, libs/common/src/vault/keykeeper/work-or-personal.ts) and the apps' core (passbundle-apps, core/src/work_or_personal.rs) answer it, on the device, for the save prompts' nudges and the imports' sorting. Each case has the login (its username and its websites), what the work account knows (its organizations' email domains, the work sites its organizations' owners listed, the websites of the logins in its organizations' folders, its own email, and the usernames of its logins), and what the personal account signed in on the same device knows (its email and the usernames of its logins), or null when there's none. `expected` is \"work\", \"personal\", or \"unsure\". `personalProviders` is the list of personal email providers every app keeps, in this order. check-work-or-personal-vectors.mjs answers each case from the written rule on its own.",
   "version": 1,
   "personalProviders": [
     "aol.com",
@@ -44,6 +44,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -72,6 +79,13 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
@@ -102,6 +116,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -130,6 +151,13 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
@@ -160,6 +188,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -188,6 +223,13 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
@@ -218,6 +260,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -246,6 +295,13 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
@@ -276,6 +332,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -304,6 +367,13 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
@@ -334,6 +404,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -360,6 +437,13 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
@@ -390,6 +474,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -416,6 +507,13 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
@@ -446,6 +544,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -475,6 +580,8 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [],
+        "sharedWebsites": [],
         "email": "ana@harbor-dental.example",
         "usernames": []
       },
@@ -497,6 +604,13 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
@@ -527,6 +641,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -555,6 +676,13 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
@@ -585,6 +713,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -613,6 +748,13 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
@@ -643,6 +785,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -671,6 +820,13 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
@@ -701,6 +857,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -729,6 +892,13 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
@@ -760,6 +930,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -789,6 +966,8 @@
         "orgDomains": [
           " @Clinic.Example. "
         ],
+        "workSites": [],
+        "sharedWebsites": [],
         "email": "ana@harbor-dental.example",
         "usernames": []
       },
@@ -812,6 +991,8 @@
       },
       "work": {
         "orgDomains": [],
+        "workSites": [],
+        "sharedWebsites": [],
         "email": "ana@harbor-dental.example",
         "usernames": []
       },
@@ -835,6 +1016,8 @@
       },
       "work": {
         "orgDomains": [],
+        "workSites": [],
+        "sharedWebsites": [],
         "email": "ana.harbor.dental@gmail.com",
         "usernames": []
       },
@@ -858,6 +1041,8 @@
       },
       "work": {
         "orgDomains": [],
+        "workSites": [],
+        "sharedWebsites": [],
         "email": "ana.harbor.dental@gmail.com",
         "usernames": []
       },
@@ -883,6 +1068,8 @@
         "orgDomains": [
           "gmail.com"
         ],
+        "workSites": [],
+        "sharedWebsites": [],
         "email": "ana@harbor-dental.example",
         "usernames": []
       },
@@ -908,6 +1095,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -929,6 +1123,13 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
@@ -952,6 +1153,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -973,6 +1181,13 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
@@ -1003,6 +1218,13 @@
         "orgDomains": [
           "harbor-dental.example"
         ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
         "email": "ana@harbor-dental.example",
         "usernames": [
           "ana@harbor-dental.example",
@@ -1030,6 +1252,8 @@
       },
       "work": {
         "orgDomains": [],
+        "workSites": [],
+        "sharedWebsites": [],
         "email": "",
         "usernames": []
       },
@@ -1049,6 +1273,8 @@
       },
       "work": {
         "orgDomains": [],
+        "workSites": [],
+        "sharedWebsites": [],
         "email": "",
         "usernames": [
           "",
@@ -1076,6 +1302,8 @@
           "harbor-dental.example",
           "clinic.example"
         ],
+        "workSites": [],
+        "sharedWebsites": [],
         "email": "ana@harbor-dental.example",
         "usernames": []
       },
@@ -1100,6 +1328,357 @@
       "work": {
         "orgDomains": [
           "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
+        "email": "ana@harbor-dental.example",
+        "usernames": [
+          "ana@harbor-dental.example",
+          "ana.lopez",
+          "frontdesk"
+        ]
+      },
+      "personal": {
+        "email": "ana.lopez@gmail.com",
+        "usernames": [
+          "ana.lopez@gmail.com",
+          "analopez88",
+          "netflix-ana"
+        ]
+      },
+      "expected": "unsure"
+    },
+    {
+      "name": "a company account made with a personal email, on a site the organization already keeps",
+      "login": {
+        "username": "harbor.books@gmail.com",
+        "uris": [
+          "https://qbo.intuit.com/login"
+        ]
+      },
+      "work": {
+        "orgDomains": [
+          "harbor-dental.example"
+        ],
+        "workSites": [],
+        "sharedWebsites": [
+          "https://qbo.intuit.com/app/homepage"
+        ],
+        "email": "ana@harbor-dental.example",
+        "usernames": []
+      },
+      "personal": {
+        "email": "ana.lopez@gmail.com",
+        "usernames": [
+          "ana.lopez@gmail.com",
+          "analopez88",
+          "netflix-ana"
+        ]
+      },
+      "expected": "work"
+    },
+    {
+      "name": "a site the organization keeps wins over the personal account's own email",
+      "login": {
+        "username": "ana.lopez@gmail.com",
+        "uris": [
+          "https://www.ehr-vendor.test/"
+        ]
+      },
+      "work": {
+        "orgDomains": [
+          "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
+        "email": "ana@harbor-dental.example",
+        "usernames": [
+          "ana@harbor-dental.example",
+          "ana.lopez",
+          "frontdesk"
+        ]
+      },
+      "personal": {
+        "email": "ana.lopez@gmail.com",
+        "usernames": [
+          "ana.lopez@gmail.com",
+          "analopez88",
+          "netflix-ana"
+        ]
+      },
+      "expected": "work"
+    },
+    {
+      "name": "the organization's items match with or without www",
+      "login": {
+        "username": "",
+        "uris": [
+          "https://ehr-vendor.test/sign-in"
+        ]
+      },
+      "work": {
+        "orgDomains": [
+          "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
+        "email": "ana@harbor-dental.example",
+        "usernames": [
+          "ana@harbor-dental.example",
+          "ana.lopez",
+          "frontdesk"
+        ]
+      },
+      "personal": {
+        "email": "ana.lopez@gmail.com",
+        "usernames": [
+          "ana.lopez@gmail.com",
+          "analopez88",
+          "netflix-ana"
+        ]
+      },
+      "expected": "work"
+    },
+    {
+      "name": "the organization's items match by host only: another subdomain isn't the same site",
+      "login": {
+        "username": "",
+        "uris": [
+          "https://portal.ehr-vendor.test/"
+        ]
+      },
+      "work": {
+        "orgDomains": [
+          "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
+        "email": "ana@harbor-dental.example",
+        "usernames": [
+          "ana@harbor-dental.example",
+          "ana.lopez",
+          "frontdesk"
+        ]
+      },
+      "personal": {
+        "email": "ana.lopez@gmail.com",
+        "usernames": [
+          "ana.lopez@gmail.com",
+          "analopez88",
+          "netflix-ana"
+        ]
+      },
+      "expected": "unsure"
+    },
+    {
+      "name": "an Android app among the organization's items is no website",
+      "login": {
+        "username": "",
+        "uris": [
+          "https://com.example.ehr/"
+        ]
+      },
+      "work": {
+        "orgDomains": [
+          "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
+        "email": "ana@harbor-dental.example",
+        "usernames": [
+          "ana@harbor-dental.example",
+          "ana.lopez",
+          "frontdesk"
+        ]
+      },
+      "personal": {
+        "email": "ana.lopez@gmail.com",
+        "usernames": [
+          "ana.lopez@gmail.com",
+          "analopez88",
+          "netflix-ana"
+        ]
+      },
+      "expected": "unsure"
+    },
+    {
+      "name": "one of the organization's work sites",
+      "login": {
+        "username": "orders@gmail.com",
+        "uris": [
+          "https://dentalsupply.example/account"
+        ]
+      },
+      "work": {
+        "orgDomains": [
+          "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
+        "email": "ana@harbor-dental.example",
+        "usernames": [
+          "ana@harbor-dental.example",
+          "ana.lopez",
+          "frontdesk"
+        ]
+      },
+      "personal": {
+        "email": "ana.lopez@gmail.com",
+        "usernames": [
+          "ana.lopez@gmail.com",
+          "analopez88",
+          "netflix-ana"
+        ]
+      },
+      "expected": "work"
+    },
+    {
+      "name": "under one of the organization's work sites",
+      "login": {
+        "username": "analopez88",
+        "uris": [
+          "https://shop.dentalsupply.example/"
+        ]
+      },
+      "work": {
+        "orgDomains": [
+          "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
+        "email": "ana@harbor-dental.example",
+        "usernames": [
+          "ana@harbor-dental.example",
+          "ana.lopez",
+          "frontdesk"
+        ]
+      },
+      "personal": {
+        "email": "ana.lopez@gmail.com",
+        "usernames": [
+          "ana.lopez@gmail.com",
+          "analopez88",
+          "netflix-ana"
+        ]
+      },
+      "expected": "work"
+    },
+    {
+      "name": "a site that only ends like a work site",
+      "login": {
+        "username": "",
+        "uris": [
+          "https://notdentalsupply.example/"
+        ]
+      },
+      "work": {
+        "orgDomains": [
+          "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
+        ],
+        "email": "ana@harbor-dental.example",
+        "usernames": [
+          "ana@harbor-dental.example",
+          "ana.lopez",
+          "frontdesk"
+        ]
+      },
+      "personal": {
+        "email": "ana.lopez@gmail.com",
+        "usernames": [
+          "ana.lopez@gmail.com",
+          "analopez88",
+          "netflix-ana"
+        ]
+      },
+      "expected": "unsure"
+    },
+    {
+      "name": "work sites as typed: upper case and a trailing dot",
+      "login": {
+        "username": "someone@yahoo.com",
+        "uris": [
+          "https://billing.payroll.example/"
+        ]
+      },
+      "work": {
+        "orgDomains": [],
+        "workSites": [
+          " Payroll.Example. "
+        ],
+        "sharedWebsites": [],
+        "email": "ana@harbor-dental.example",
+        "usernames": []
+      },
+      "personal": {
+        "email": "ana.lopez@gmail.com",
+        "usernames": [
+          "ana.lopez@gmail.com",
+          "analopez88",
+          "netflix-ana"
+        ]
+      },
+      "expected": "work"
+    },
+    {
+      "name": "a work site's email domain isn't the organization's email domain",
+      "login": {
+        "username": "billing@dentalsupply.example",
+        "uris": [
+          "https://news.example.test/"
+        ]
+      },
+      "work": {
+        "orgDomains": [
+          "harbor-dental.example"
+        ],
+        "workSites": [
+          "dentalsupply.example"
+        ],
+        "sharedWebsites": [
+          "https://www.ehr-vendor.test/login",
+          "androidapp://com.example.ehr"
         ],
         "email": "ana@harbor-dental.example",
         "usernames": [
