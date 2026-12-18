@@ -35,7 +35,7 @@
 // Each takes an admin token made up for the run, which is kept in memory
 // only.
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import https from "node:https";
 import os from "node:os";
@@ -46,14 +46,14 @@ import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import { plansCapsServerPort, plansOffServerPort, plansServerPort } from "../../paths.mjs";
 
-import { type Account, Api, type Result, encString } from "./support";
+import { type Account, Api, type Result, encString, withMasterPassword } from "./support";
 
 const e2eDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
-/** PLAN_GRACE_DAYS as the server ships it. */
-const GRACE = 14 * DAY;
+/** PLAN_GRACE_DAYS as the server ships it (the owner's answer, December 6, 2026). */
+const GRACE = 7 * DAY;
 /**
  * The trial the site promises (`site/site.json`), which has to be
  * PLAN_TRIAL_DAYS as the server ships it: the trial tests below check the
@@ -257,6 +257,8 @@ const noPlan = (plan: "free" | null, canManage: boolean) => ({
   canManage,
   // These servers have no payment provider (tests/api/billing.spec.ts has).
   canPay: false,
+  ownersOnlyFrom: null,
+  sharedItemsOpen: true,
 });
 
 /**
@@ -330,8 +332,9 @@ async function listen(port: string, account: Account) {
 const ATTACHING_IS_PREMIUM = "Attaching files is part of Premium.";
 const SENDING_FILES_IS_PREMIUM = "Sending files is part of Premium. Sending text is free.";
 const BREACH_REPORT_IS_PREMIUM = "The data breach report is part of Premium.";
-const ORGANIZATION_ENDED =
-  "This organization's plan has ended, so nothing new can be added. Everything in it can still be opened, changed, exported, and deleted.";
+const ORGANIZATION_ENDED = "This organization's plan has ended, so nothing new can be added. Nothing in it is deleted.";
+/** 30 days after its plan ended, to anyone who isn't one of its own owners. */
+const ITEMS_CLOSED = "Only this organization's owners can open its items until its plan is paid for.";
 /** Storage that's full, with whose it is ("Your", "Acme's") and the real figure. */
 const full = (whose: string, size: string) => `${whose} ${size} for attachments is full. Delete some to make room.`;
 /** What the server has always said to someone who can't change the item. */
@@ -627,10 +630,68 @@ function bulkError(answer: Result, id: string): string {
 }
 
 /** What an MSP's console reads once its pool has ended. */
-const POOL_ENDED =
-  "This MSP's plan has ended, so nothing new can be added to its clients. Everything in them can still be opened, changed, exported, and deleted.";
+const POOL_ENDED = "This MSP's plan has ended, so nothing new can be added to its clients. Nothing in them is deleted.";
 
 /** Gives members of an organization its one shared folder: each `edit` or `view`. */
+/**
+ * An MSP's client with what the owners-only rule guards beyond sync and the
+ * item routes (DESIGN.md, "What happens when payment stops"): an item in a
+ * shared folder, the client's own owner and one of its admins, and a script
+ * token made by each that reads the item. The MSP's admin is an owner there
+ * through the MSP, so it's the one whose purge the rule refuses.
+ */
+async function clientWithScripts(request: APIRequestContext, api: Api, prefix: string) {
+  const admin = await api.account(`${prefix}-msp-admin`);
+  const mspId = await api.msp(admin, `${prefix} MSP`);
+  const clientId = await api.client(admin, mspId, `${prefix} Client`);
+  const clientOwner = await api.account(`${prefix}-own-owner`);
+  await api.addMember(admin, clientId, clientOwner, "owner");
+  const clientAdmin = await api.account(`${prefix}-client-admin`);
+  await api.addMember(admin, clientId, clientAdmin, "admin");
+  const collectionId = await api.collection(admin, clientId);
+  const itemId = await api.orgItem(admin, clientId, collectionId);
+  const token = async (who: Account) => {
+    const id = randomUUID();
+    const authSecret = randomBytes(32);
+    const read = await api.call(who, "GET", `/api/ciphers/${itemId}`);
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    const made = await api.call(
+      who,
+      "POST",
+      `/api/keykeeper/organizations/${clientId}/script-tokens`,
+      withMasterPassword(who, {
+        id,
+        name: `Script by ${who.email}`,
+        expiresAt: fromNow(90 * DAY),
+        networks: [],
+        authHash: createHash("sha256").update(authSecret).digest("base64"),
+        sealedKey: encString(`sealed-key-${id}`),
+        grants: [
+          { itemId, copy: encString(`copy-${itemId}`), revision: read.body.revisionDate, sealedSpec: encString(`spec-${itemId}`) },
+        ],
+      }),
+    );
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    return { id, authorization: `PassBundleScript ${id}.${authSecret.toString("base64url")}` };
+  };
+  const ownersToken = await token(clientOwner);
+  const adminsToken = await token(clientAdmin);
+  /** A script's read of the item, with a token: its status. */
+  const scriptReads = async (with_: { authorization: string }) =>
+    (await request.get(`/api/keykeeper/script/items/${itemId}`, { headers: { Authorization: with_.authorization } })).status();
+  /** The items someone's admin console lists in the folders they reach. */
+  const assigned = async (who: Account) => {
+    const listed = await api.call(who, "GET", `/api/ciphers/organization-details/assigned?organizationId=${clientId}`);
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    return (listed.body.data as { id: string }[]).map((c) => c.id);
+  };
+  /** Purging the client's items, by an owner of it, with their master password. */
+  const purge = (who: Account) =>
+    api.call(who, "POST", `/api/ciphers/purge?organizationId=${clientId}`, { masterPasswordHash: who.password });
+  const itemThere = async () => (await api.call(clientOwner, "GET", `/api/ciphers/${itemId}`)).status === 200;
+  return { admin, mspId, clientId, clientOwner, clientAdmin, itemId, ownersToken, adminsToken, scriptReads, assigned, purge, itemThere };
+}
+
 async function share(api: Api, owner: Account, orgId: string, collectionId: string, grants: [string, "edit" | "view"][]) {
   const saved = await api.call(owner, "PUT", `/api/organizations/${orgId}/collections/${collectionId}`, {
     name: encString("shared-files"),
@@ -694,6 +755,24 @@ test.describe("where plans aren't enforced, with an operator", () => {
 
   test.afterAll(async () => {
     await stopServer(server);
+  });
+
+  test("an MSP client's plan ended long ago changes nothing: its items purge, list in its folders, and read by script for its MSP's people and its admins", async ({
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const api = new Api(request);
+    const c = await clientWithScripts(request, api, "plans-off-owners-only");
+    await operator.set("msps", c.mspId, paidUntil("msp", fromNow(-400 * DAY), false));
+    for (const who of [c.admin, c.clientAdmin, c.clientOwner]) {
+      expect(await c.assigned(who)).toContain(c.itemId);
+    }
+    expect(await c.scriptReads(c.adminsToken)).toBe(200);
+    expect(await c.scriptReads(c.ownersToken)).toBe(200);
+    // The MSP's admin, an owner there through the MSP, purges its items.
+    const purged = await c.purge(c.admin);
+    expect(purged.status, JSON.stringify(purged.body)).toBe(200);
+    expect(await c.itemThere()).toBe(false);
   });
 
   test("a plan that's recorded changes nothing anyone sees, and nobody is told to sync", async ({ request }) => {
@@ -1068,7 +1147,7 @@ test.describe("where plans are enforced", () => {
 
     // The pool ends; the client leaves its MSP, and from that moment has
     // 30 days of its own to make its own arrangement.
-    await operator.set("msps", mspId, paidUntil("msp", fromNow(-60 * DAY), false));
+    await operator.set("msps", mspId, paidUntil("msp", fromNow(-10 * DAY), false));
     expect((await orgOf(api, clientOwner, clientId)).keykeeperPlan.state).toBe("ended");
     const left = Date.now();
     const removed = await api.call(clientOwner, "DELETE", `/api/keykeeper/organizations/${clientId}/msp`);
@@ -1149,6 +1228,8 @@ test.describe("where plans are enforced", () => {
       coveredBy: null,
       canManage: false,
       canPay: false,
+      ownersOnlyFrom: null,
+      sharedItemsOpen: true,
     };
     for (const who of [admin, member]) {
       const profile = await profileOf(api, who);
@@ -1336,6 +1417,8 @@ test.describe("where plans are enforced", () => {
         coveredBy: null,
         canManage: true,
         canPay: false,
+        ownersOnlyFrom: null,
+        sharedItemsOpen: true,
       },
     });
 
@@ -1363,6 +1446,8 @@ test.describe("where plans are enforced", () => {
       coveredBy,
       canManage: false,
       canPay: false,
+      ownersOnlyFrom: null,
+      sharedItemsOpen: true,
     };
     for (const who of [clientOwner, clientMember]) {
       const profile = await profileOf(api, who);
@@ -1405,7 +1490,9 @@ test.describe("where plans are enforced", () => {
     expect(org.usersGetPremium).toBe(false);
     expect(org.maxStorageGb).toBe(0);
     expect(org.enabled).toBe(true);
-    expect(org.keykeeperPlan).toEqual({ ...covered, state: "ended", storageGb: 0 });
+    // Once ended, everyone in it is told when only its own owners open its
+    // shared items: 30 days on.
+    expect(org.keykeeperPlan).toEqual({ ...covered, state: "ended", storageGb: 0, ownersOnlyFrom: expect.any(String) });
 
     // The pool is paid for again, and the client leaves: from that moment
     // the pool isn't the client's, and the plan it has of its own is, which
@@ -1837,7 +1924,8 @@ test.describe("where plans are enforced", () => {
     // A plan that has ended: refused for everyone who could add a file, even
     // someone with Premium of their own.
     await operator.set("users", editor.userId, paidUntil("premium", fromNow(30 * DAY)));
-    await operator.set("organizations", orgId, paidUntil("business", fromNow(-60 * DAY), false));
+    // Within its first 30 days after: everyone still opens its items.
+    await operator.set("organizations", orgId, paidUntil("business", fromNow(-10 * DAY), false));
     for (const who of canAdd) {
       expectRefused(await files.declare(who, itemId, data.length), ORGANIZATION_ENDED);
       expectRefused(await files.attachInOne(who, itemId, data, "attachment-admin"), ORGANIZATION_ENDED);
@@ -1885,8 +1973,9 @@ test.describe("where plans are enforced", () => {
     const waiting = await files.declare(editor, itemId, data.length);
     expect(waiting.status, JSON.stringify(waiting.body)).toBe(200);
 
-    // The plan ends: nothing new, for anyone.
-    await operator.set("organizations", orgId, paidUntil("business", fromNow(-60 * DAY), false));
+    // The plan ends: nothing new, for anyone. Within its first 30 days, so
+    // everyone still opens its items.
+    await operator.set("organizations", orgId, paidUntil("business", fromNow(-10 * DAY), false));
     for (const who of canAdd) {
       expectRefused(await files.declare(who, itemId, data.length), ORGANIZATION_ENDED);
       expectRefused(await files.attachInOne(who, itemId, data), ORGANIZATION_ENDED);
@@ -1968,8 +2057,9 @@ test.describe("where plans are enforced", () => {
     const apiToken = await orgApiToken(request, api, owner, orgId);
     const personalId = await api.personalItem(editor);
 
-    // The plan ends.
-    await operator.set("organizations", orgId, paidUntil("business", fromNow(-60 * DAY), false));
+    // The plan ends, 10 days ago: within the 30 days in which everyone still
+    // opens its items.
+    await operator.set("organizations", orgId, paidUntil("business", fromNow(-10 * DAY), false));
     expect((await orgOf(api, owner, orgId)).keykeeperPlan.state).toBe("ended");
 
     // New people, by every way in: invitations (one or many), resending one,
@@ -2142,7 +2232,8 @@ test.describe("where plans are enforced", () => {
     const newcomer = await api.account("plans-pool-ended-newcomer");
     const another = await api.account("plans-pool-ended-staff");
 
-    await operator.set("msps", mspId, paidUntil("msp", fromNow(-60 * DAY), false));
+    // 10 days ago: within the 30 days in which its staff still open its clients' items.
+    await operator.set("msps", mspId, paidUntil("msp", fromNow(-10 * DAY), false));
 
     // Every client it covers has ended: nobody new, by invitation or the install command.
     for (const who of [clientOwner, admin]) {
@@ -2205,6 +2296,295 @@ test.describe("where plans are enforced", () => {
       permissions: {},
     });
     expect(invitedNow.status, JSON.stringify(invitedNow.body)).toBe(200);
+  });
+
+  // The owner's answers of December 6, 2026 (DESIGN.md, "What happens when
+  // payment stops"): 7 days of grace and none after a trial; for 30 days
+  // after an organization's plan ends nothing new is added and edits still
+  // save; after that only its own owners open its shared items until it's
+  // paid for, nothing is deleted, and they can always export it.
+
+  test("a failed payment gets 7 days of grace, and a trial gets none", async ({ request }) => {
+    const api = new Api(request);
+    const owner = await api.account("plans-grace-owner");
+    const orgId = await api.organization(owner, "Plans Grace Org");
+    const state = async () => (await orgOf(api, owner, orgId)).keykeeperPlan.state;
+    await operator.set("organizations", orgId, paidUntil("business", fromNow(-7 * DAY + HOUR)));
+    expect(await state()).toBe("paymentDue");
+    await operator.set("organizations", orgId, paidUntil("business", fromNow(-7 * DAY - HOUR)));
+    expect(await state()).toBe("ended");
+    await operator.set("organizations", orgId, freeUntil("business", fromNow(HOUR)));
+    expect(await state()).toBe("trial");
+    await operator.set("organizations", orgId, freeUntil("business", fromNow(-HOUR)));
+    expect(await state()).toBe("ended");
+  });
+
+  test("30 days after an organization's plan ended, only its owners open its shared items until it's paid for, and nothing is deleted", async ({
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const api = new Api(request);
+    const files = new Files(request, api);
+    const owner = await api.account("plans-owners-only-owner");
+    const admin = await api.account("plans-owners-only-admin");
+    const editor = await api.account("plans-owners-only-editor");
+    const orgId = await api.organization(owner, "Plans Owners Only Org");
+    const collectionId = await api.collection(owner, orgId);
+    await api.addMember(owner, orgId, admin, "admin");
+    const editorId = await api.addMember(owner, orgId, editor, "user");
+    await share(api, owner, orgId, collectionId, [[editorId, "edit"]]);
+    const itemId = await sharedLogin(api, owner, orgId, collectionId, "shared-password");
+    const data = bytesOf(1000, 5);
+    const fileId = await files.attach(owner, itemId, data);
+    const personalId = await api.personalItem(editor);
+    const synced = async (who: Account) =>
+      ((await api.call(who, "GET", "/api/sync?excludeDomains=true")).body.ciphers as { id: string }[]).map((c) => c.id);
+
+    // Ended 29 days ago, canceled so with no grace: everyone still opens and
+    // edits its items, and everyone in it is told when that stops.
+    await operator.set("organizations", orgId, paidUntil("business", fromNow(-29 * DAY), false));
+    for (const who of [owner, admin, editor]) {
+      expect(await synced(who)).toContain(itemId);
+      const plan = (await orgOf(api, who, orgId)).keykeeperPlan;
+      expect(plan).toMatchObject({ state: "ended", sharedItemsOpen: true });
+      const left = moment(plan.ownersOnlyFrom)! - Date.now();
+      expect(left).toBeGreaterThan(0);
+      expect(left).toBeLessThan(DAY + HOUR);
+    }
+    let read = await api.call(editor, "GET", `/api/ciphers/${itemId}`);
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    const edited = await api.call(editor, "PUT", `/api/ciphers/${itemId}`, {
+      ...login(editor, orgId, "rotated-in-the-30-days"),
+      lastKnownRevisionDate: read.body.revisionDate,
+    });
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+
+    // Ended 31 days ago: only its owner.
+    await operator.set("organizations", orgId, paidUntil("business", fromNow(-31 * DAY), false));
+    // Its owner opens, downloads, changes, lists, and exports everything.
+    expect(await synced(owner)).toContain(itemId);
+    expect((await orgOf(api, owner, orgId)).keykeeperPlan).toMatchObject({
+      state: "ended",
+      sharedItemsOpen: true,
+      canManage: true,
+    });
+    read = await api.call(owner, "GET", `/api/ciphers/${itemId}`);
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(await files.download(owner, itemId, fileId)).toEqual(data);
+    const changed = await api.call(owner, "PUT", `/api/ciphers/${itemId}`, {
+      ...login(owner, orgId, "rotated-by-its-owner"),
+      lastKnownRevisionDate: read.body.revisionDate,
+    });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    const ownersList = await api.call(owner, "GET", `/api/ciphers/organization-details?organizationId=${orgId}`);
+    expect(ownersList.status, JSON.stringify(ownersList.body)).toBe(200);
+    expect(ownersList.body.data.map((c: { id: string }) => c.id)).toContain(itemId);
+    const exported = await api.call(owner, "GET", `/api/organizations/${orgId}/export`);
+    expect(exported.status, JSON.stringify(exported.body)).toBe(200);
+    expect(exported.body.ciphers.map((c: { id: string }) => c.id)).toContain(itemId);
+
+    // Its admin and its member: still members, told so, and none of its
+    // items, by any way; their own items stay theirs.
+    for (const who of [admin, editor]) {
+      expect(await synced(who)).not.toContain(itemId);
+      const org = await orgOf(api, who, orgId);
+      expect(org.enabled).toBe(true);
+      expect(org.keykeeperPlan).toMatchObject({ state: "ended", sharedItemsOpen: false });
+      expect(org.keykeeperPlan.ownersOnlyFrom).toEqual(expect.any(String));
+      expect((await api.call(who, "GET", `/api/ciphers/${itemId}`)).status).toBe(400);
+      expect((await api.call(who, "GET", `/api/ciphers/${itemId}/attachment/${fileId}`)).status).toBe(400);
+      const notTheirs = await api.call(who, "PUT", `/api/ciphers/${itemId}`, {
+        ...login(who, orgId, "not-theirs-to-change"),
+        lastKnownRevisionDate: changed.body.revisionDate,
+      });
+      expect(notTheirs.status, JSON.stringify(notTheirs.body)).toBe(400);
+      expect((await api.call(who, "PUT", `/api/ciphers/${itemId}/delete`)).status).toBe(400);
+    }
+    expect(await synced(editor)).toContain(personalId);
+    // The admin console opens for its admin, with its members and none of
+    // its items, and its export is refused.
+    expect((await api.call(admin, "GET", `/api/organizations/${orgId}/users`)).status).toBe(200);
+    const adminsList = await api.call(admin, "GET", `/api/ciphers/organization-details?organizationId=${orgId}`);
+    expect(adminsList.status, JSON.stringify(adminsList.body)).toBe(200);
+    expect(adminsList.body.data).toEqual([]);
+    expectRefused(await api.call(admin, "GET", `/api/organizations/${orgId}/export`), ITEMS_CLOSED);
+    // Nothing was deleted: the item, its file, and its latest password are all there.
+    expect((await api.call(owner, "GET", `/api/ciphers/${itemId}`)).body.login.password).toBe(
+      encString("rotated-by-its-owner"),
+    );
+
+    // Paid again: everything opens again at once, with nothing to restore.
+    await operator.set("organizations", orgId, paidUntil("business", fromNow(30 * DAY)));
+    for (const who of [owner, admin, editor]) {
+      expect(await synced(who)).toContain(itemId);
+      expect((await orgOf(api, who, orgId)).keykeeperPlan.sharedItemsOpen).toBe(true);
+    }
+    expect(await files.download(editor, itemId, fileId)).toEqual(data);
+  });
+
+  test("in an MSP's client, 30 days after its MSP's plan ended, the client's own owners keep its items and the MSP's people wait until it pays", async ({
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const api = new Api(request);
+    const admin = await api.account("plans-owners-only-msp-admin");
+    const mspId = await api.msp(admin, "Plans Owners Only MSP");
+    const clientId = await api.client(admin, mspId, "Plans Owners Only Client");
+    const tech = await api.account("plans-owners-only-tech");
+    await api.addStaff(admin, mspId, tech, "technician");
+    await api.confirmPending(admin, mspId);
+    const clientOwner = await api.account("plans-owners-only-client-owner");
+    await api.addMember(admin, clientId, clientOwner, "owner");
+    const collectionId = await api.collection(admin, clientId);
+    const itemId = await sharedLogin(api, admin, clientId, collectionId, "client-password");
+    const synced = async (who: Account) =>
+      ((await api.call(who, "GET", "/api/sync?excludeDomains=true")).body.ciphers as { id: string }[]).map((c) => c.id);
+    for (const who of [admin, tech, clientOwner]) {
+      expect(await synced(who)).toContain(itemId);
+    }
+
+    await operator.set("msps", mspId, paidUntil("msp", fromNow(-31 * DAY), false));
+
+    // The client's own owner keeps everything, and its export.
+    expect(await synced(clientOwner)).toContain(itemId);
+    expect((await orgOf(api, clientOwner, clientId)).keykeeperPlan).toMatchObject({
+      state: "ended",
+      coveredBy: { id: mspId },
+      sharedItemsOpen: true,
+    });
+    expect((await api.call(clientOwner, "GET", `/api/ciphers/${itemId}`)).status).toBe(200);
+    const exported = await api.call(clientOwner, "GET", `/api/organizations/${clientId}/export`);
+    expect(exported.status, JSON.stringify(exported.body)).toBe(200);
+    expect(exported.body.ciphers.map((c: { id: string }) => c.id)).toContain(itemId);
+
+    // The MSP's admin, an owner there through the MSP, and its technician wait.
+    for (const who of [admin, tech]) {
+      expect(await synced(who)).not.toContain(itemId);
+      expect((await orgOf(api, who, clientId)).keykeeperPlan).toMatchObject({ state: "ended", sharedItemsOpen: false });
+      expect((await api.call(who, "GET", `/api/ciphers/${itemId}`)).status).toBe(400);
+    }
+    expectRefused(await api.call(admin, "GET", `/api/organizations/${clientId}/export`), ITEMS_CLOSED);
+    // The console still opens, and names the client's own owners.
+    const console_ = await api.call(admin, "GET", `/api/keykeeper/msp/${mspId}`);
+    expect(console_.status, JSON.stringify(console_.body)).toBe(200);
+    const listed = console_.body.clients.find((c: { id: string }) => c.id === clientId);
+    expect(listed.ownOwners).toContainEqual({ email: clientOwner.email, joined: true });
+
+    // The MSP pays: its people open them again at once.
+    await operator.set("msps", mspId, open("msp"));
+    for (const who of [admin, tech]) {
+      expect(await synced(who)).toContain(itemId);
+    }
+  });
+
+  test("31 days after an MSP client's plan ended, only its own owners purge its items, list them in its folders, or read them with a script token", async ({
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const api = new Api(request);
+    const c = await clientWithScripts(request, api, "plans-owners-only-paths");
+    // In effect: everyone does all three.
+    for (const who of [c.admin, c.clientAdmin, c.clientOwner]) {
+      expect(await c.assigned(who)).toContain(c.itemId);
+    }
+    expect(await c.scriptReads(c.adminsToken)).toBe(200);
+    expect(await c.scriptReads(c.ownersToken)).toBe(200);
+
+    // The pool ended 29 days ago: still everyone.
+    await operator.set("msps", c.mspId, paidUntil("msp", fromNow(-29 * DAY), false));
+    expect(await c.assigned(c.clientAdmin)).toContain(c.itemId);
+    expect(await c.scriptReads(c.adminsToken)).toBe(200);
+
+    // 31 days ago: only the client's own owner.
+    await operator.set("msps", c.mspId, paidUntil("msp", fromNow(-31 * DAY), false));
+    // The folders' item list is empty for the MSP's admin and the client's
+    // admin, not an error, and still has the item for its own owner.
+    expect(await c.assigned(c.admin)).toEqual([]);
+    expect(await c.assigned(c.clientAdmin)).toEqual([]);
+    expect(await c.assigned(c.clientOwner)).toContain(c.itemId);
+    // A script token its admin made stops, and says why in its reads; its
+    // own owner's goes on.
+    expect(await c.scriptReads(c.adminsToken)).toBe(401);
+    expect(await c.scriptReads(c.ownersToken)).toBe(200);
+    const reads = await api.call(c.clientOwner, "GET", `/api/keykeeper/organizations/${c.clientId}/script-tokens/${c.adminsToken.id}/reads`);
+    expect(reads.status, JSON.stringify(reads.body)).toBe(200);
+    expect(reads.body.data.map((r: { allowed: boolean; reason: string }) => [r.allowed, r.reason])).toContainEqual([
+      false,
+      "its organization's plan has ended",
+    ]);
+    // The MSP's admin, an owner there through the MSP, can't purge its
+    // items, and nothing is deleted.
+    expectRefused(await c.purge(c.admin), ITEMS_CLOSED);
+    expect(await c.itemThere()).toBe(true);
+    expect(await c.scriptReads(c.ownersToken)).toBe(200);
+
+    // Paid again: the admin's token and list work again at once.
+    await operator.set("msps", c.mspId, open("msp"));
+    expect(await c.assigned(c.clientAdmin)).toContain(c.itemId);
+    expect(await c.scriptReads(c.adminsToken)).toBe(200);
+
+    // Ended again: its own owner purges it, as an owner always can.
+    await operator.set("msps", c.mspId, paidUntil("msp", fromNow(-31 * DAY), false));
+    const purged = await c.purge(c.clientOwner);
+    expect(purged.status, JSON.stringify(purged.body)).toBe(200);
+    expect(await c.itemThere()).toBe(false);
+  });
+
+  test("an MSP names one of a client's own people as its owner when it adds the client, and the last of them who has joined stays", async ({
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const api = new Api(request);
+    const admin = await api.account("plans-client-owner-admin");
+    const mspId = await api.msp(admin, "Plans Client Owner MSP");
+    const tech = await api.account("plans-client-owner-tech");
+    await api.addStaff(admin, mspId, tech, "technician");
+    expect((await api.call(admin, "GET", `/api/keykeeper/msp/${mspId}`)).body.clientOwnerRequired).toBe(true);
+    const add = (name: string, owner?: string) =>
+      api.call(admin, "POST", `/api/keykeeper/msp/${mspId}/clients`, {
+        name,
+        collectionName: encString("collection"),
+        key: encString(`org-key-for-${admin.email}`),
+        keys: { publicKey: "cHVibGlj", encryptedPrivateKey: encString("private") },
+        owner,
+      });
+
+    // Nobody, or someone on its staff: refused, and nothing is made.
+    expectRefused(await add("Plans Unowned Client"), "Name one of the client's own people as its owner.");
+    expectRefused(await add("Plans Unowned Client", "  "), "Name one of the client's own people as its owner.");
+    for (const staff of [tech.email, admin.email.toUpperCase()]) {
+      expectRefused(await add("Plans Staff Client", staff), "Name someone at the client, not someone on your staff.");
+    }
+    expect((await api.call(admin, "GET", `/api/keykeeper/msp/${mspId}`)).body.clients).toEqual([]);
+
+    // One of its own: invited as an owner, as the organization's own.
+    const dana = await api.account("plans-client-owner-dana");
+    const made = await add("Plans Owned Client", dana.email);
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    const clientId = made.body.id as string;
+    const clientRow = async () =>
+      (await api.call(admin, "GET", `/api/keykeeper/msp/${mspId}`)).body.clients.find(
+        (c: { id: string }) => c.id === clientId,
+      );
+    expect((await clientRow()).ownOwners).toEqual([{ email: dana.email, joined: false }]);
+    const danas = (await api.members(admin, clientId)).find((m) => m.email === dana.email)!;
+    expect(danas.type).toBe(0);
+    // An owner confirms her (nothing vouched for her); then she's its own owner.
+    await api.acceptRole(dana, clientId);
+    const confirmed = await api.call(admin, "POST", `/api/organizations/${clientId}/users/${danas.id}/confirm`, {
+      key: encString(`org-key-for-${dana.email}`),
+    });
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+    expect((await clientRow()).ownOwners).toEqual([{ email: dana.email, joined: true }]);
+
+    // The last of its own owners who has joined can't leave or step down.
+    const stays = "Make someone else at Plans Owned Client an owner first: an organization an IT provider manages keeps at least one owner of its own.";
+    expectRefused(await api.call(dana, "POST", `/api/organizations/${clientId}/leave`), stays);
+    // Once another of its own has joined, she can: the name changes.
+    const lee = await api.account("plans-client-owner-lee");
+    await api.addMember(dana, clientId, lee, "owner");
+    expect((await api.call(dana, "POST", `/api/organizations/${clientId}/leave`)).status).toBe(200);
+    expect((await clientRow()).ownOwners).toEqual([{ email: lee.email, joined: true }]);
   });
 
   test("Free sends text and not files, Premium sends files by any of its three ways, and a file Send outlives Premium", async ({

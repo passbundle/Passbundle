@@ -54,6 +54,10 @@ test("an MSP admin marks their own company, sees where it stands, and is told wh
   await page.getByRole("button", { name: "Create MSP" }).click();
   for (const name of ["Northwind", "Acme Dental"]) {
     await page.getByRole("textbox", { name: "New client's name" }).fill(name);
+    // Where plans are enforced, each client names one of its own people as its owner.
+    await page
+      .getByRole("textbox", { name: "Client's own owner" })
+      .fill(`owner-${name.split(" ")[0].toLowerCase()}-${Date.now()}@example.test`);
     await page.getByRole("button", { name: "Add client" }).click();
     await expect(page.getByText(`Added ${name}`, { exact: true })).toBeVisible();
   }

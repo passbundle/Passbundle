@@ -36,10 +36,16 @@ permissions:
 
 concurrency:
   group: tier1-${{ github.repository }}-${{ github.ref }}
-  # A newer push to a PR replaces its running build. On main, a running build
-  # finishes (the test server and the Mac's extension deploy from main's
-  # newest green build) and only the newest waiting one runs after it.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # A newer push to a PR replaces its running build. On a base branch a
+  # running build finishes and only the newest waiting one runs after it:
+  # main here (the test server and the Mac's extension deploy from main's
+  # newest green build), and keykeeper in passbundle-server and
+  # passbundle-clients, whose CI calls this with their own ref (until
+  # December 17, 2026 their merges cancelled each other's runs, and most
+  # never finished). GitHub keeps one waiting run per group: a merge whose
+  # run is still waiting when the next merge lands is tested only as part
+  # of the next.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/keykeeper' }}
 
 jobs:
   refs:
@@ -653,6 +659,155 @@ jobs:
             }
           ' "$results"
 
+  # Composite ML-DSA-87 and ECDSA P-384 signatures on releases and the site
+  # rules feed (DESIGN.md, "Quantum-safe encryption", "Signatures"): the
+  # vectors as their Go program makes them (Go's crypto/mldsa and
+  # crypto/ecdsa, deterministic), every value checked again with Node's
+  # crypto, and the verifiers' copies (passbundle-apps' release-signature
+  # crate for the core and the agent, the command-line tool's, and the
+  # extension's) the same file; each verifier's own tests read its copy in
+  # its repo's CI. The offline signing tool (tools/release-signing) signs
+  # every vector byte for byte as Go did. The release workflows' signing
+  # script (cli-release.yml here, windows-release.yml and linux-release.yml
+  # in passbundle-apps, the same script) signs with the vectors' test key in
+  # place of the secret, and the tool checks what it wrote. Go is the release
+  # named here, installed by actions/setup-go at a pinned commit. A meta
+  # branch from before the vectors has nothing to check.
+  signed-releases:
+    name: Signed release vectors, made by Go and checked by Node
+    needs: refs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: passbundle/Passbundle
+          ref: ${{ needs.refs.outputs.meta }}
+          path: meta
+          sparse-checkout: |
+            .github/workflows
+            docs/vectors
+            tools/release-signing
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: passbundle/passbundle-apps
+          ref: ${{ needs.refs.outputs.apps }}
+          path: passbundle-apps
+          sparse-checkout: |
+            .github/workflows
+            release-signature/tests/vectors
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: passbundle/passbundle-clients
+          ref: ${{ needs.refs.outputs.clients }}
+          path: passbundle-clients
+          sparse-checkout: |
+            apps/cli/src/keykeeper
+            apps/browser/src/autofill/keykeeper
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # ML-DSA-87 keys from seeds (raw-seed), and ML-DSA's context.
+          node-version: 24.21.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: The vectors as their Go program makes them
+        run: |
+          vectors=meta/docs/vectors/signed-releases-v2.json
+          if [ ! -e "$vectors" ]; then
+            echo "No signed release vectors on this meta branch yet."
+            exit 0
+          fi
+          go version
+          (cd meta/docs/vectors/make-signed-releases-v2 && go run .) > "$RUNNER_TEMP/made.json"
+          if ! cmp "$RUNNER_TEMP/made.json" "$vectors"; then
+            # Where they differ, line by line (the signatures make long lines).
+            diff <(cut -c1-160 "$RUNNER_TEMP/made.json") <(cut -c1-160 "$vectors") | head -60 || true
+            exit 1
+          fi
+      - name: Every value, checked with Node's crypto
+        run: |
+          vectors=meta/docs/vectors/signed-releases-v2.json
+          if [ ! -e "$vectors" ]; then
+            exit 0
+          fi
+          node meta/docs/vectors/check-signed-releases-v2.mjs "$vectors"
+      - name: Each verifier's copy is the meta repo's
+        run: |
+          vectors=meta/docs/vectors/signed-releases-v2.json
+          if [ ! -e "$vectors" ]; then
+            exit 0
+          fi
+          cmp "$vectors" passbundle-apps/release-signature/tests/vectors/signed-releases-v2.json
+          cmp "$vectors" passbundle-clients/apps/cli/src/keykeeper/signed-releases-v2.vectors.json
+          cmp "$vectors" passbundle-clients/apps/browser/src/autofill/keykeeper/signed-releases-v2.vectors.json
+      - name: The offline signing tool signs every vector as Go did
+        working-directory: meta/tools/release-signing
+        run: |
+          if [ ! -e Cargo.toml ]; then
+            exit 0
+          fi
+          rustup toolchain install
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked --release
+      - name: The release workflows' signing script signs with the key it pins, and the tool checks it
+        run: |
+          if [ ! -e meta/tools/release-signing/Cargo.toml ]; then
+            exit 0
+          fi
+          work="$RUNNER_TEMP/workflow-signing"
+          mkdir -p "$work"
+          python3 - "$work" <<'SCRIPTS'
+          import sys, yaml
+          out = sys.argv[1]
+          found = {}
+          for path, job, step in [
+              ("meta/.github/workflows/cli-release.yml", "sign", "Sign the manifest with the composite release key, and check it"),
+              ("passbundle-apps/.github/workflows/windows-release.yml", "sign", "Sign the manifest with the composite update key, and check it"),
+              ("passbundle-apps/.github/workflows/linux-release.yml", "sign", "Sign the manifest with the composite update key, and check it"),
+          ]:
+              runs = [s["run"] for s in yaml.safe_load(open(path))["jobs"][job]["steps"] if s.get("name") == step]
+              assert len(runs) == 1, f"{path} has no step named {step!r}"
+              found[path] = runs[0]
+          assert len(set(found.values())) == 1, "the release workflows sign differently"
+          open(f"{out}/sign.sh", "w").write(next(iter(found.values())))
+          print("The CLI's and the desktop apps' release workflows sign with the same script.")
+          SCRIPTS
+          vectors="$PWD/meta/docs/vectors/signed-releases-v2.json"
+          tool="$PWD/meta/tools/release-signing/target/release/release-signing"
+          key=$(node -e '
+            const k = require(process.argv[1]).keys.test;
+            const ec = Buffer.concat([Buffer.from("303e0201010430", "hex"), Buffer.from(k.ecdsaPrivate, "hex"), Buffer.from("a00706052b81040022", "hex")]);
+            process.stdout.write(Buffer.concat([Buffer.from(k.mldsaSeed, "hex"), ec]).toString("base64"));
+          ' "$vectors")
+          pinned=$(jq -r .keys.test.publicKey "$vectors")
+          other=$(jq -r .keys.other.publicKey "$vectors")
+          jq -j '[.signed[] | select(.use == "cli")][0].manifest' "$vectors" > "$work/manifest.json"
+          sign() {
+            (cd "$work" && COMPOSITE_KEY="$1" PINNED="$2" CTX="PassBundle CLI release v2" \
+              MANIFEST=manifest.json OUT=manifest.json.csig bash sign.sh)
+          }
+          sign "$key" "$pinned"
+          "$tool" verify --use cli --public-key "$pinned" "$work/manifest.json"
+          if "$tool" verify --use desktop --public-key "$pinned" "$work/manifest.json"; then
+            echo "The CLI's signature passed for desktop releases." >&2
+            exit 1
+          fi
+          rm "$work/manifest.json.csig"
+          if sign "$key" "$other" 2> "$work/refused.txt"; then
+            echo "It signed with a key it doesn't pin." >&2
+            exit 1
+          fi
+          grep -q "isn't the composite key this workflow pins" "$work/refused.txt"
+          test ! -e "$work/manifest.json.csig"
+          echo "It signs only with the key it pins, and the tool takes the signature for the CLI and nothing else."
+
   other-browsers:
     name: Edge and Firefox extensions
     needs: refs
@@ -1178,3 +1333,123 @@ jobs:
             e2e/test-results
             e2e/server-log
           retention-days: 14
+
+  # Getting back into a personal account (DESIGN.md, "Getting back into a
+  # personal account", "Test vectors"): the recovery code's and recovery
+  # helpers' vectors as their generators make them (plain Node; the helpers'
+  # take their hybrid keys and KEM outputs from the official vectors in
+  # docs/vectors/official/, which arrive with piece 1 of "Quantum-safe
+  # encryption", so a meta branch without them skips remaking that file), and
+  # every value in both checked by Go's own standard library
+  # (docs/vectors/check-recovery), Go the release piece 1's check uses,
+  # installed the same way. A meta branch from before them has nothing to
+  # check.
+  recovery:
+    name: Account recovery vectors, checked by Go
+    needs: refs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: passbundle/Passbundle
+          ref: ${{ needs.refs.outputs.meta }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: passbundle/passbundle-apps
+          ref: ${{ needs.refs.outputs.apps }}
+          path: passbundle-apps
+          sparse-checkout: |
+            core/src
+            core/tests/vectors
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: passbundle/passbundle-server
+          ref: ${{ needs.refs.outputs.server }}
+          path: passbundle-server
+          sparse-checkout: |
+            src/keykeeper_recovery
+            src/db/models
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: passbundle/passbundle-clients
+          ref: ${{ needs.refs.outputs.clients }}
+          path: passbundle-clients
+          sparse-checkout: |
+            libs/key-management/src/keykeeper/recovery
+            libs/common/src/key-management/keykeeper
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # ML-KEM keys from seeds (raw-seed) and crypto.decapsulate.
+          node-version: 24.21.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: The vectors as their generators make them
+        run: |
+          if [ ! -e docs/vectors/recovery-code-v1.json ]; then
+            echo "No account recovery vectors on this meta branch yet."
+            exit 0
+          fi
+          node docs/vectors/make-recovery-code-v1.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - docs/vectors/recovery-code-v1.json
+          if [ -e docs/vectors/official/concrete-hybrid-kems-04-b3.json ]; then
+            node docs/vectors/make-recovery-helpers-v1.mjs | cmp - docs/vectors/recovery-helpers-v1.json
+          else
+            echo "The official KEM vectors arrive with piece 1; until then Go alone checks recovery-helpers-v1.json."
+          fi
+      - name: Every value checked with Go's standard library
+        run: |
+          if [ ! -e docs/vectors/recovery-code-v1.json ]; then
+            exit 0
+          fi
+          cd docs/vectors/check-recovery
+          go version
+          unformatted=$(gofmt -l .)
+          go run . .. "$GITHUB_WORKSPACE/passbundle-apps/core/src/words/eff-large.txt"
+          if [ -n "$unformatted" ]; then
+            echo "Not as gofmt writes it: $unformatted"
+            gofmt -d .
+            exit 1
+          fi
+      # Each repo's copy of each file is the meta repo's: the server's
+      # (src/keykeeper_recovery/vectors), the web clients'
+      # (libs/key-management/src/keykeeper/recovery, and the master password
+      # rules' examples in libs/common/src/key-management/keykeeper), and the
+      # core's (core/tests/vectors). A branch whose code for a file isn't
+      # there yet (its marker file) has nothing to compare; one whose code is
+      # there must have the copy, or the run fails. The master password
+      # rules' examples come with their own pull request ("Build order").
+      - name: Each repo's copies are the meta repo's
+        run: |
+          compare() {
+            if [ ! -e "$1" ]; then
+              echo "No $1 on this meta branch yet."
+              return 0
+            fi
+            if [ ! -e "$3" ]; then
+              echo "No $3 on that branch yet, so no copy of $1 is needed there."
+              return 0
+            fi
+            if [ ! -e "$2" ]; then
+              echo "$3 is there, but its copy of $1 ($2) isn't."
+              return 1
+            fi
+            cmp "$1" "$2"
+          }
+          v=docs/vectors
+          server=passbundle-server
+          clients=passbundle-clients
+          apps=passbundle-apps
+          compare $v/recovery-code-v1.json $server/src/keykeeper_recovery/vectors/recovery-code-v1.json $server/src/db/models/keykeeper_recovery.rs
+          compare $v/recovery-helpers-v1.json $server/src/keykeeper_recovery/vectors/recovery-helpers-v1.json $server/src/db/models/keykeeper_recovery.rs
+          compare $v/recovery-code-v1.json $clients/libs/key-management/src/keykeeper/recovery/recovery-code-v1.vectors.json $clients/libs/key-management/src/keykeeper/recovery/recovery-code.ts
+          compare $v/recovery-helpers-v1.json $clients/libs/key-management/src/keykeeper/recovery/recovery-helpers-v1.vectors.json $clients/libs/key-management/src/keykeeper/recovery/recovery-helpers.ts
+          compare $v/master-password-rules-v1.json $clients/libs/common/src/key-management/keykeeper/master-password-rules-v1.vectors.json $clients/libs/common/src/key-management/keykeeper/master-password-rules.ts
+          compare $v/recovery-code-v1.json $apps/core/tests/vectors/recovery-code-v1.json $apps/core/src/recovery_code.rs
+          compare $v/recovery-helpers-v1.json $apps/core/tests/vectors/recovery-helpers-v1.json $apps/core/src/recovery_helpers.rs
+          compare $v/master-password-rules-v1.json $apps/core/tests/vectors/master-password-rules-v1.json $apps/core/src/password_rules.rs

@@ -33,20 +33,17 @@ Windows (PowerShell): extract the zip, put `passbundle.exe` in a folder of your 
 
 ### Checking a download
 
-`SHA256SUMS` lists each file's SHA-256, and `manifest.json` names each archive with its size and SHA-256 and the passbundle-clients commit it was built from. When a release has `manifest.json.sig`, it's an Ed25519 signature with the CLI release key, over the line `PassBundle CLI release v1` and then the manifest's exact bytes. The CLI release key is its own key, not the desktop apps' update key. Its public key is:
+`SHA256SUMS` lists each file's SHA-256, and `manifest.json` names each archive with its size and SHA-256 and the passbundle-clients commit it was built from. When a release has `manifest.json.csig`, it's the base64 of the manifest's signature with the CLI release key: ML-DSA-87 and ECDSA P-384 together (RFC 10073's composite signature, with the ctx `PassBundle CLI release v2`; DESIGN.md, "Quantum-safe encryption", "Signatures"), over the manifest's exact bytes. Both halves must check. The CLI release key is its own key, not the desktop apps' update key. Its public key is:
 
 ```
-(not made yet: until it is, a release has no manifest.json.sig, so check it against SHA256SUMS)
+(not made yet: until it is, a release has no manifest.json.csig, so check it against SHA256SUMS)
 ```
 
-To check a signature with OpenSSL 3, with that public key's 64 hex digits:
+To check a signature, from a checkout of this repository, with Rust installed (the tool builds the first time; it reads `manifest.json.csig` beside the manifest):
 
 ```sh
-key=<the CLI release key's public key>
-printf "$(printf '302a300506032b6570032100%s' "$key" | sed 's/../\\x&/g')" > cli-release-key.der
-{ printf 'PassBundle CLI release v1\n'; cat manifest.json; } > signed
-openssl base64 -d -A -in manifest.json.sig > signature
-openssl pkeyutl -verify -pubin -keyform DER -inkey cli-release-key.der -rawin -in signed -sigfile signature
+cargo run --release --locked --manifest-path tools/release-signing/Cargo.toml -- \
+  verify --use cli --public-key '<the CLI release key's public key>' manifest.json
 ```
 
 Then check your archive's SHA-256 against the manifest's.
@@ -66,7 +63,7 @@ Until the CLI release key is made (below), releases aren't signed, and both say 
 What `update` checks before it changes anything (DESIGN.md, "Command-line tool", "Updating itself"):
 
 - It asks GitHub's API for this repository's releases tagged `cli-v...` that are newer than your copy, and takes files only from GitHub's own addresses over HTTPS, never anywhere a redirect points elsewhere.
-- The release's `manifest.json` must be signed with the CLI release key, which is compiled into the tool; a release without `manifest.json.sig` is refused as unsigned.
+- The release's `manifest.json` must be signed with the CLI release key, which is compiled into the tool: both halves of its ML-DSA-87 and ECDSA P-384 signature (`manifest.json.csig`). A release without `manifest.json.csig` is refused as unsigned.
 - The manifest must be the command-line tool's, for that release's tag and version, newer than your copy, and name exactly one archive for your computer. The archive must have the manifest's size and SHA-256, and hold only the program, `LICENSE.txt`, and `README.txt`.
 - The new program must start and say it's that version.
 
@@ -309,30 +306,52 @@ From a passbundle-clients checkout with its dependencies installed (`npm ci`), a
 tools/cli/pack.sh ../passbundle-clients 0.1.0-local macos-arm64 out
 ```
 
-It applies the brand with that version (`BRAND_CLI_VERSION`, for `brand/apply.mjs`), builds `apps/cli` for production, packs it with Node.js 24 for the platform (with pkg, as upstream packs its open-source build, at a version pinned in `tools/cli/package-lock.json`; pkg downloads its Node.js build from its own GitHub releases and checks its SHA-256), checks the program's version and help, and puts the brand back. Platforms are `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`, and `win-x64`, each built on a computer of that kind. Without packing, `npm run build:oss:prod` in `apps/cli` after `node brand/apply.mjs` gives `apps/cli/build/bw.js`, which runs with `node`.
+It applies the brand with that version (`BRAND_CLI_VERSION`, for `brand/apply.mjs`), builds `apps/cli` for production, packs it with Node.js 24 for the platform (with pkg, as upstream packs its open-source build, at a version pinned in `tools/cli/package-lock.json`; pkg downloads its Node.js build from its own GitHub releases and checks its SHA-256; Node 24.20.0 with pkg-fetch 3.6.6, and it must stay 24.5 or later, whose OpenSSL offers post-quantum key agreement, X25519MLKEM768, first: `e2e/tests/cli/cli-tls.spec.ts` checks the packed program), checks the program's version and help, and puts the brand back. Platforms are `linux-x64`, `linux-arm64`, `macos-x64`, `macos-arm64`, and `win-x64`, each built on a computer of that kind. Without packing, `npm run build:oss:prod` in `apps/cli` after `node brand/apply.mjs` gives `apps/cli/build/bw.js`, which runs with `node`.
 
 ## Releases
 
-`.github/workflows/cli-release.yml`, started by hand from main with the passbundle-clients branch or commit to build (by default `keykeeper`; it refuses anything that isn't on `keykeeper`, whose tier 1 checks have passed): a plan job, a build per platform with no secrets (Node.js 24.21.0 pinned for the build), a sign job that alone may hold the CLI release key and runs nothing from any repository, and a publish job that alone can write. Releases are tagged `cli-v<major>.<minor>.<run number>`, never marked as this repository's latest, and carry the five archives, `manifest.json`, `SHA256SUMS`, and, once the CLI release key is made, `manifest.json.sig`. No release has been published yet: the first is a run the owner starts.
+`.github/workflows/cli-release.yml`, started by hand from main with the passbundle-clients branch or commit to build (by default `keykeeper`; it refuses anything that isn't on `keykeeper`, whose tier 1 checks have passed): a plan job, a build per platform with no secrets (Node.js 24.21.0 pinned for the build), a sign job that alone may hold the CLI release key and runs nothing from any repository, and a publish job that alone can write. Releases are tagged `cli-v<major>.<minor>.<run number>`, never marked as this repository's latest, and carry the five archives, `manifest.json`, `SHA256SUMS`, and, once the CLI release key is made, `manifest.json.csig`. No release has been published yet: the first is a run the owner starts.
 
 ### The CLI release key
 
-An Ed25519 key of its own, for the command-line tool's releases only (the desktop apps' update key stays theirs). Until it's made, releases go out with `SHA256SUMS` and an unsigned manifest. The owner makes it once, on their own computer, with OpenSSL 3:
+A composite ML-DSA-87 and ECDSA P-384 key of its own, for the command-line tool's releases only (the desktop apps' update key stays theirs). Until it's made, releases go out with `SHA256SUMS` and an unsigned manifest. The owner makes it once, with `tools/release-signing/make-key.sh cli` ("Making the signing keys", below), then:
 
-```sh
-umask 077
-openssl genpkey -algorithm ed25519 -out passbundle-cli-release.pem
-# Its public key, as 64 hex digits:
-openssl pkey -in passbundle-cli-release.pem -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n'; echo
-```
-
-Then:
-
-1. Add the private key as a secret named `PASSBUNDLE_CLI_RELEASE_KEY`, best in an environment named `cli-release` whose deployment rule allows only `main` (Settings, Environments; then uncomment `environment: cli-release` in the workflow's sign job), or as a repository secret: `gh secret set PASSBUNDLE_CLI_RELEASE_KEY -R passbundle/Passbundle --env cli-release < passbundle-cli-release.pem` (without `--env` for a repository secret).
-2. Put the public key's 64 hex digits in the workflow (`CLI_RELEASE_PUBLIC_KEY`) and in "Checking a download" above, in one commit, and in passbundle-clients' `brand/brand.json` (`cli.releaseKeys`, a list), which compiles it into the tool for `passbundle update`. Tier 1 checks the workflow's key is in that list, and that the list is empty while the workflow pins none. A secret without that pin, or that doesn't match it, stops the release rather than signing. Copies built before the key was in `releaseKeys` say updates aren't available: install the first signed release by hand.
-3. Keep `passbundle-cli-release.pem` offline (a password manager's attachment or an encrypted drive), and delete the copy you made it in.
+1. Runs the `gh secret set PASSBUNDLE_CLI_RELEASE_COMPOSITE_KEY ...` command the script prints. It's best in an environment named `cli-release` whose deployment rule allows only `main` (Settings, Environments; then uncomment `environment: cli-release` in the workflow's sign job, and add `--env cli-release` to the command), or as a repository secret as printed.
+2. Puts the public key the script printed in the workflow (`CLI_RELEASE_PUBLIC_KEY`) and in "Checking a download" above, in one commit, and in passbundle-clients' `brand/brand.json` (`cli.releaseKeys`, a list), which compiles it into the tool for `passbundle update`. Tier 1 checks the workflow's key is in that list, that the list is empty while the workflow pins none, and that neither is ever one of the test vectors' keys. A secret without that pin, or that doesn't match it, stops the release rather than signing. Copies built before the key was in `releaseKeys` say updates aren't available: install the first signed release by hand.
+3. Keeps the key file offline, with a backup (a password manager's attachment or an encrypted drive), and deletes it from the computer it was made on.
 
 Replacing it: make a new one the same way. First add its public key to `cli.releaseKeys` in passbundle-clients (keeping the old one) and release that, signed with the old key, so copies learn the new key. Once copies have had time to update, change the secret and both pins in one commit. Drop the old key from `cli.releaseKeys` in a later release. Releases signed with the old key still check with the old public key, which "Checking a download" should then list as the key for releases before the change. If the key leaks, do it all at once: a release signed with the old key that lists only the new one.
+
+## Making the signing keys
+
+Every key PassBundle signs its software with is a composite ML-DSA-87 and ECDSA P-384 key (RFC 10073; DESIGN.md, "Quantum-safe encryption", "Signatures"), and every check takes a signature only when both halves check. No key is made by CI or by anyone but the owner, and the test vectors' keys (`docs/vectors/signed-releases-v2.json`) are never one: every repository has a test that a build trusts none of them.
+
+`tools/release-signing/make-key.sh <which>` makes one, on the computer it runs on, with this repository's offline signing tool (`tools/release-signing`, which the script builds with Rust's cargo the first time; RustCrypto's ML-DSA and P-384, and the OS's random source). It writes the private key to a new file that only you can read, in `~/.config/passbundle/keys` (or `$PASSBUNDLE_KEYS_DIR`), never over one that's there, and prints only the public key, a long line of base64, and where that goes. For a key a release workflow signs with, it prints the `gh secret set` command for you to run yourself, which reads the file into the secret without printing it. A key file is RFC 10073's private key in base64 (ML-DSA-87's 32-byte seed, then P-384's ECPrivateKey), which is also what the release workflows read from their secrets.
+
+| `make-key.sh` | The key | Its file | Where it's used | Where its public key goes |
+|---|---|---|---|---|
+| `desktop-test` | The Windows and Linux test releases' composite test release key | `desktop-update-composite.key` | The `PASSBUNDLE_DESKTOP_UPDATE_COMPOSITE_KEY` secret of passbundle-apps, which its release workflows sign `manifest.json.csig` with | `UPDATE_COMPOSITE_PUBLIC_KEY` in passbundle-apps' `windows-release.yml` and `linux-release.yml`, and `PINNED_KEYS` in its `core/src/updates/mod.rs`, in one commit (its CI checks they agree) |
+| `cli` | The command-line tool's release key | `cli-release.key` | The `PASSBUNDLE_CLI_RELEASE_COMPOSITE_KEY` secret here ("The CLI release key", above) | `CLI_RELEASE_PUBLIC_KEY` in `cli-release.yml`, "Checking a download" above, and `cli.releaseKeys` in passbundle-clients' `brand/brand.json` |
+| `agent` | The desktop agent's update key, offline | `agent-update.key` | Signing the update task's manifests by hand (passbundle-apps `agent/README.md`, "The update key") | passbundle-apps' `agent/update-key.pub`, its only line |
+| `site-rules-root` | The site rules feed's root, offline: it only certifies signing keys | `site-rules-root.key` | `release-signing certify`, below | `PASSBUNDLE_SITE_RULES_KEYS` in passbundle-clients' `apps/browser/src/autofill/keykeeper/site-rules-keys.ts` |
+| `site-rules-signing` | A site rules feed signing key, which the root certifies for a time | `site-rules-signing.key` | `tools/site-rules/sign.mjs --key` | Nowhere in the code: each feed's manifest names it, with the root's certificate |
+
+**The desktop test release key, first.** The Windows and Linux test releases update themselves, and builds from the one that reads `manifest.json.csig` take nothing else. So, in this order: run `make-key.sh desktop-test`; run the `gh secret set` it prints; put its public key in the two workflows and in `PINNED_KEYS`, in one passbundle-apps commit. Until then its release workflows stop at their sign job and say so, and publish nothing a build couldn't check. The first release after that carries both `manifest.json.sig` (with the Ed25519 test key's secret, `PASSBUNDLE_DESKTOP_UPDATE_KEY`, which builds out there now check) and `manifest.json.csig`, so those builds update to it, and every build from then on reads only `manifest.json.csig`. Once that release has had time to reach copies (they check daily), the Ed25519 secret can go: the workflows then sign only `manifest.json.csig`, and say so. For launch, the release key moves offline, rotated in as "Desktop updates" in DESIGN.md says (a build pins a list).
+
+**Keys kept offline** (the agent's update key and the site rules root) are best made on a computer that's never online: build the tool on another computer (`cargo build --release --locked --manifest-path tools/release-signing/Cargo.toml`), copy `tools/release-signing/target/release/release-signing` over, and run `release-signing new-key <file>` there, which is what the script runs. Keep two copies in two places (DESIGN.md, "Fill rules for everyone", "Who signs").
+
+**Certifying a feed's signing key** with the root, for a time no longer than you'll want it trusted:
+
+```sh
+release-signing certify --root site-rules-root.key --key '<the signing key's public key>' \
+  --start 2027-01-01T00:00:00Z --end 2027-04-01T00:00:00Z > signing-key.json
+node tools/site-rules/sign.mjs --key ~/.config/passbundle/keys/site-rules-signing.key \
+  --signing-key signing-key.json --rules rules.json --out feed --sequence 1
+```
+
+The extension takes a feed only when a root it has built in certified the key that signed it, and both its clock and the feed's `issued` are within the key's start and end (both included). A root never signs a feed itself. An operator's own feed needs no certificate: its server names its key (`SITE_RULES_FEED_KEY`, the public key of a `make-key.sh site-rules-signing` key, or any composite key).
+
+**Signing by hand** (the agent's manifests, say): `release-signing sign --use <desktop|agent|cli|site-rules> --key <file> --public-key '<its public key>' <file>` writes `<file>.csig`, deterministically (ML-DSA's deterministic variant and RFC 6979's nonces), after checking it with the public key alone; `release-signing verify` checks one as the apps do.
 
 ## Tests
 
