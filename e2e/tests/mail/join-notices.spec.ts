@@ -1,12 +1,14 @@
 // Who may join a client with its install command, and who hears about it
-// (DESIGN.md, "Onboarding through the RMM" and "Joining"). Limiting the
-// command to email domains trusts an email only once it's verified, so these
-// run on the server that sends email.
+// (DESIGN.md, "Onboarding through the RMM" and "Joining"). Only people on the
+// organization's list join with it, an invitation waiting for them (D61,
+// "Only people on the list join"), and an invited address only once its email
+// is verified, so these run on the server that sends email, where an
+// invitation waits for its person.
 import { expect, test } from "@playwright/test";
 
 import { type Account, Api, encString, publicKey } from "../api/support";
 
-import { joinByEmail, type Message, verifyEmail, waitForMessage } from "./mailbox";
+import { inviteToJoin, joinByEmail, type Message, verifyEmail, waitForMessage } from "./mailbox";
 
 /** Verifies an account's email the way a person does: the emailed link. */
 async function setUp(api: Api, name: string) {
@@ -29,7 +31,7 @@ async function messagesTo(address: string): Promise<Message[]> {
   return response.json();
 }
 
-test("an install command limited to email domains lets in only verified accounts there, and regular email invitations still work", async ({
+test("an install command takes only invited people, from a verified address, on their own only with email domains, and refuses everyone else", async ({
   request,
 }) => {
   test.setTimeout(60_000);
@@ -47,18 +49,25 @@ test("an install command limited to email domains lets in only verified accounts
   expect(set.status, JSON.stringify(set.body)).toBe(200);
   expect(set.body.domains).toEqual(["api.example.test", "branch.example.test"]);
 
-  // An account elsewhere is told why, before and at the join.
+  // Someone nobody invited is refused, before and at the join, wherever
+  // their address is: at the domains or elsewhere.
   const outsider = await api.account("outsider", `outsider-${Date.now()}@elsewhere.example.test`);
   await verifyEmail(api, outsider);
-  const info = await api.call(outsider, "POST", "/api/keykeeper/enrollment/info", { token });
-  expect(info.status).toBe(400);
-  expect(info.body.message).toBe(
-    `Domain Co's install link is for api.example.test or branch.example.test accounts, and you're signed in as ${outsider.email}. Ask its admins to invite you.`,
-  );
-  expect((await join(api, outsider, token)).status).toBe(400);
+  const walkIn = await api.account("walk-in");
+  await verifyEmail(api, walkIn);
+  for (const uninvited of [outsider, walkIn]) {
+    const info = await api.call(uninvited, "POST", "/api/keykeeper/enrollment/info", { token });
+    expect(info.status).toBe(400);
+    expect(info.body.message).toBe("Ask your IT team to invite you.");
+    const refused = await join(api, uninvited, token);
+    expect(refused.status).toBe(400);
+    expect(refused.body.message).toBe("Ask your IT team to invite you.");
+  }
+  expect((await api.members(admin, orgId)).map((m) => m.email)).not.toContain(walkIn.email);
 
-  // An account at the domain joins once its email is verified.
+  // Someone invited at the domain joins once their email is verified.
   const insider = await api.account("insider");
+  await inviteToJoin(api, admin, orgId, insider);
   const unverified = await join(api, insider, token);
   expect(unverified.status).toBe(400);
   expect(unverified.body.message).toContain("Verify your email address first");
@@ -103,12 +112,17 @@ test("an install command limited to email domains lets in only verified accounts
   expect(refused.status).toBe(400);
   expect(refused.body.message).toBe("Accept your emailed invitation to Domain Co instead.");
 
-  // Without domains, anyone with the command can ask to join again, but an
-  // owner or admin approves them: nobody's app confirms them on its own.
+  // Without domains, the command still refuses whoever nobody invited, and
+  // someone invited who joins with it waits for an owner or admin: nobody's
+  // app confirms them on its own.
   const cleared = await api.call(admin, "PUT", domainsUrl, { domains: [] });
   expect(cleared.body.domains).toEqual([]);
-  expect((await join(api, outsider, token)).status).toBe(200);
-  expect(await autoConfirm(outsider.email)).toBe(false);
+  expect((await join(api, outsider, token)).status).toBe(400);
+  const late = await api.account("late");
+  await inviteToJoin(api, admin, orgId, late);
+  await verifyEmail(api, late);
+  expect((await join(api, late, token)).status).toBe(200);
+  expect(await autoConfirm(late.email)).toBe(false);
 
   const events = (await api.call(admin, "GET", `/api/keykeeper/msp/${mspId}/events`)).body.data
     .filter((e: { event: string }) => e.event === "install_domains_set")
@@ -116,7 +130,7 @@ test("an install command limited to email domains lets in only verified accounts
   expect(events).toEqual(["", "api.example.test branch.example.test"]);
 });
 
-test("a client's own owners hear when someone joins with the install command, and the MSP doesn't", async ({
+test("a client's own owner hears when someone they invited joins with the install command, and the MSP doesn't", async ({
   request,
 }) => {
   test.setTimeout(60_000);
@@ -126,9 +140,11 @@ test("a client's own owners hear when someone joins with the install command, an
   const owner = await api.account("client-owner");
   await joinByEmail(api, admin, orgId, "Notice Co", owner, { type: 0 });
 
-  // Without email domains, someone who joins waits for an owner or admin,
-  // and the owner is told who it is.
+  // Without email domains, someone the owner invited who joins with the
+  // command waits for an owner or admin, and the owner is told who it is.
   const person = await api.account("person");
+  await inviteToJoin(api, owner, orgId, person);
+  await verifyEmail(api, person);
   expect((await join(api, person, token)).status).toBe(200);
   const asked = await waitForMessage(owner.email, new RegExp(`^${person.email} is waiting to join Notice Co$`));
   expect(asked.text).toContain(`${person.email} asked to join Notice Co with your IT provider's install command.`);
@@ -142,6 +158,7 @@ test("a client's own owners hear when someone joins with the install command, an
   });
   expect(domains.status, JSON.stringify(domains.body)).toBe(200);
   const insider = await api.account("insider");
+  await inviteToJoin(api, owner, orgId, insider);
   await verifyEmail(api, insider);
   expect((await join(api, insider, token)).status).toBe(200);
   const joined = await waitForMessage(owner.email, new RegExp(`^${insider.email} joined Notice Co$`));
@@ -162,13 +179,14 @@ test("a client's own owners hear when someone joins with the install command, an
   });
   expect(approval.status, JSON.stringify(approval.body)).toBe(200);
   const second = await api.account("second");
+  await inviteToJoin(api, owner, orgId, second);
   await verifyEmail(api, second);
   expect((await join(api, second, token)).status).toBe(200);
   const waiting = await waitForMessage(owner.email, new RegExp(`^${second.email} is waiting to join Notice Co$`));
   expect(waiting.text).toContain(`${second.email} asked to join Notice Co with your IT provider's install command.`);
 });
 
-test("a company's owners hear when someone joins with their own install command, and can limit it to their domains", async ({
+test("a company's owners hear when someone they invited joins with their own install command, which refuses anyone nobody invited", async ({
   request,
 }) => {
   const api = new Api(request);
@@ -185,8 +203,10 @@ test("a company's owners hear when someone joins with their own install command,
   const command = `/api/keykeeper/organizations/${orgId}/enrollment`;
   const { token } = (await api.call(owner, "POST", command)).body;
 
-  // Without domains, the owners approve whoever asks.
+  // Without domains, the owners approve whoever they invited.
   const person = await api.account("person");
+  await inviteToJoin(api, owner, orgId, person);
+  await verifyEmail(api, person);
   expect((await join(api, person, token)).status).toBe(200);
   const asked = await waitForMessage(owner.email, new RegExp(`^${person.email} is waiting to join Own IT Co$`));
   expect(asked.text).toContain(`${person.email} asked to join Own IT Co with your install command.`);
@@ -197,14 +217,24 @@ test("a company's owners hear when someone joins with their own install command,
   expect(limited.status, JSON.stringify(limited.body)).toBe(200);
   expect(limited.body.domains).toEqual(["own-it.example.test"]);
   const insider = await api.account("insider", `insider-${Date.now()}@own-it.example.test`);
+  await inviteToJoin(api, owner, orgId, insider);
   await verifyEmail(api, insider);
   expect((await join(api, insider, token)).status).toBe(200);
   const joined = await waitForMessage(owner.email, new RegExp(`^${insider.email} joined Own IT Co$`));
   expect(joined.text).toContain(`${insider.email} joined Own IT Co with your install command.`);
+  // Someone nobody invited is refused, at the domain or not, and the owners
+  // see that they asked.
   const stranger = await api.account("stranger");
   const refused = await join(api, stranger, token);
   expect(refused.status).toBe(400);
-  expect(refused.body.message).toContain("install link is for own-it.example.test accounts");
+  expect(refused.body.message).toBe("Ask your IT team to invite you.");
+  const neighbor = await api.account("neighbor", `neighbor-${Date.now()}@own-it.example.test`);
+  await verifyEmail(api, neighbor);
+  expect((await join(api, neighbor, token)).body.message).toBe("Ask your IT team to invite you.");
+  const asks = await api.call(owner, "GET", `/api/keykeeper/organizations/${orgId}/join-asks`);
+  expect(asks.body.data.map((a: { email: string }) => a.email)).toEqual(
+    expect.arrayContaining([stranger.email, neighbor.email]),
+  );
 });
 
 test("whoever sent an invitation hears the person joined, worded for whether an admin still has to approve them", async ({
@@ -257,6 +287,7 @@ test("an organization's email domains reach its members' apps with each sync, an
 
   // A member who joined with the command gets them too.
   const member = await api.account("member", `member-${Date.now()}@sync.example.test`);
+  await inviteToJoin(api, admin, orgId, member);
   await verifyEmail(api, member);
   expect((await join(api, member, token)).status).toBe(200);
   expect(await domainsOf(member, orgId)).toEqual(["sync.example.test", "branch.sync.example.test"]);

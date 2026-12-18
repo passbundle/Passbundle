@@ -1,28 +1,38 @@
-// The install command's join asks first, in a window from the extension.
-// "Not now" joins nothing and isn't asked again at the next unlock, and a
-// token meant for another server never leaves the browser; the person is
-// told once which server to sign in to instead. The recovery test
-// covers saying yes. See DESIGN.md, "Onboarding through the RMM".
-import type { Page } from "@playwright/test";
+// The install command's join asks an existing account first, in a window
+// from the extension. "Not now" joins nothing and isn't asked again at the
+// next unlock, and a token meant for another server never leaves the
+// browser; the person is told once which server to sign in to instead. Only
+// invited people join with the command (D61, "Only people on the list
+// join"): someone nobody invited is told to ask IT, with no window. An
+// invitation waits for its person only on a server that sends email, so this
+// runs there. The recovery test covers saying yes. See DESIGN.md, "Onboarding
+// through the RMM".
+import { request as requests, type Page } from "@playwright/test";
+
+import { mailServerPort } from "../paths.mjs";
 
 import { Api } from "./api/support";
+import { inviteToJoin, verifyEmail } from "./mail/mailbox";
 import {
   answerAndClose,
   createAccount,
   expect,
+  extensionAccessToken,
   logInPopup,
   openPopup,
-  serverUrl,
   test,
   userFor,
 } from "./support/extension";
 
-test("the install command's join asks first; Not now joins nothing, and a token for another server goes nowhere and says where to sign in", async ({
+const serverUrl = `https://127.0.0.1:${mailServerPort}`;
+const INVITED = 0;
+
+test("the install command's join asks an invited account first; Not now joins nothing, someone nobody invited is told to ask IT, and a token for another server goes nowhere and says where to sign in", async ({
   context,
   extensionId,
-  request,
 }, testInfo) => {
-  test.setTimeout(120_000);
+  test.setTimeout(150_000);
+  const request = await requests.newContext({ baseURL: serverUrl, ignoreHTTPSErrors: true });
   const api = new Api(request);
   const admin = await api.account("prompt-admin");
   const mspId = await api.msp(admin, "Prompt IT");
@@ -36,10 +46,17 @@ test("the install command's join asks first; Not now joins nothing, and a token 
   const token = enrollment.body.token as string;
 
   const person = userFor("prompt-person", testInfo.repeatEachIndex);
-  const web = await createAccount(context, person);
+  const web = await createAccount(context, person, serverUrl);
   await web.close();
   const popup = await openPopup(context, extensionId);
-  await logInPopup(popup, person);
+  await logInPopup(popup, person, serverUrl);
+  const asPerson = {
+    email: person.email,
+    password: person.password,
+    token: await extensionAccessToken(context),
+    userId: "",
+  };
+  await verifyEmail(api, asPerson);
 
   // The install command hands the extension the token and the server through
   // browser policy; here the test hands them over, then runs the same join.
@@ -87,6 +104,7 @@ test("the install command's join asks first; Not now joins nothing, and a token 
   expect(await run(elsewhere)).toBe("other-server");
   expect(prompts()).toHaveLength(0);
   const signedInTo = new URL(serverUrl).host;
+  // (This server's host is the one the person signed in to.)
   expect(await notices()).toEqual([
     [
       "Sign in to vault.elsewhere.example.test to join your organization",
@@ -96,7 +114,15 @@ test("the install command's join asks first; Not now joins nothing, and a token 
   expect(await run(elsewhere)).toBe("other-server");
   expect(await notices()).toHaveLength(1);
 
-  // For this server, it asks first, and says what the organization's admins
+  // Not invited: no window, and the person is told to ask IT, once.
+  expect(await run(serverUrl)).toBe("failed");
+  expect(prompts()).toHaveLength(0);
+  expect((await notices()).at(-1)).toEqual([
+    "Couldn't join your organization",
+    "Ask your IT team to invite you.",
+  ]);
+
+  // Invited, for this server it asks first, and says what the organization's admins
   // will see once Members' own passwords is on (DESIGN.md, "Members' own
   // passwords"); a client added without the default policies has it off.
   const memberHealth = await api.call(
@@ -106,6 +132,7 @@ test("the install command's join asks first; Not now joins nothing, and a token 
     { enabled: true },
   );
   expect(memberHealth.status, JSON.stringify(memberHealth.body)).toBe(200);
+  await inviteToJoin(api, admin, orgId, asPerson);
   const outcome = run(serverUrl);
   let prompt: Page | undefined;
   await expect.poll(() => (prompt = prompts()[0])).toBeTruthy();
@@ -118,14 +145,15 @@ test("the install command's join asks first; Not now joins nothing, and a token 
   await expect(prompt!.getByTestId("keykeeper-join-member-health")).toHaveText(
     "Admins at Prompt Dental will see how many of your own passwords are weak, reused, or exposed. Never which ones.",
   );
-  // This test server sends no email, so the client offers no account recovery.
+  // A client added without the default policies has no account recovery.
   await expect(prompt!.getByText("Account recovery")).toHaveCount(0);
   // The answer closes the window.
   await answerAndClose(prompt!, prompt!.getByRole("button", { name: "Not now" }));
   expect(await outcome).toBe("declined");
 
-  // Nobody joined, and the next unlock doesn't ask again.
-  expect((await api.members(admin, orgId)).map((m) => m.email)).not.toContain(person.email);
+  // Nobody joined (the invitation still waits), and the next unlock doesn't ask again.
+  expect((await api.members(admin, orgId)).find((m) => m.email === person.email)?.status).toBe(INVITED);
   expect(await run(serverUrl)).toBe("declined");
   expect(prompts()).toHaveLength(0);
+  await request.dispose();
 });

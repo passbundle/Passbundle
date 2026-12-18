@@ -16,7 +16,22 @@ test("a client's members get its Templates collection read-only, now and when th
   const orgId = await api.client(admin, mspId, "Share Dental");
   const token = (await api.call(admin, "GET", `/api/keykeeper/msp/${mspId}/clients/${orgId}/enrollment`)).body
     .token as string;
+  // Only people on the organization's list join with the install command
+  // (D61): each is invited first. This server sends no email, so an
+  // invitation takes an existing account in at once, and the command finds
+  // them already in; confirming is what gives Templates, by any way in.
+  const invite = async (person: Account) => {
+    const invited = await api.call(admin, "POST", `/api/organizations/${orgId}/users/invite`, {
+      emails: [person.email],
+      type: 2,
+      collections: [],
+      groups: [],
+      permissions: {},
+    });
+    expect(invited.status, JSON.stringify(invited.body)).toBe(200);
+  };
   const joinAndConfirm = async (person: Account) => {
+    await invite(person);
     const joined = await api.call(person, "POST", "/api/keykeeper/enrollment/join", { token });
     expect(joined.status, JSON.stringify(joined.body)).toBe(200);
     expect(await api.confirmPending(admin, mspId)).toEqual([person.email]);
@@ -44,8 +59,15 @@ test("a client's members get its Templates collection read-only, now and when th
   });
   expect(shared.status, JSON.stringify(shared.body)).toBe(200);
 
+  // Someone nobody invited doesn't get in with the command, and gets nothing.
+  const stranger = await api.account("stranger");
+  const refused = await api.call(stranger, "POST", "/api/keykeeper/enrollment/join", { token });
+  expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+  expect(refused.body.message).toBe("Ask your IT team to invite you.");
+
   // Someone who joins afterward gets it once they're confirmed.
   const later = await api.account("later");
+  await invite(later);
   const joined = await api.call(later, "POST", "/api/keykeeper/enrollment/join", { token });
   expect(joined.status).toBe(200);
   const users = async () =>

@@ -343,6 +343,16 @@ test("a new client added without the default policies has it off, and the instal
 
   const enrollment = await api.call(mspAdmin, "GET", `/api/keykeeper/msp/${mspId}/clients/${orgId}/enrollment`);
   expect(enrollment.status, JSON.stringify(enrollment.body)).toBe(200);
+  // Only people on the organization's list use the install command (D61):
+  // invited first (on this server, an invitation takes the account in at once).
+  const invited = await api.call(mspAdmin, "POST", `/api/organizations/${orgId}/users/invite`, {
+    emails: [person.email],
+    type: 2,
+    collections: [],
+    groups: [],
+    permissions: {},
+  });
+  expect(invited.status, JSON.stringify(invited.body)).toBe(200);
   const info = () =>
     api.call(person, "POST", "/api/keykeeper/enrollment/info", { token: enrollment.body.token });
   expect((await info()).body).toMatchObject({ organizationName: "Prompt Dental", memberHealth: false });

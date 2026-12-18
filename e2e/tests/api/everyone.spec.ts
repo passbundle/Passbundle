@@ -204,7 +204,7 @@ test("an MSP's staff never get a client's Everyone; the client's people invited 
   expect(inEveryone).toHaveLength(1);
 });
 
-test("an organization without Everyone, or that deleted it, gives nothing, and confirming and the install command still work", async ({
+test("an organization without Everyone, or that deleted it, gives nothing, and confirming still works", async ({
   request,
 }) => {
   const api = new Api(request);
@@ -235,16 +235,16 @@ test("an organization without Everyone, or that deleted it, gives nothing, and c
   await confirm(api, owner, orgId, invitedId, invited.email);
   expect(await memberGrants(api, owner, orgId, invitedId)).toEqual([]);
 
-  // Joining with the install command doesn't fail on the deleted collection.
+  // Joining with the install command after Everyone is deleted needs an
+  // invitation waiting for the person (D61), which only a server that sends
+  // email keeps: tests/mail/install-command-join.spec.ts. Here, someone
+  // nobody invited is refused.
   const command = await api.call(owner, "GET", `/api/keykeeper/organizations/${orgId}/enrollment`);
   expect(command.status, JSON.stringify(command.body)).toBe(200);
-  const joiner = await api.account("joiner");
-  const joined = await api.call(joiner, "POST", "/api/keykeeper/enrollment/join", { token: command.body.token });
-  expect(joined.status, JSON.stringify(joined.body)).toBe(200);
-  expect(joined.body).toMatchObject({ organizationId: orgId, status: ACCEPTED });
-  const joinerId = (await membership(api, owner, orgId, joiner.email)).id;
-  await confirm(api, owner, orgId, joinerId, joiner.email);
-  expect(await memberGrants(api, owner, orgId, joinerId)).toEqual([]);
+  const walkIn = await api.account("walk-in");
+  const refused = await api.call(walkIn, "POST", "/api/keykeeper/enrollment/join", { token: command.body.token });
+  expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+  expect(refused.body.message).toBe("Ask your IT team to invite you.");
 });
 
 test("the members list says whom provisioning manages: regular members it invited or matched, while there's a token", async ({

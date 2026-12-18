@@ -1,12 +1,14 @@
 // Joining a Business client through the install command on a server that
 // sends email, where account recovery is on: enrollment is part of the join.
 // Here an invitation waits for the person instead of being accepted at once,
-// so someone invited by email can join with the command instead.
+// so someone invited by email can join with the command instead; only people
+// on the organization's list join with it (D61, "Only people on the list
+// join").
 import { expect, test } from "@playwright/test";
 
 import { Api, encString } from "../api/support";
 
-import { verifyEmail } from "./mailbox";
+import { inviteToJoin, verifyEmail } from "./mailbox";
 
 const INVITED = 0;
 const ACCEPTED = 1;
@@ -27,6 +29,8 @@ test("joining a Business client through the install command enrolls the person i
   ).body.token;
 
   const person = await api.account("person");
+  await inviteToJoin(api, admin, orgId, person);
+  await verifyEmail(api, person);
   const info = await api.call(
     person,
     "POST",
@@ -143,7 +147,15 @@ test("someone invited with a narrower grant to Everyone keeps it when they join 
   // Still Can view, not the Can edit a join gives someone without a grant.
   expect(await grantIn(guest.email)).toEqual(before);
 
+  // Someone nobody invited is refused (D61); invited without a grant, the
+  // join gives Can edit there.
+  const stranger = await api.account("stranger");
+  await verifyEmail(api, stranger);
+  const refused = await join(stranger);
+  expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+  expect(refused.body.message).toBe("Ask your IT team to invite you.");
   const walkIn = await api.account("walk-in");
+  await inviteToJoin(api, admin, orgId, walkIn);
   await verifyEmail(api, walkIn);
   const walkedIn = await join(walkIn);
   expect(walkedIn.status, JSON.stringify(walkedIn.body)).toBe(200);

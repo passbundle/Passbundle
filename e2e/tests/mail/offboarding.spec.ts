@@ -51,7 +51,7 @@ async function provision(request: APIRequestContext, token: string, orgId: strin
   return (await response.json()).id as string;
 }
 
-test("someone removed, or who left, who rejoins with the install command they kept waits for an admin, until the client invites them again, and so does someone the directory removed", async ({
+test("someone removed, or who left, can't rejoin with the install command they kept until the client invites them again, and neither can someone the directory removed", async ({
   request,
 }) => {
   test.setTimeout(120_000);
@@ -75,47 +75,48 @@ test("someone removed, or who left, who rejoins with the install command they ke
     return member.id;
   };
 
-  // A verified account at the client's domain joins and is let in on its own.
+  const invite = async (who: Account) => {
+    const invited = await api.call(admin, "POST", `/api/organizations/${orgId}/users/invite`, {
+      emails: [who.email],
+      type: USER,
+      collections: [],
+      groups: [],
+      permissions: {},
+    });
+    expect(invited.status, JSON.stringify(invited.body)).toBe(200);
+  };
+  const notOnTheList = async (who: Account) => {
+    const refused = await join(who);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    expect(refused.body.message).toBe("Ask your IT team to invite you.");
+    expect(await memberOf(api, admin, orgId, who)).toBeUndefined();
+  };
+
+  // Someone invited, verified at the client's domain, joins and is let in on
+  // their own (only people on the list join, D61).
   const ana = await api.account("ana");
   await verifyEmail(api, ana);
+  await invite(ana);
   expect((await join(ana)).status).toBe(200);
   expect(await letInAlone(api, admin, mspId, ana)).toBe(true);
   const anaId = await confirm(ana);
 
-  // Removed, she joins again with the same command: she waits for an admin.
+  // Removed, the command she kept doesn't take her back: she's off the list.
   expect((await api.call(admin, "DELETE", `/api/organizations/${orgId}/users/${anaId}`)).status).toBe(200);
-  const back = await join(ana);
-  expect(back.status, JSON.stringify(back.body)).toBe(200);
-  expect(back.body.status).toBe(ACCEPTED);
-  expect(await letInAlone(api, admin, mspId, ana)).toBe(false);
+  await notOnTheList(ana);
   expect((await api.call(admin, "GET", `/api/keykeeper/msp/${mspId}/clients/${orgId}/enrollment`)).body.removedSinceToken).toBe(1);
 
-  // An admin's approval settles it.
-  await confirm(ana);
-
-  // Leaving on her own is remembered the same way: back with the command,
-  // she waits for an admin again.
-  expect((await api.call(ana, "POST", `/api/organizations/${orgId}/leave`)).status).toBe(200);
-  const rejoined = await join(ana);
-  expect(rejoined.status, JSON.stringify(rejoined.body)).toBe(200);
-  expect(rejoined.body.status).toBe(ACCEPTED);
-  expect(await letInAlone(api, admin, mspId, ana)).toBe(false);
-  const approvedId = await confirm(ana);
-  expect((await api.call(admin, "DELETE", `/api/organizations/${orgId}/users/${approvedId}`)).status).toBe(200);
-
-  // A new invitation does too: she's let in on her own again.
-  const invited = await api.call(admin, "POST", `/api/organizations/${orgId}/users/invite`, {
-    emails: [ana.email],
-    type: USER,
-    collections: [],
-    groups: [],
-    permissions: {},
-  });
-  expect(invited.status, JSON.stringify(invited.body)).toBe(200);
+  // A new invitation puts her back on the list: she's let in on her own again.
+  await invite(ana);
   expect((await join(ana)).status).toBe(200);
   expect(await letInAlone(api, admin, mspId, ana)).toBe(true);
+  await confirm(ana);
 
-  // Someone the directory removes is remembered the same way.
+  // Leaving on her own takes her off the list the same way.
+  expect((await api.call(ana, "POST", `/api/organizations/${orgId}/leave`)).status).toBe(200);
+  await notOnTheList(ana);
+
+  // Someone the directory adds is on the list; once it removes them, they're not.
   const scim = await api.call(
     admin,
     "POST",
@@ -134,8 +135,7 @@ test("someone removed, or who left, who rejoins with the install command they ke
     headers: { Authorization: `Bearer ${scim.body.newToken}` },
   });
   expect(deleted.status()).toBe(204);
-  expect((await join(ben)).status).toBe(200);
-  expect(await letInAlone(api, admin, mspId, ben)).toBe(false);
+  await notOnTheList(ben);
 });
 
 test("an MSP's people can't recover the client's own owners, and making an MSP ends its admin's own recovery enrollments", async ({
