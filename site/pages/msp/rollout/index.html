@@ -1,6 +1,6 @@
 <!--
 title: Rolling out PassBundle
-description: A plan for technicians rolling PassBundle out at a client, day by day: the announcement, the install, one-on-ones, follow-ups, and password changes.
+description: A plan for technicians rolling PassBundle out at a client, day by day: the announcement, invitations and install, one-on-ones, and password changes.
 -->
 <div class="guide">
 <h1>Rolling out PassBundle</h1>
@@ -12,11 +12,14 @@ description: A plan for technicians rolling PassBundle out at a client, day by d
   <dd>
     <p>Get the owner or manager to tell everyone that PassBundle is required, and from which date. Send them <a href="/business/rollout/">Before your team starts</a>.</p>
     <p>Pick one person to go first, usually the office manager. Set them up a few days early, so coworkers have someone to ask.</p>
+    <p>Set up the client's shared folders, one per team, such as Accounting or HR. Keep their permissions simple: when a folder needs exceptions, make another folder instead.</p>
   </dd>
 
   <dt>Day 0</dt>
   <dd>
-    <p>Run the client's install command from your RMM (in the MSP console, the client's Install command). It installs PassBundle, turns off Chrome's, Edge's, and Firefox's own password saving, and points PassBundle at the client, so people are asked to join it when they sign in. The extension comes with it once it's in the Chrome and Edge stores.</p>
+    <p>Invite everyone from the console: paste their names and emails, or let Entra bring them in. Then run the client's install command from your RMM (in the MSP console, the client's Install command).</p>
+    <p>The command installs PassBundle, turns off Chrome's, Edge's, and Firefox's own password saving, and points PassBundle at the client. The extension comes with it once it's in the Chrome and Edge stores.</p>
+    <p>Each person's invitation, or PassBundle on a computer the command set up, has their name and email filled in. They choose a master password, and they're in.</p>
   </dd>
 
   <dt>Day 1</dt>
@@ -27,6 +30,7 @@ description: A plan for technicians rolling PassBundle out at a client, day by d
   <dt>Days 2 to 7</dt>
   <dd>
     <p>Open Rollout in the MSP console. Go and see everyone marked "Never started" or "Stopped using it". Five minutes at their desk does more than a reminder email.</p>
+    <p>The failure to stamp out is someone who leaves PassBundle locked and types passwords from memory.</p>
   </dd>
 
   <dt>Day 7</dt>
@@ -39,6 +43,7 @@ description: A plan for technicians rolling PassBundle out at a client, day by d
 
   <dt>When someone leaves</dt>
   <dd>
+    <p>Their work logins are already the company's: their own folder stays, under their email. There's no account to recover or break into.</p>
     <p>Remove them from the client, on Members in its admin console. PassBundle then lists the logins whose passwords they could see. Change those.</p>
   </dd>
 </dl>

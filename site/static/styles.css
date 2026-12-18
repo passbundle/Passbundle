@@ -5058,7 +5058,8 @@ main.doc > .paper {
 /* ======================================================================
    Rollout guides (/msp/rollout/, its script, /business/rollout/): reading
    pages wrapped in .guide, with a timeline, the script's lines beside what
-   to show, and a print layout that fits each on one or two sheets.
+   to show, the questions people ask, and a print layout that fits each on
+   one or two sheets.
    ====================================================================== */
 .paper .guide-links {
   font-size: 15px;
@@ -5215,6 +5216,25 @@ main.doc > .paper {
   }
 }
 
+/* Questions people ask: each question, then the answer to say. */
+.asks {
+  margin: 14px 0 0;
+}
+
+.asks dt {
+  font-weight: 650;
+  margin-top: 16px;
+}
+
+.asks dt:first-child {
+  margin-top: 0;
+}
+
+.asks dd {
+  margin: 4px 0 0;
+  color: var(--label);
+}
+
 /* Printed, a guide is black on white with no header or footer, a little
    smaller, and its parts aren't split across sheets. Printing follows the
    light palette whichever theme is showing. */
@@ -5364,6 +5384,20 @@ main.doc > .paper {
     border: 1px solid #c9cdc8;
     border-radius: 8px;
     font-size: 9pt;
+  }
+
+  .asks {
+    margin-top: 6px;
+  }
+
+  .asks dt {
+    margin-top: 6px;
+    break-after: avoid;
+  }
+
+  .asks dd {
+    margin-top: 1px;
+    break-before: avoid;
   }
 
   .guide a {
