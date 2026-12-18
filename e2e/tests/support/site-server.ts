@@ -16,6 +16,14 @@ import { fileURLToPath } from "node:url";
 
 export const siteDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../site");
 const dist = path.join(siteDir, "dist");
+const corpus = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../fixtures/autofill");
+
+/**
+ * The path of a test page whose headers a corpus page can be served with,
+ * to tell what the test pages' headers do from what their pages do
+ * (test-pages.spec.ts): /corpus/simple-login.html?headers=test-pages.
+ */
+export const TEST_PAGE_HEADERS_FROM = "/test/sign-in/";
 
 type Op = { detach: string } | { name: string; value: string };
 type Rule = { matches: (host: string, pathname: string) => boolean; ops: Op[] };
@@ -104,6 +112,19 @@ export async function startSiteServer(port: number): Promise<SiteServer> {
       pathname = decodeURIComponent(url.pathname);
     } catch {
       res.writeHead(400).end();
+      return;
+    }
+    // A page of the autofill corpus, as the fixture server serves it (no
+    // headers), or with exactly the headers a test page gets.
+    if (pathname.startsWith("/corpus/")) {
+      const page = path.join(corpus, path.basename(pathname));
+      if (!fs.existsSync(page)) {
+        res.writeHead(404).end();
+        return;
+      }
+      const headers = url.searchParams.get("headers") === "test-pages" ? headersFor(rules, host, TEST_PAGE_HEADERS_FROM) : {};
+      res.writeHead(200, { ...headers, "content-type": TYPES[".html"] });
+      res.end(fs.readFileSync(page));
       return;
     }
     let file = path.join(dist, pathname);

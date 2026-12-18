@@ -170,16 +170,10 @@ async function openMenu(context: BrowserContext, page: Page, where: Page | Frame
   return false;
 }
 
-/**
- * For a failure's message: the words in every menu open on the page, and
- * what the extension's background has for the focused field (upstream's
- * `self.bitwardenMain` debugging handle). Never throws: a report that failed
- * would hide the failure it was asked to explain.
- */
-async function menuReport(context: BrowserContext, page: Page): Promise<string> {
-  const lists = page.frames().filter((f) => f.url().endsWith("menu-list.html"));
+/** The words in each menu open on the page, read through the DevTools protocol (the menu is in a closed shadow root). */
+async function menuWords(context: BrowserContext, page: Page): Promise<string[]> {
   const shown: string[] = [];
-  for (const list of lists) {
+  for (const list of page.frames().filter((f) => f.url().endsWith("menu-list.html"))) {
     try {
       const cdp = await context.newCDPSession(list);
       const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
@@ -197,6 +191,35 @@ async function menuReport(context: BrowserContext, page: Page): Promise<string> 
       shown.push(`(unreadable: ${error instanceof Error ? error.message : String(error)})`);
     }
   }
+  return shown;
+}
+
+/**
+ * Where a field is, for a failure's message: its box, the window's height,
+ * and what the page has at the field's center. The extension draws its menu
+ * for, and fills, only fields it finds at their own center there.
+ */
+async function whereIs(where: Page | Frame, selector: string): Promise<string> {
+  return where
+    .locator(selector)
+    .evaluate((el, selector) => {
+      const box = el.getBoundingClientRect();
+      const hit = el.ownerDocument.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      const name = hit ? `${hit.tagName.toLowerCase()}${hit.id ? `#${hit.id}` : ""}` : "nothing";
+      return `${selector} is at ${Math.round(box.top)} to ${Math.round(box.bottom)} px in a window ${innerHeight} px high, scrolled ${Math.round(scrollY)} px, with ${name} at its center`;
+    }, selector)
+    .catch((error: Error) => `${selector}: ${error.message}`);
+}
+
+/**
+ * For a failure's message: the menus open on the page, where the field is,
+ * and what the extension's background has for the focused field (upstream's
+ * `self.bitwardenMain` debugging handle), with its frame's offset when it's
+ * in a frame. Never throws: a report that failed would hide the failure it
+ * was asked to explain.
+ */
+async function menuReport(context: BrowserContext, page: Page, where: Page | Frame, field: string): Promise<string> {
+  const shown = await menuWords(context, page);
   const background = await context
     .serviceWorkers()[0]
     .evaluate(() => {
@@ -204,10 +227,17 @@ async function menuReport(context: BrowserContext, page: Page): Promise<string> 
       const overlay = (self as any).bitwardenMain?.overlayBackground;
       if (!overlay) return "no overlay background";
       const focused = overlay.focusedFieldData;
+      const offsets = focused ? overlay.subFrameOffsetsForTab?.[focused.tabId] : undefined;
       return JSON.stringify({
         focused: focused
-          ? { fillType: focused.inlineMenuFillType, accountCreation: focused.accountCreationFieldType, frameId: focused.frameId }
+          ? {
+              fillType: focused.inlineMenuFillType,
+              accountCreation: focused.accountCreationFieldType,
+              frameId: focused.frameId,
+              rects: focused.focusedFieldRects,
+            }
           : null,
+        frameOffsets: offsets ? Object.fromEntries(offsets) : "none for this tab",
         buttonVisible: overlay.isInlineMenuButtonVisible,
         listVisible: overlay.isInlineMenuListVisible,
         filling: overlay.isFieldCurrentlyFilling,
@@ -215,21 +245,36 @@ async function menuReport(context: BrowserContext, page: Page): Promise<string> 
       });
     })
     .catch((error: Error) => `unreadable: ${error.message}`);
-  return `Menus on the page: ${lists.length}${shown.length ? `, showing ${shown.join(" and ")}` : ""}. The background: ${background}.`;
+  return `Menus on the page: ${shown.length}${shown.length ? `, showing ${shown.join(" and ")}` : ""}. ${await whereIs(where, field)}. The background: ${background}.`;
 }
 
 /**
  * Picks what the menu in a field offers for `text`, and waits for the field
  * to fill. On the page itself it first waits for the extension to have seen
- * the field, which a frame can't be asked.
+ * the field, which a frame can't be asked. Returns what the menu showed, for
+ * the messages of the checks that follow.
  */
 async function fillFromMenu(context: BrowserContext, page: Page, where: Page | Frame, field: string, text: string) {
   if (where === page) await waitForExtensionScan(context, page, field.slice(1));
   if (!(await openMenu(context, page, where, field, text, 20_000))) {
-    throw new Error(`the menu in ${field} on ${where.url()} didn't offer ${text}. ${await menuReport(context, page)}`);
+    throw new Error(`the menu in ${field} on ${where.url()} didn't offer ${text}. ${await menuReport(context, page, where, field)}`);
   }
+  const shown = (await menuWords(context, page)).join(" and ");
   if (!(await pickFirst(page, where, field))) throw new Error(`the menu in ${field} on ${where.url()} didn't take the keyboard`);
   await expect(where.locator(field)).not.toHaveValue("", { timeout: 5000 });
+  return shown;
+}
+
+/**
+ * A field filled as a step expects. When it isn't, the message says where
+ * the field is and what the menu showed before the pick.
+ */
+async function expectFilled(where: Page | Frame, selector: string, value: string, menu: string) {
+  await expect(where.locator(selector))
+    .toHaveValue(value)
+    .catch(async (error: Error) => {
+      throw new Error(`${error.message}\n${await whereIs(where, selector)}. The menu showed: ${menu || "nothing"}.`);
+    });
 }
 
 /**
@@ -384,9 +429,9 @@ test("PassBundle in 10 minutes, step by step, with the extension", async ({ cont
   {
     const opened = await open(context, "/test/sign-in/");
     const { page } = opened;
-    await fillFromMenu(context, page, page, "#email", email);
-    await expect(page.locator("#email")).toHaveValue(email);
-    await expect(page.locator("#password")).toHaveValue(password);
+    const menu = await fillFromMenu(context, page, page, "#email", email);
+    await expectFilled(page, "#email", email, menu);
+    await expectFilled(page, "#password", password, menu);
     await page.getByRole("button", { name: "Sign in" }).click();
     await doneSays(page, "Signed in (nothing was sent)");
     await expectNoPrompt(page);
@@ -423,13 +468,13 @@ test("PassBundle in 10 minutes, step by step, with the extension", async ({ cont
   {
     const opened = await open(context, "/test/sign-up/");
     const { page } = opened;
-    await fillFromMenu(context, page, page, "#new-password", "Fill generated password");
+    const menu = await fillFromMenu(context, page, page, "#new-password", "Fill generated password");
     const made = await page.locator("#new-password").inputValue();
     expect(made).toMatch(/^.{12,64}$/);
     expect(made).toMatch(/[A-Z]/);
     expect(made).toMatch(/[a-z]/);
     expect(made).toMatch(/[0-9]/);
-    await expect(page.locator("#confirm-password")).toHaveValue(made);
+    await expectFilled(page, "#confirm-password", made, menu);
     await expect(page.locator('#password-rules li[data-met="yes"]')).toHaveCount(4);
     await close(opened);
   }
@@ -440,9 +485,9 @@ test("PassBundle in 10 minutes, step by step, with the extension", async ({ cont
     const opened = await open(context, "/test/change-password/");
     const { page } = opened;
     await page.getByLabel("Email").fill(email);
-    await fillFromMenu(context, page, page, "#current-password", email);
-    await expect(page.locator("#email")).toHaveValue(email);
-    await expect(page.locator("#current-password")).toHaveValue(password);
+    const menu = await fillFromMenu(context, page, page, "#current-password", email);
+    await expectFilled(page, "#email", email, menu);
+    await expectFilled(page, "#current-password", password, menu);
     await expect(page.locator("#new-password")).toHaveValue("");
     await expect(page.locator("#confirm-password")).toHaveValue("");
     await page.getByLabel("New password", { exact: true }).fill(newPassword);
@@ -497,9 +542,9 @@ test("the sign-in pages fill where they should and nowhere else: plain, email fi
   {
     const opened = await open(context, "/test/sign-in/");
     const { page } = opened;
-    await fillFromMenu(context, page, page, "#email", DEMO.email);
-    await expect(page.locator("#email")).toHaveValue(DEMO.email);
-    await expect(page.locator("#password")).toHaveValue(DEMO.password);
+    const menu = await fillFromMenu(context, page, page, "#email", DEMO.email);
+    await expectFilled(page, "#email", DEMO.email, menu);
+    await expectFilled(page, "#password", DEMO.password, menu);
     await page.getByRole("button", { name: "Sign in" }).click();
     await doneSays(page, "Signed in (nothing was sent)");
     await close(opened);
@@ -514,8 +559,8 @@ test("the sign-in pages fill where they should and nowhere else: plain, email fi
     await page.getByRole("button", { name: "Next" }).click();
     await expect(page.locator("#password")).toBeVisible();
     await expect(page.locator("[data-echo=email]")).toHaveText(DEMO.email);
-    await fillFromMenu(context, page, page, "#password", DEMO.email);
-    await expect(page.locator("#password")).toHaveValue(DEMO.password);
+    const menu = await fillFromMenu(context, page, page, "#password", DEMO.email);
+    await expectFilled(page, "#password", DEMO.password, menu);
     await page.getByRole("button", { name: "Sign in" }).click();
     await doneSays(page, "Signed in (nothing was sent)");
     await close(opened);
@@ -526,9 +571,9 @@ test("the sign-in pages fill where they should and nowhere else: plain, email fi
   {
     const opened = await open(context, "/test/pin/");
     const { page } = opened;
-    await fillFromMenu(context, page, page, "#email", DEMO.email);
-    await expect(page.locator("#email")).toHaveValue(DEMO.email);
-    await expect(page.locator("#password")).toHaveValue(DEMO.password);
+    const menu = await fillFromMenu(context, page, page, "#email", DEMO.email);
+    await expectFilled(page, "#email", DEMO.email, menu);
+    await expectFilled(page, "#password", DEMO.password, menu);
     await page.waitForTimeout(500);
     await expect(page.locator("#pin")).toHaveValue("");
     await page.getByLabel("Security PIN").fill("1234");
@@ -551,9 +596,9 @@ test("the sign-in pages fill where they should and nowhere else: plain, email fi
     expect(new URL(otherSite.url()).origin).toBe(OTHER_SITE);
     await expect(thisSite.locator("[data-host]")).toHaveText("passbundle.com");
     await expect(otherSite.locator("[data-host]")).toHaveText(new URL(OTHER_SITE).hostname);
-    await fillFromMenu(context, page, thisSite, "#email", DEMO.email);
-    await expect(thisSite.locator("#email")).toHaveValue(DEMO.email);
-    await expect(thisSite.locator("#password")).toHaveValue(DEMO.password);
+    const menu = await fillFromMenu(context, page, thisSite, "#email", DEMO.email);
+    await expectFilled(thisSite, "#email", DEMO.email, menu);
+    await expectFilled(thisSite, "#password", DEMO.password, menu);
 
     if (await openMenu(context, page, otherSite, "#email", DEMO.email, 12_000)) {
       await pickFirst(page, otherSite, "#email");
@@ -571,12 +616,71 @@ test("the sign-in pages fill where they should and nowhere else: plain, email fi
     const opened = await open(context, "/test/late-sign-in/");
     const { page } = opened;
     await expect(page.locator("#email")).toBeVisible({ timeout: 10_000 });
-    await fillFromMenu(context, page, page, "#email", DEMO.email);
-    await expect(page.locator("#password")).toHaveValue(DEMO.password);
+    const menu = await fillFromMenu(context, page, page, "#email", DEMO.email);
+    await expectFilled(page, "#password", DEMO.password, menu);
     await page.getByRole("button", { name: "Sign in" }).click();
     await doneSays(page, "Signed in (nothing was sent)");
     await close(opened);
   }
+});
+
+// Is it the test pages' headers that keep the menu from drawing on some of
+// them? The corpus's plain sign-in (fixtures/autofill/simple-login.html),
+// served as passbundle.com as the fixture server serves it, with no headers,
+// and with exactly the headers a test page gets (the CSP, X-Frame-Options,
+// and the rest; support/site-server.ts): the menu has to draw in the
+// username field and fill the login both ways. And the window's height: the
+// sign-up page's Confirm password box is below a 720-pixel window, and the
+// extension fills only fields it finds at their own center, which a point
+// below the window never is; in a window tall enough to show the whole
+// form, the generated password has to go in both boxes.
+test("the menu draws and fills on a corpus page with and without the test pages' headers, and a sign-up fills both password boxes when the window shows them", async ({ context, extensionId }, testInfo) => {
+  const user = userFor("test-pages-headers", testInfo.repeatEachIndex);
+  const web = await createAccount(context, user);
+  await addLogin(web, { name: "Demo login", username: DEMO.email, password: DEMO.password, uri: ORIGIN });
+  await web.close();
+  await logInPopup(await openPopup(context, extensionId), user);
+
+  const results: string[] = [];
+  for (const headers of ["none", "test-pages"] as const) {
+    const page = await context.newPage();
+    const response = await page.goto(`${ORIGIN}/corpus/simple-login.html${headers === "test-pages" ? "?headers=test-pages" : ""}`);
+    const csp = response?.headers()["content-security-policy"] ?? "";
+    if (headers === "test-pages") expect(csp, "the test pages' CSP").toContain("default-src 'none'");
+    else expect(csp, "no CSP").toBe("");
+    await waitForExtensionScan(context, page, "username");
+    const drawn = await openMenu(context, page, page, "#username", DEMO.email, 20_000);
+    let filled = false;
+    if (drawn && (await pickFirst(page, page, "#username"))) {
+      filled = await expect(page.locator("#password"))
+        .toHaveValue(DEMO.password)
+        .then(
+          () => true,
+          () => false,
+        );
+    }
+    const report = drawn && filled ? "" : ` ${await menuReport(context, page, page, "#username")}`;
+    results.push(`${headers === "none" ? "No headers" : `The test pages' headers (CSP ${csp})`}: menu ${drawn ? "drawn" : "not drawn"}, ${filled ? "filled" : "not filled"}.${report}`);
+    await page.close();
+  }
+
+  // The sign-up page in a window that shows the whole form.
+  const opened = await open(context, "/test/sign-up/");
+  const { page } = opened;
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  const menu = await fillFromMenu(context, page, page, "#new-password", "Fill generated password");
+  await page.waitForTimeout(1000);
+  const made = await page.locator("#new-password").inputValue();
+  const confirm = await page.locator("#confirm-password").inputValue();
+  results.push(
+    `Sign-up in a window 1200 px high: Confirm password ${confirm === made ? "has the generated password" : `has "${confirm}"`}. ${await whereIs(page, "#confirm-password")}. The menu showed: ${menu}.`,
+  );
+
+  testInfo.annotations.push({ type: "the menu, the headers, and the window", description: results.join("\n") });
+  console.log(results.join("\n"));
+  expect(results.slice(0, 2).filter((r) => !r.includes("menu drawn, filled.")), "the corpus page's menu, without and with the test pages' headers").toEqual([]);
+  expect(confirm, "Confirm password in a window that shows it").toBe(made);
+  await close(opened);
 });
 
 test("on the code pages, a code box gets the login's one-time code and never its password, and a code is never offered for saving", async ({ context, extensionId }, testInfo) => {
@@ -599,8 +703,8 @@ test("on the code pages, a code box gets the login's one-time code and never its
   for (const address of ["/test/two-step-code/", "/test/masked-code/"]) {
     const opened = await open(context, address);
     const { page } = opened;
-    await fillFromMenu(context, page, page, "#email", DEMO.email);
-    await expect(page.locator("#password")).toHaveValue(DEMO.password);
+    const menu = await fillFromMenu(context, page, page, "#email", DEMO.email);
+    await expectFilled(page, "#password", DEMO.password, menu);
     await page.getByRole("button", { name: "Sign in" }).click();
     const box = page.locator("#code");
     await expect(box).toBeVisible();
@@ -626,9 +730,9 @@ test("on the code pages, a code box gets the login's one-time code and never its
     const { page } = opened;
     const box = page.locator("#code");
     const from = Date.now();
-    await fillFromMenu(context, page, page, "#email", DEMO.email);
-    await expect(page.locator("#email")).toHaveValue(DEMO.email);
-    await expect(page.locator("#password")).toHaveValue(DEMO.password);
+    const menu = await fillFromMenu(context, page, page, "#email", DEMO.email);
+    await expectFilled(page, "#email", DEMO.email, menu);
+    await expectFilled(page, "#password", DEMO.password, menu);
     // A sign-in fill may put the code in too, as upstream's does; never the password.
     await page.waitForTimeout(1000);
     expect(["", ...codes(from)]).toContain(await box.inputValue());
@@ -672,10 +776,10 @@ test("sign-up makes a password to the page's rules and saves it, and a password 
     const { page } = opened;
     await waitForExtensionScan(context, page, "email");
     await page.getByLabel("Email").fill("new@example.com");
-    await fillFromMenu(context, page, page, "#new-password", "Fill generated password");
+    const menu = await fillFromMenu(context, page, page, "#new-password", "Fill generated password");
     const made = await page.locator("#new-password").inputValue();
     for (const rule of [/^.{12,64}$/, /[A-Z]/, /[a-z]/, /[0-9]/]) expect(made).toMatch(rule);
-    await expect(page.locator("#confirm-password")).toHaveValue(made);
+    await expectFilled(page, "#confirm-password", made, menu);
     await expect(page.locator('#password-rules li[data-met="yes"]')).toHaveCount(4);
     await page.getByRole("button", { name: "Create account" }).click();
     await doneSays(page, "Account created (nothing was sent)");
