@@ -1,0 +1,158 @@
+// Checks the work-or-personal test vectors (work-or-personal-v1.json) against
+// a reader of the rule written out on its own, from DESIGN.md, "Work and
+// personal", "One classifier". The extension and the web vault
+// (passbundle-clients, libs/common/src/vault/keykeeper/work-or-personal.ts)
+// and the apps' core (passbundle-apps, core/src/work_or_personal.rs) each
+// answer every case from their own copy of the file; this keeps the file
+// itself saying what the rule says, so the three can't agree on a mistake.
+//
+// Usage: node check-work-or-personal-vectors.mjs work-or-personal-v1.json
+
+import { readFileSync } from "node:fs";
+
+const file = process.argv[2];
+if (!file) {
+  console.error("usage: node check-work-or-personal-vectors.mjs <vectors.json>");
+  process.exit(2);
+}
+const vectors = JSON.parse(readFileSync(file, "utf8"));
+
+function domain(value) {
+  let d = String(value ?? "").trim().toLowerCase();
+  if (d.startsWith("@")) {
+    d = d.slice(1);
+  }
+  while (d.endsWith(".")) {
+    d = d.slice(0, -1);
+  }
+  return d;
+}
+
+function username(value) {
+  return String(value ?? "").trim().toLowerCase();
+}
+
+/** The domain of a username that is an email address, or null. */
+function emailDomain(name) {
+  const at = name.indexOf("@");
+  if (at <= 0 || at !== name.lastIndexOf("@")) {
+    return null;
+  }
+  const d = domain(name.slice(at + 1));
+  if (!d.includes(".") || d.startsWith(".") || /\s/.test(d)) {
+    return null;
+  }
+  return d;
+}
+
+/**
+ * A website's host, or null for anything that isn't a website: with "://",
+ * only http and https; without, the whole text is the address. The host is
+ * what comes before the first "/", "?", or "#", without anything up to an
+ * "@" and without a ":port". No URL parser, so every app reads it the same.
+ */
+function host(uri) {
+  let rest = String(uri ?? "").trim();
+  const marker = rest.indexOf("://");
+  if (marker >= 0) {
+    const scheme = rest.slice(0, marker).toLowerCase();
+    if (scheme !== "http" && scheme !== "https") {
+      return null;
+    }
+    rest = rest.slice(marker + 3);
+  }
+  const end = rest.search(/[/?#]/);
+  let h = end >= 0 ? rest.slice(0, end) : rest;
+  const at = h.lastIndexOf("@");
+  if (at >= 0) {
+    h = h.slice(at + 1);
+  }
+  const colon = h.indexOf(":");
+  if (colon >= 0) {
+    h = h.slice(0, colon);
+  }
+  h = domain(h);
+  return h === "" ? null : h;
+}
+
+function matchesSite(h, d) {
+  return h === d || h.endsWith(`.${d}`);
+}
+
+function classify(c) {
+  const providers = new Set(vectors.personalProviders);
+  const name = username(c.login.username);
+  const workEmail = username(c.work.email);
+  const orgDomains = new Set((c.work.orgDomains ?? []).map(domain).filter((d) => d !== ""));
+  const workEmailDomain = emailDomain(workEmail);
+  if (workEmailDomain != null && !providers.has(workEmailDomain)) {
+    orgDomains.add(workEmailDomain);
+  }
+  const workNames = new Set((c.work.usernames ?? []).map(username).filter((u) => u !== ""));
+  const personal = c.personal ?? null;
+  const personalEmail = personal == null ? "" : username(personal.email);
+  const personalNames = new Set(
+    (personal?.usernames ?? []).map(username).filter((u) => u !== ""),
+  );
+
+  const work = [];
+  const own = [];
+  const hosts = (c.login.uris ?? []).map(host).filter((h) => h != null);
+  if (hosts.some((h) => [...orgDomains].some((d) => matchesSite(h, d)))) {
+    work.push("website");
+  }
+  if (name !== "") {
+    const at = emailDomain(name);
+    if (workEmail !== "" && name === workEmail) {
+      work.push("work email");
+    }
+    if (at != null && orgDomains.has(at)) {
+      work.push("organization's email domain");
+    }
+    if (workNames.has(name) && !personalNames.has(name)) {
+      work.push("used in work");
+    }
+    if (personalEmail !== "" && name === personalEmail) {
+      own.push("personal email");
+    }
+    if (at != null && providers.has(at) && !orgDomains.has(at)) {
+      own.push("personal email provider");
+    }
+    if (personalNames.has(name) && !workNames.has(name)) {
+      own.push("used in personal");
+    }
+  }
+  if (work.length > 0 && own.length === 0) {
+    return "work";
+  }
+  if (own.length > 0 && work.length === 0) {
+    return "personal";
+  }
+  return "unsure";
+}
+
+let failed = 0;
+const names = new Set();
+for (const c of vectors.cases) {
+  if (names.has(c.name)) {
+    console.error(`two cases named "${c.name}"`);
+    failed++;
+  }
+  names.add(c.name);
+  const answer = classify(c);
+  if (answer !== c.expected) {
+    console.error(`"${c.name}": expected ${c.expected}, the rule says ${answer}`);
+    failed++;
+  }
+}
+for (const p of vectors.personalProviders) {
+  if (p !== domain(p)) {
+    console.error(`personal provider "${p}" isn't written as a domain`);
+    failed++;
+  }
+}
+if (failed > 0) {
+  console.error(`${failed} of ${vectors.cases.length} cases wrong`);
+  process.exit(1);
+}
+console.log(`${vectors.cases.length} work-or-personal cases agree with the rule`);

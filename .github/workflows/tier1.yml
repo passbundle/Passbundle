@@ -567,6 +567,27 @@ jobs:
           fi
           cmp "$vectors" apps/browser/src/autofill/keykeeper/fill-rules-v1.vectors.json
           cmp "$vectors" passbundle-apps/core/tests/vectors/fill-rules-v1.json
+      # Work or personal (DESIGN.md, "Work and personal", "One classifier"):
+      # the vectors as the rule, written out on its own, answers them, and
+      # the copies the clients' jest test (work-or-personal.spec.ts, run
+      # below) and the apps' core answer from.
+      # A meta branch from before them has nothing to check, and a clients or
+      # apps branch from before its copy has nothing to compare.
+      - name: The work-or-personal test vectors, as the rule answers them, and the clients' and the apps' copies
+        run: |
+          vectors=meta/docs/vectors/work-or-personal-v1.json
+          if [ ! -e "$vectors" ]; then
+            echo "No work-or-personal vectors on this meta branch yet."
+            exit 0
+          fi
+          node meta/docs/vectors/check-work-or-personal-vectors.mjs "$vectors"
+          for copy in libs/common/src/vault/keykeeper/work-or-personal-v1.vectors.json passbundle-apps/core/tests/vectors/work-or-personal-v1.json; do
+            if [ -e "$copy" ]; then
+              cmp "$vectors" "$copy"
+            else
+              echo "No copy at $copy on this branch yet."
+            fi
+          done
       - name: The web vault's reload key test vectors, checked with upstream's own crypto
         run: node meta/docs/vectors/check-reload-key-vectors.mjs meta/docs/vectors/reload-key-v1.json .
       - name: The reload key test vectors, as their generator makes them, and the web vault's copy
