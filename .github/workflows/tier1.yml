@@ -822,6 +822,155 @@ jobs:
             }
           ' "$results"
 
+  # Composite ML-DSA-87 and ECDSA P-384 signatures on releases and the site
+  # rules feed (DESIGN.md, "Quantum-safe encryption", "Signatures"): the
+  # vectors as their Go program makes them (Go's crypto/mldsa and
+  # crypto/ecdsa, deterministic), every value checked again with Node's
+  # crypto, and the verifiers' copies (passbundle-apps' release-signature
+  # crate for the core and the agent, the command-line tool's, and the
+  # extension's) the same file; each verifier's own tests read its copy in
+  # its repo's CI. The offline signing tool (tools/release-signing) signs
+  # every vector byte for byte as Go did. The release workflows' signing
+  # script (cli-release.yml here, windows-release.yml and linux-release.yml
+  # in passbundle-apps, the same script) signs with the vectors' test key in
+  # place of the secret, and the tool checks what it wrote. Go is the release
+  # named here, installed by actions/setup-go at a pinned commit. A meta
+  # branch from before the vectors has nothing to check.
+  signed-releases:
+    name: Signed release vectors, made by Go and checked by Node
+    needs: refs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: passbundle/Passbundle
+          ref: ${{ needs.refs.outputs.meta }}
+          path: meta
+          sparse-checkout: |
+            .github/workflows
+            docs/vectors
+            tools/release-signing
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: passbundle/passbundle-apps
+          ref: ${{ needs.refs.outputs.apps }}
+          path: passbundle-apps
+          sparse-checkout: |
+            .github/workflows
+            release-signature/tests/vectors
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: passbundle/passbundle-clients
+          ref: ${{ needs.refs.outputs.clients }}
+          path: passbundle-clients
+          sparse-checkout: |
+            apps/cli/src/keykeeper
+            apps/browser/src/autofill/keykeeper
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # ML-DSA-87 keys from seeds (raw-seed), and ML-DSA's context.
+          node-version: 24.21.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: The vectors as their Go program makes them
+        run: |
+          vectors=meta/docs/vectors/signed-releases-v2.json
+          if [ ! -e "$vectors" ]; then
+            echo "No signed release vectors on this meta branch yet."
+            exit 0
+          fi
+          go version
+          (cd meta/docs/vectors/make-signed-releases-v2 && go run .) > "$RUNNER_TEMP/made.json"
+          if ! cmp "$RUNNER_TEMP/made.json" "$vectors"; then
+            # Where they differ, line by line (the signatures make long lines).
+            diff <(cut -c1-160 "$RUNNER_TEMP/made.json") <(cut -c1-160 "$vectors") | head -60 || true
+            exit 1
+          fi
+      - name: Every value, checked with Node's crypto
+        run: |
+          vectors=meta/docs/vectors/signed-releases-v2.json
+          if [ ! -e "$vectors" ]; then
+            exit 0
+          fi
+          node meta/docs/vectors/check-signed-releases-v2.mjs "$vectors"
+      - name: Each verifier's copy is the meta repo's
+        run: |
+          vectors=meta/docs/vectors/signed-releases-v2.json
+          if [ ! -e "$vectors" ]; then
+            exit 0
+          fi
+          cmp "$vectors" passbundle-apps/release-signature/tests/vectors/signed-releases-v2.json
+          cmp "$vectors" passbundle-clients/apps/cli/src/keykeeper/signed-releases-v2.vectors.json
+          cmp "$vectors" passbundle-clients/apps/browser/src/autofill/keykeeper/signed-releases-v2.vectors.json
+      - name: The offline signing tool signs every vector as Go did
+        working-directory: meta/tools/release-signing
+        run: |
+          if [ ! -e Cargo.toml ]; then
+            exit 0
+          fi
+          rustup toolchain install
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked --release
+      - name: The release workflows' signing script signs with the key it pins, and the tool checks it
+        run: |
+          if [ ! -e meta/tools/release-signing/Cargo.toml ]; then
+            exit 0
+          fi
+          work="$RUNNER_TEMP/workflow-signing"
+          mkdir -p "$work"
+          python3 - "$work" <<'SCRIPTS'
+          import sys, yaml
+          out = sys.argv[1]
+          found = {}
+          for path, job, step in [
+              ("meta/.github/workflows/cli-release.yml", "sign", "Sign the manifest with the composite release key, and check it"),
+              ("passbundle-apps/.github/workflows/windows-release.yml", "sign", "Sign the manifest with the composite update key, and check it"),
+              ("passbundle-apps/.github/workflows/linux-release.yml", "sign", "Sign the manifest with the composite update key, and check it"),
+          ]:
+              runs = [s["run"] for s in yaml.safe_load(open(path))["jobs"][job]["steps"] if s.get("name") == step]
+              assert len(runs) == 1, f"{path} has no step named {step!r}"
+              found[path] = runs[0]
+          assert len(set(found.values())) == 1, "the release workflows sign differently"
+          open(f"{out}/sign.sh", "w").write(next(iter(found.values())))
+          print("The CLI's and the desktop apps' release workflows sign with the same script.")
+          SCRIPTS
+          vectors="$PWD/meta/docs/vectors/signed-releases-v2.json"
+          tool="$PWD/meta/tools/release-signing/target/release/release-signing"
+          key=$(node -e '
+            const k = require(process.argv[1]).keys.test;
+            const ec = Buffer.concat([Buffer.from("303e0201010430", "hex"), Buffer.from(k.ecdsaPrivate, "hex"), Buffer.from("a00706052b81040022", "hex")]);
+            process.stdout.write(Buffer.concat([Buffer.from(k.mldsaSeed, "hex"), ec]).toString("base64"));
+          ' "$vectors")
+          pinned=$(jq -r .keys.test.publicKey "$vectors")
+          other=$(jq -r .keys.other.publicKey "$vectors")
+          jq -j '[.signed[] | select(.use == "cli")][0].manifest' "$vectors" > "$work/manifest.json"
+          sign() {
+            (cd "$work" && COMPOSITE_KEY="$1" PINNED="$2" CTX="PassBundle CLI release v2" \
+              MANIFEST=manifest.json OUT=manifest.json.csig bash sign.sh)
+          }
+          sign "$key" "$pinned"
+          "$tool" verify --use cli --public-key "$pinned" "$work/manifest.json"
+          if "$tool" verify --use desktop --public-key "$pinned" "$work/manifest.json"; then
+            echo "The CLI's signature passed for desktop releases." >&2
+            exit 1
+          fi
+          rm "$work/manifest.json.csig"
+          if sign "$key" "$other" 2> "$work/refused.txt"; then
+            echo "It signed with a key it doesn't pin." >&2
+            exit 1
+          fi
+          grep -q "isn't the composite key this workflow pins" "$work/refused.txt"
+          test ! -e "$work/manifest.json.csig"
+          echo "It signs only with the key it pins, and the tool takes the signature for the CLI and nothing else."
+
   other-browsers:
     name: Edge and Firefox extensions
     needs: refs

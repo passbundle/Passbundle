@@ -35,7 +35,12 @@ const CODES_YOURS =
 const CODES_MEMBERS =
   "Without Premium, members' two-step login codes don't show on their own items; the keys stay, and the codes come back with Premium.";
 const ORGANIZATION_ENDED =
-  "This organization's plan has ended, so nothing new can be added. Everything in it can still be opened, changed, exported, and deleted.";
+  "This organization's plan has ended, so nothing new can be added. Nothing in it is deleted.";
+/** PLAN_GRACE_DAYS and PLAN_OWNERS_ONLY_DAYS as the server ships them (the owner's answers, December 6, 2026). */
+const GRACE_DAYS = 7;
+const OWNERS_ONLY_DAYS = 30;
+/** A moment this many days after another, as the server sends it. */
+const daysAfter = (date: string, days: number) => new Date(new Date(date).getTime() + days * DAY).toISOString();
 
 /** A moment this far from now, to the second, as the operator's route takes dates. */
 const fromNow = (ms: number) => new Date(Math.floor((Date.now() + ms) / 1000) * 1000).toISOString();
@@ -154,7 +159,7 @@ test("a trial's reminders reach its owners once each, 7 days and 1 day before it
     "After that, nothing new can be added to Plans Reminder Org: no new people, shared items, shared folders, groups, or attachments. Premium features its members have through Plans Reminder Org stop too.",
   );
   expect(text).toContain(
-    "Nothing is deleted. Everyone in Plans Reminder Org can still sign in, and open, change, export, and delete everything in it.",
+    `Nothing is deleted. Everyone in Plans Reminder Org can still sign in, and open, change, export, and delete everything in it until ${inWords(daysAfter(ends, OWNERS_ONLY_DAYS))}. After that, until it's paid for, only its own owners can open its shared items, and they can always export them.`,
   );
   // Business's shared logins keep their codes, so it says nothing of them.
   expect(text).not.toContain("two-step");
@@ -189,9 +194,9 @@ test("a plan set to renew whose payment is due: its owners hear 3 days before it
   const other = await api.account("plans-mail-grace-other");
   const otherId = await api.organization(other, "Plans Grace Other");
 
-  // Paid through 12 days ago: 2 of its 14 days of grace left.
-  const until = fromNow(-12 * DAY);
-  const graceEnds = new Date(new Date(until).getTime() + 14 * DAY).toISOString();
+  // Paid through 5 days ago: 2 of its 7 days of grace left.
+  const until = fromNow(-(GRACE_DAYS - 2) * DAY);
+  const graceEnds = daysAfter(until, GRACE_DAYS);
   await setPlan(orgId, { plan: "business", standing: "until", until, renews: true });
   const due = await waitForMessage(owner.email, /unless it's paid$/);
   expect(due.subject).toBe(`Plans Grace Org's PassBundle plan ends on ${dayInWords(graceEnds)} unless it's paid`);
@@ -199,15 +204,18 @@ test("a plan set to renew whose payment is due: its owners hear 3 days before it
     `The payment for Plans Grace Org's PassBundle plan hasn't come through. It was paid through ${inWords(until)}, and it ends on ${inWords(graceEnds)} unless it's paid by then.`,
   );
   expect(flat(due)).toContain("Nothing is deleted.");
+  expect(flat(due)).toContain(
+    `until ${inWords(daysAfter(graceEnds, OWNERS_ONLY_DAYS))}. After that, until it's paid for, only its own owners can open its shared items`,
+  );
 
-  // Its grace has ended.
-  const longAgo = fromNow(-15 * DAY);
-  const endedAt = new Date(new Date(longAgo).getTime() + 14 * DAY).toISOString();
+  // Its grace has ended, a day ago.
+  const longAgo = fromNow(-(GRACE_DAYS + 1) * DAY);
+  const endedAt = daysAfter(longAgo, GRACE_DAYS);
   await setPlan(orgId, { plan: "business", standing: "until", until: longAgo, renews: true });
   const ended = await waitForMessage(owner.email, /has ended$/);
   expect(ended.subject).toBe("Plans Grace Org's PassBundle plan has ended");
   expect(flat(ended)).toContain(
-    `Plans Grace Org's PassBundle plan ended on ${inWords(endedAt)}, 14 days after it was due, because its payment didn't come through.`,
+    `Plans Grace Org's PassBundle plan ended on ${inWords(endedAt)}, ${GRACE_DAYS} days after it was due, because its payment didn't come through.`,
   );
   expect(flat(ended)).toContain(
     "Nothing new can be added to Plans Grace Org now: no new people, shared items, shared folders, groups, or attachments.",
@@ -223,7 +231,7 @@ test("a plan set to renew whose payment is due: its owners hear 3 days before it
   const canceled = await api.account("plans-mail-canceled");
   const canceledId = await api.organization(canceled, "Plans Canceled Org");
   await setPlan(canceledId, { plan: "business", standing: "until", until: fromNow(-HOUR), renews: false });
-  await setPlan(otherId, { plan: "business", standing: "until", until: fromNow(-12 * DAY), renews: true });
+  await setPlan(otherId, { plan: "business", standing: "until", until: fromNow(-(GRACE_DAYS - 2) * DAY), renews: true });
   await waitForMessage(other.email, /unless it's paid$/);
   expect(await messagesTo(canceled.email, /PassBundle (plan|trial)|plan has ended|unless it.s paid/)).toEqual([]);
 });
