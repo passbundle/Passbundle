@@ -165,7 +165,7 @@ test.describe("where plans are enforced", () => {
     }
   });
 
-  test("a client of another MSP, one that joined with a code, and one that revoked the admin can't be marked, and nothing changes", async ({
+  test("a client of another MSP, one that pays directly, and one that revoked the admin can't be marked, and nothing changes", async ({
     request,
   }) => {
     test.setTimeout(120_000);
@@ -182,20 +182,24 @@ test.describe("where plans are enforced", () => {
       expect([refused.status, refused.body?.message]).toEqual([404, "Client not found"]);
     }
 
-    // One that joined with a code pays for itself.
-    const owner = await api.account("own-company-refused-owner");
-    const joined = await api.organization(owner, "Joined Dental");
-    const code = await api.call(admin, "POST", `/api/keykeeper/msp/${mspId}/link-codes`, {});
-    expect(code.status, JSON.stringify(code.body)).toBe(200);
-    const link = await api.call(owner, "POST", `/api/keykeeper/organizations/${joined}/msp/link`, { code: code.body.code });
-    expect(link.status, JSON.stringify(link.body)).toBe(200);
-    const paysForItself = await api.call(admin, "PUT", ownCompany(mspId), { organizationId: joined });
-    expect([paysForItself.status, paysForItself.body?.message]).toEqual([
+    // One the MSP chose to have pay directly isn't in the pool (DESIGN.md,
+    // "Who pays for a client").
+    const direct = await api.client(admin, mspId, "Direct Dental");
+    const billing = await api.call(admin, "PUT", `/api/keykeeper/msp/${mspId}/clients/${direct}/billing`, {
+      clientPays: true,
+    });
+    expect(billing.status, JSON.stringify(billing.body)).toBe(200);
+    const paysDirectly = await api.call(admin, "PUT", ownCompany(mspId), { organizationId: direct });
+    expect([paysDirectly.status, paysDirectly.body?.message]).toEqual([
       400,
-      "Joined Dental joined with a code and pays for itself, so it can't be your own company: your seats don't cover it.",
+      "Direct Dental pays for PassBundle directly, so it can't be your own company: your pool doesn't cover it.",
     ]);
-    // Nor is it offered.
-    expect((await seats(api, admin, mspId)).clients.map((c: { name: string }) => c.name)).toEqual(["Northwind"]);
+    // Nor is it offered: the report lists it, paying directly, with nothing to mark.
+    const listed = (await seats(api, admin, mspId)).clients;
+    expect(listed.map((c: { name: string }) => c.name)).toEqual(["Direct Dental", "Northwind"]);
+    expect(listed[0]).toMatchObject({ paysDirectly: true, seatDays: 0, today: 0 });
+    expect(listed[0].markCounts).toBeUndefined();
+    expect(typeof listed[1].markCounts).toBe("boolean");
 
     // One where the admin has no place of their own any more.
     const revoking = await api.client(admin, mspId, "Revoking Co");
@@ -347,8 +351,13 @@ test.describe("where plans are enforced", () => {
   });
 });
 
-/** Nothing of it on a server: the routes are 404 for the MSP's own admin, and the report and CSV don't mention it. */
-async function isOff(api: Api) {
+/**
+ * Nothing of it on a server: the routes are 404 for the MSP's own admin, and
+ * the report and CSV don't mention it. Where plans are enforced, each client
+ * in the report also says whether it pays directly (DESIGN.md, "Who pays for
+ * a client"), which has nothing to do with an MSP's own company.
+ */
+async function isOff(api: Api, plansEnforced: boolean) {
   const admin = await api.account("own-company-off");
   const mspId = await api.msp(admin, "Northwind IT");
   const orgId = await api.client(admin, mspId, "Northwind");
@@ -358,13 +367,17 @@ async function isOff(api: Api) {
   }
   const report = await seats(api, admin, mspId);
   expect(Object.keys(report).sort()).toEqual(["clients", "daysInMonth", "month", "months", "thisMonth", "through", "totals"]);
-  expect(Object.keys(report.clients[0]).sort()).toEqual(["current", "id", "most", "name", "prorated", "seatDays", "today"]);
+  expect(Object.keys(report.clients[0]).sort()).toEqual(
+    plansEnforced
+      ? ["current", "id", "most", "name", "paysDirectly", "prorated", "seatDays", "today"]
+      : ["current", "id", "most", "name", "prorated", "seatDays", "today"],
+  );
   const csv = await api.call(admin, "GET", `/api/keykeeper/msp/${mspId}/seats?format=csv`);
   expect(String(csv.body).replace("﻿", "").split("\r\n")[0]).toBe(CSV);
 }
 
 test("where plans aren't enforced, there's nothing to mark, and the seats report and its CSV are what they were", async ({ request }) => {
-  await isOff(new Api(request));
+  await isOff(new Api(request), false);
 });
 
 test.describe("where plans are enforced and the number of seats is 0", () => {
@@ -382,6 +395,6 @@ test.describe("where plans are enforced and the number of seats is 0", () => {
   });
 
   test("there's nothing to mark there either", async ({ request }) => {
-    await isOff(new Api(request));
+    await isOff(new Api(request), true);
   });
 });
