@@ -8,7 +8,10 @@
 // userVerification "required", and checks every answer, the signature and
 // the counter included. The site is at https://www.harbor-books.test with
 // the RP ID harbor-books.test, with a certificate from an authority this
-// test makes, which only this test's Chrome trusts.
+// test makes, which only this test's Chrome trusts. Where the person's own
+// setting asks again before a passkey sign-in on the site (DESIGN.md,
+// "Asking again before a passkey sign-in (D38)"), the extension's window asks
+// for the master password before it signs, and Cancel signs nothing.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -20,7 +23,7 @@ import type { APIRequestContext, BrowserContext, Page } from "@playwright/test";
 
 import { chromeSitePort } from "../paths.mjs";
 import { answerAndClose, logInPopup, openPopup } from "../tests/support/extension";
-import { type RealAccount, realAccount } from "../tests/support/vault-crypto";
+import { encrypt, type RealAccount, realAccount } from "../tests/support/vault-crypto";
 
 import { type Chrome, chromeVersion, expect, serverKeyHash, test } from "./chrome";
 import { makeCertificates, origin, rpID, rpName, siteHost, spkiHash, startRelyingParty } from "./relying-party.mjs";
@@ -298,6 +301,62 @@ test("a site that names a passkey PassBundle has (excludeCredentials) is told it
   );
   // Nothing new on either side.
   await expectVaultHasSitesPasskey(request, account);
+});
+
+/**
+ * The person's own "Ask again before signing in with a passkey" on these
+ * sites, as the web vault and the apps send it: the sites encrypted with the
+ * account's key, with the master password's hash.
+ */
+async function askAgainOn(request: APIRequestContext, account: RealAccount, sites: string[]) {
+  const set = await request.put("/api/keykeeper/accounts/passkey-ask-again", {
+    headers: { Authorization: `Bearer ${account.token}` },
+    data: {
+      mode: "chosenSites",
+      encryptedSites: encrypt(account.userKey, JSON.stringify(sites)),
+      masterPasswordHash: account.passwordHash,
+    },
+  });
+  expect(set.status(), await set.text()).toBe(200);
+}
+
+test("where the person's setting asks again on the site, the extension's window asks for the master password before it signs: Cancel signs nothing, and once it's given the library verifies the sign-in", async ({
+  chrome: launch,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const account = await realAccount(request, "chrome-passkeys-ask-again");
+  // Set before the extension signs in, so its first sync has it.
+  await askAgainOn(request, account, [rpID]);
+  const { chrome, page } = await chromeAt(launch, account, `account=${siteAccount}`);
+  // Making a passkey doesn't ask again; only signing in with one does.
+  await addPasskey(chrome.context, page);
+  expect(lastVerification("registration").verified).toBe(true);
+
+  const choosing = chrome.context.waitForEvent("page");
+  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+  const choose = await choosing;
+  await expect(choose.getByRole("heading", { name: "Sign in with a passkey?" })).toBeVisible();
+  const login = choose.getByRole("button", { name: new RegExp(rpName) });
+  const asking = choose.getByText("Confirm it's you before signing in with a passkey on this site.");
+  const checked = site.verifications.length;
+  // Picked, it asks; Cancel leaves the window on the passkeys, and the site
+  // got nothing to check.
+  await login.click();
+  await expect(asking).toBeVisible();
+  await choose.getByRole("button", { name: "Cancel" }).click();
+  await expect(login).toBeVisible();
+  await expect(page.getByRole("status")).not.toHaveText(/Signed in/);
+  expect(site.verifications).toHaveLength(checked);
+  // Picked again, with the master password: the library verifies it.
+  await login.click();
+  await expect(asking).toBeVisible();
+  await choose.getByLabel(/Master password/).fill(account.password);
+  await answerAndClose(choose, choose.getByRole("button", { name: "Continue" }));
+  await expect(page.getByRole("status")).toHaveText(`Signed in as ${siteAccount}`);
+  const signedIn = lastVerification("authentication");
+  expect(signedIn.verified).toBe(true);
+  expect(signedIn.authenticationInfo).toMatchObject({ newCounter: 0, userVerified: true, origin, rpID });
 });
 
 test("Chrome itself takes the site, its name, and its RP ID: with PassBundle signed out, Chrome's own authenticator makes a passkey there and signs in with it, verified by the library", async ({
