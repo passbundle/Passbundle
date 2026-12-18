@@ -32,6 +32,8 @@ for (const b of browsers) {
       await page.goto(b.page);
       await expect(page.getByText("PasswordManagerEnabled", { exact: true }).first()).toBeVisible();
       await expect(page.getByText("ExtensionInstallForcelist", { exact: true }).first()).toBeVisible();
+      // The pin to the toolbar (DESIGN.md, "Pinned to the toolbar").
+      await expect(page.getByText("ExtensionSettings", { exact: true }).first()).toBeVisible();
       await expect(page.getByText("AutofillCreditCardEnabled", { exact: true }).first()).toBeVisible();
     });
   });
