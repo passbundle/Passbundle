@@ -106,6 +106,9 @@ test("an MSP admin changes a default policy and sees which clients took it, and 
   await expect(admin.getByRole("dialog")).toContainText(
     "Turn on Require two-step login in 2 clients?",
   );
+  await expect(admin.getByRole("dialog")).toContainText(
+    "don't use two-step login are revoked, and so are your technicians without it. Once they've set it up, restore them on the client's Members page.",
+  );
   await admin.getByRole("button", { name: "Turn it on" }).click();
   await expect(
     toast(admin, "Saved the default. Changed in Acme Dental and Baker Law."),
@@ -209,7 +212,9 @@ test("an MSP admin requires a default for every client: it reaches a client with
   await dialog.getByRole("button", { name: "Save default" }).click();
   const confirm = admin.getByRole("dialog").filter({ hasText: "Require Single organization for every client?" });
   await expect(confirm).toContainText("This changes it in Baker Law.");
-  await expect(confirm).toContainText("belong to another organization are revoked");
+  await expect(confirm).toContainText("belong to another organization are revoked, a family's included");
+  await expect(confirm).toContainText("A separate personal account doesn't count.");
+  await expect(confirm).toContainText("MSP staff aren't affected.");
   await expect(confirm).toContainText(
     "Nobody can change it in a client's admin console until you stop requiring it.",
   );
