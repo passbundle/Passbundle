@@ -448,7 +448,6 @@ Do each step on all three unless it names one.
 
 **Unlock and locking**
 - [ ] As Alex, unlock with the master password. Settings, Locking: "Lock after" (1, 5, 15, 30 minutes, 1 or 4 hours, "When the app closes"; 15 by default) and "Lock when the computer sleeps" (on). Lock after the time you set while using other apps: it counts the whole computer's idle time (on Linux, only under GNOME).
-- [ ] As Alex, "Get your master password hint" on the lock screen: note what it says on this server with no email.
 - [ ] Windows: as Alex, Settings, Unlock, "Unlock with Windows Hello" (it needs the desktop agent running; otherwise it says "Needs PassBundle's desktop agent, which isn't running"). Lock, unlock with Windows Hello; cancel the prompt once. Section 4 has the real hardware.
 - [ ] Mac and Linux: on a Mac with Touch ID, as Alex, Settings, Unlock, "Unlock with Touch ID" ("Instead of your master password"; it's the app's own, and section 4 has the real prompt). On a Mac without Touch ID and on Linux, no Unlock group in Settings.
 
@@ -734,7 +733,6 @@ The test server sends no email. These wait for a sending provider (docs/prelaunc
 - [ ] **Single sign-on's link email** ("If you didn't do this, tell its administrator").
 - [ ] **Event streaming's notice** when the server turns a destination off.
 - [ ] **Legacy contacts' emails:** the invitation, a request starting, the reminder the day before, approved, rejected, and timed out.
-- [ ] **The master password hint** by email.
 - [ ] **Sign-up verification** (a public server verifies email addresses before sign-in by default).
 
 ## 6. Not built yet (don't test)
