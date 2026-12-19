@@ -34,6 +34,12 @@ export type CoreRead = {
   saved?: boolean;
   passkey?: Record<string, string>;
   /**
+   * What the app noted about an item for its organization's event log
+   * (DESIGN.md, "Activity from the apps"): the item's id, whether each step
+   * was noted, how many waited, and how many it sent, or why not.
+   */
+  activity?: { id: string; noted: boolean[]; waiting?: number; sent?: number; refused?: string };
+  /**
    * An attachment action (docs/core.md, "Attachments"): one attached (`id`,
    * `synced`), opened (`name`, `contents` in base64), or deleted (`synced`),
    * or what the app refused, in its words.

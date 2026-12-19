@@ -4,7 +4,7 @@
 // run on the server that sends email.
 import { expect, test } from "@playwright/test";
 
-import { type Account, Api, encString, publicKey } from "../api/support";
+import { type Account, Api, encString } from "../api/support";
 
 import { joinByEmail, type Message, verifyEmail, waitForMessage } from "./mailbox";
 
@@ -177,8 +177,7 @@ test("a company's owners hear when someone joins with their own install command,
     name: "Own IT Co",
     collectionName: encString("everyone"),
     preset: "none",
-    key: encString(`org-key-for-${owner.email}`),
-    keys: { publicKey: publicKey("own-it-co"), encryptedPrivateKey: encString("own-it-co-private") },
+    ...(await api.orgCreation(owner, "Own IT Co")),
   });
   expect(created.status, JSON.stringify(created.body)).toBe(200);
   const orgId = created.body.id;

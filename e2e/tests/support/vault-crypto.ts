@@ -1,16 +1,19 @@
 // Real keys and encryption for tests whose client decrypts what the server
-// holds (the command-line tool, say), made with plain Node the way upstream's
-// apps make them: a master key from PBKDF2, an account key wrapped by the
-// stretched master key, an RSA key pair, organization keys wrapped to each
-// member's public key, and values encrypted as type 2 (AES-256-CBC with
-// HMAC-SHA256). Everything else in the API tests uses stand-ins
-// (tests/api/support.ts), since the server never decrypts anything. The test
-// tenants tool (tools/test-tenants) makes its accounts, organizations, and
-// items with these too.
+// holds (the command-line tool, say), made with plain Node the way our apps
+// make them: a master key from PBKDF2, an account key wrapped by the
+// stretched master key, an RSA key pair (upstream's SDK still needs one), a
+// hybrid key pair (DESIGN.md, "Quantum-safe encryption"), organization keys
+// wrapped to each member's hybrid public key (`pq1.`), and values encrypted as
+// type 2 (AES-256-CBC with HMAC-SHA256). Everything else in the API tests uses
+// stand-ins (tests/api/support.ts), since the server never decrypts anything;
+// the stand-ins for hybrid keys and wraps are here too (standInHybrid*), in
+// the form the server checks. The test tenants tool (tools/test-tenants)
+// makes its accounts, organizations, and items with these too.
 import {
   constants,
   createCipheriv,
   createDecipheriv,
+  createHash,
   createHmac,
   generateKeyPairSync,
   pbkdf2Sync,
@@ -20,6 +23,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 
+import { ml_kem1024_p384 } from "@noble/post-quantum/hybrid.js";
 import { type APIRequestContext, expect } from "@playwright/test";
 
 const KDF_ITERATIONS = 600_000;
@@ -62,6 +66,166 @@ export function encryptTo(publicKey: Buffer, value: Buffer): string {
     value,
   );
   return `4.${sealed.toString("base64")}`;
+}
+
+// The hybrid wrap (DESIGN.md, "Quantum-safe encryption", "Formats"):
+// MLKEM1024-P384 (noble's ml_kem1024_p384) in HPKE's base mode with
+// HKDF-SHA384 and AES-256-GCM (Node's), pinned by
+// docs/vectors/hybrid-wrap-v1.json.
+
+/** The format byte and the suite (KEM 0x0051, KDF 0x0002, AEAD 0x0002), a wrap's first 7 bytes. */
+const HYBRID_SUITE = Buffer.from([0x01, 0x00, 0x51, 0x00, 0x02, 0x00, 0x02]);
+/** A hybrid public key's first 3 bytes: format 1, the KEM id. */
+const HYBRID_KEY_HEAD = Buffer.from([0x01, 0x00, 0x51]);
+
+/** What a wrap is for: its header's purpose byte, and its name in `info`. */
+export const HYBRID_PURPOSES = {
+  organizationKey: { byte: 1, name: "organization key" },
+  accountRecovery: { byte: 2, name: "account recovery" },
+  legacyContact: { byte: 3, name: "legacy contact" },
+  signInApproval: { byte: 4, name: "sign-in approval" },
+  agentSession: { byte: 5, name: "agent session" },
+  trustedDevice: { byte: 6, name: "trusted device" },
+} as const;
+export type HybridPurpose = keyof typeof HYBRID_PURPOSES;
+
+/** An account's or organization's hybrid key pair: its 32-byte seed, and its 1,668-byte public key. */
+export type HybridKeyPair = { seed: Buffer; publicKey: Buffer };
+
+const sha256 = (data: Buffer) => createHash("sha256").update(data).digest();
+
+/** The hybrid key pair a seed makes (a new random seed if none is given). */
+export function hybridKeyPair(seed: Buffer = randomBytes(32)): HybridKeyPair {
+  const { publicKey } = ml_kem1024_p384.keygen(Uint8Array.from(seed));
+  return {
+    seed: Buffer.from(seed),
+    publicKey: Buffer.concat([HYBRID_KEY_HEAD, Buffer.from(publicKey)]),
+  };
+}
+
+/** Its private form: format 1, the KEM id, the seed (35 bytes), as a type 2 string under `key`. */
+export function sealedHybridPrivateForm(key: SymmetricKey, pair: HybridKeyPair): string {
+  return encrypt(key, Buffer.concat([HYBRID_KEY_HEAD, pair.seed]));
+}
+
+/** The pair a sealed private form holds. */
+export function openHybridPrivateForm(key: SymmetricKey, sealed: string): HybridKeyPair {
+  const form = decrypt(key, sealed);
+  expect(form.length, "a hybrid private form is 35 bytes").toBe(35);
+  expect(form.subarray(0, 3).equals(HYBRID_KEY_HEAD), "format 1, MLKEM1024-P384").toBe(true);
+  return hybridKeyPair(form.subarray(3));
+}
+
+// HPKE's key schedule (RFC 9180, base mode) with HKDF-SHA384, for this suite.
+const HPKE_SUITE_ID = Buffer.concat([Buffer.from("HPKE"), HYBRID_SUITE.subarray(1)]);
+const hmac384 = (key: Buffer, data: Buffer) => createHmac("sha384", key).update(data).digest();
+const labeledExtract = (salt: Buffer, label: string, ikm: Buffer) =>
+  hmac384(salt.length ? salt : Buffer.alloc(48), Buffer.concat([Buffer.from("HPKE-v1"), HPKE_SUITE_ID, Buffer.from(label), ikm]));
+function labeledExpand(prk: Buffer, label: string, info: Buffer, length: number): Buffer {
+  const labeled = Buffer.concat([Buffer.from([length >> 8, length & 0xff]), Buffer.from("HPKE-v1"), HPKE_SUITE_ID, Buffer.from(label), info]);
+  // One HMAC-SHA384 block is enough for the 32-byte key and the 12-byte nonce.
+  return hmac384(prk, Buffer.concat([labeled, Buffer.from([1])])).subarray(0, length);
+}
+function hpkeKeySchedule(sharedSecret: Buffer, info: Buffer) {
+  const context = Buffer.concat([
+    Buffer.from([0]),
+    labeledExtract(Buffer.alloc(0), "psk_id_hash", Buffer.alloc(0)),
+    labeledExtract(Buffer.alloc(0), "info_hash", info),
+  ]);
+  const secret = labeledExtract(sharedSecret, "secret", Buffer.alloc(0));
+  return { key: labeledExpand(secret, "key", context, 32), nonce: labeledExpand(secret, "base_nonce", context, 12) };
+}
+
+const hybridInfo = (purpose: HybridPurpose) =>
+  Buffer.concat([Buffer.from("passbundle wrap v1"), Buffer.from([0]), Buffer.from(HYBRID_PURPOSES[purpose].name)]);
+const hybridAad = (header: Buffer, context: string[]) =>
+  Buffer.concat([header, Buffer.from([0]), Buffer.from(context.join("\u0000"), "utf8")]);
+const hybridHeader = (purpose: HybridPurpose, recipient: Buffer) =>
+  Buffer.concat([HYBRID_SUITE, Buffer.from([HYBRID_PURPOSES[purpose].byte]), sha256(recipient)]);
+
+/**
+ * Wraps a 64-byte key to a hybrid public key (1,668 bytes) for one purpose
+ * and the context of where it will be found: `pq1.` and the base64 of 1,785
+ * bytes, as our apps make it.
+ */
+export function wrapHybrid(recipient: Buffer, purpose: HybridPurpose, context: string[], key: Buffer): string {
+  expect(recipient.length, "a hybrid public key is 1,668 bytes").toBe(1668);
+  expect(key.length, "a wrap holds a 64-byte key").toBe(64);
+  const { sharedSecret, cipherText } = ml_kem1024_p384.encapsulate(Uint8Array.from(recipient.subarray(3)));
+  const header = hybridHeader(purpose, recipient);
+  const schedule = hpkeKeySchedule(Buffer.from(sharedSecret), hybridInfo(purpose));
+  const cipher = createCipheriv("aes-256-gcm", schedule.key, schedule.nonce);
+  cipher.setAAD(hybridAad(header, context));
+  const sealed = Buffer.concat([cipher.update(key), cipher.final(), cipher.getAuthTag()]);
+  return `pq1.${Buffer.concat([header, Buffer.from(cipherText), sealed]).toString("base64")}`;
+}
+
+/** Opens a wrap with the reader's own pair, as our apps open one; the test fails if it doesn't open. */
+export function openHybrid(reader: HybridKeyPair, wrap: string, purpose: HybridPurpose, context: string[]): Buffer {
+  expect(wrap.startsWith("pq1."), "a wrap starts with pq1.").toBe(true);
+  const raw = Buffer.from(wrap.slice(4), "base64");
+  expect(raw.length, "a wrap is 1,785 bytes").toBe(1785);
+  expect(raw.subarray(0, 7).equals(HYBRID_SUITE), "format 1, MLKEM1024-P384, HKDF-SHA384, AES-256-GCM").toBe(true);
+  expect(raw[7], "the wrap's purpose").toBe(HYBRID_PURPOSES[purpose].byte);
+  expect(raw.subarray(8, 40).equals(sha256(reader.publicKey)), "the wrap names the reader's key").toBe(true);
+  const sharedSecret = ml_kem1024_p384.decapsulate(Uint8Array.from(raw.subarray(40, 1705)), Uint8Array.from(reader.seed));
+  const schedule = hpkeKeySchedule(Buffer.from(sharedSecret), hybridInfo(purpose));
+  const decipher = createDecipheriv("aes-256-gcm", schedule.key, schedule.nonce);
+  decipher.setAAD(hybridAad(raw.subarray(0, 40), context));
+  decipher.setAuthTag(raw.subarray(1769));
+  return Buffer.concat([decipher.update(raw.subarray(1705, 1769)), decipher.final()]);
+}
+
+/** An organization's key wrapped to a member, as an owner's or admin's app confirms them. */
+export function wrapOrganizationKey(
+  member: { userId: string; kem: HybridKeyPair },
+  organizationId: string,
+  key: SymmetricKey,
+): string {
+  return wrapHybrid(member.kem.publicKey, "organizationKey", [organizationId, member.userId], key);
+}
+
+/** The organization key a member's own wrap holds, as their apps open it. */
+export function openOrganizationKey(
+  member: { userId: string; kem: HybridKeyPair },
+  organizationId: string,
+  wrap: string,
+): SymmetricKey {
+  return openHybrid(member.kem, wrap, "organizationKey", [organizationId, member.userId]);
+}
+
+/**
+ * A stand-in hybrid public key, base64, for API tests: a real key, from a
+ * random seed, so an app could still wrap to it.
+ */
+export function standInHybridPublicKey(): string {
+  return hybridKeyPair().publicKey.toString("base64");
+}
+
+/**
+ * A stand-in for a hybrid key's private form, in the form the server checks
+ * (a type 2 string: a 16-byte IV, a 48-byte ciphertext, a 32-byte MAC), which
+ * nothing opens.
+ */
+export function standInHybridPrivateForm(): string {
+  return `2.${randomBytes(16).toString("base64")}|${randomBytes(48).toString("base64")}|${randomBytes(32).toString("base64")}`;
+}
+
+/**
+ * The one stand-in for a wrapped key in API tests: `pq1.` and 1,785 bytes in
+ * the form the server checks, the header naming `recipient` (a hybrid public
+ * key, base64 or bytes) and the purpose, and random bytes where HPKE's `enc`
+ * and ciphertext go. The server can't tell it from a real one; nothing opens it.
+ */
+export function standInHybridWrap(recipient: string | Buffer, purpose: HybridPurpose = "organizationKey"): string {
+  const key = typeof recipient === "string" ? Buffer.from(recipient, "base64") : recipient;
+  expect(key.length, "a hybrid public key is 1,668 bytes").toBe(1668);
+  return `pq1.${Buffer.concat([hybridHeader(purpose, key), randomBytes(1745)]).toString("base64")}`;
+}
+
+/** A new organization's id, made by the app that makes it (DESIGN.md, "Formats"): a random lowercase v4 UUID. */
+export function newOrganizationId(): string {
+  return randomUUID();
 }
 
 /** HKDF-Expand (RFC 5869) for one 32-byte block, as upstream stretches a master key. */
@@ -113,7 +277,10 @@ export type RealAccount = {
   passwordHash: string;
   token: string;
   userId: string;
+  /** Its RSA public key (SPKI, DER), which upstream's SDK still needs; nothing is wrapped to it. */
   publicKey: Buffer;
+  /** Its hybrid key pair, which organization keys are wrapped to. */
+  kem: HybridKeyPair;
   /** The account's own key, for items in its Personal folders. */
   userKey: SymmetricKey;
 };
@@ -128,6 +295,7 @@ export async function realAccount(
   const { passwordHash, stretched } = masterKeys(email, password);
   const userKey = randomBytes(64);
   const { publicKey, privateKey } = rsaKeyPair();
+  const kem = hybridKeyPair();
 
   const verify = await request.post(
     "/identity/accounts/register/send-verification-email",
@@ -148,6 +316,8 @@ export async function realAccount(
         publicKey: publicKey.toString("base64"),
         encryptedPrivateKey: encrypt(userKey, privateKey),
       },
+      keykeeperKemPublicKey: kem.publicKey.toString("base64"),
+      keykeeperKemPrivateKey: sealedHybridPrivateForm(userKey, kem),
       kdf: 0,
       kdfIterations: KDF_ITERATIONS,
     },
@@ -177,15 +347,46 @@ export async function realAccount(
     token,
     userId: (await profile.json()).id,
     publicKey,
+    kem,
     userKey,
   };
 }
 
-export type RealOrganization = { id: string; key: SymmetricKey };
+export type RealOrganization = { id: string; key: SymmetricKey; kem: HybridKeyPair };
 
 const auth = (account: { token: string }) => ({
   Authorization: `Bearer ${account.token}`,
 });
+
+/**
+ * What making an organization sends besides its name and folders, made as
+ * the browser makes it (DESIGN.md, "Formats"): its id, its key wrapped to
+ * the owner's hybrid key for that id, its RSA pair (upstream's SDK needs
+ * one), and its hybrid pair, the private halves under its key. The same for
+ * all three ways to make one (upstream's, a company's own, an MSP's client).
+ */
+export function newOrganizationKeys(owner: { userId: string; kem: HybridKeyPair }) {
+  const id = newOrganizationId();
+  const key = randomBytes(64);
+  const { publicKey, privateKey } = rsaKeyPair();
+  const kem = hybridKeyPair();
+  return {
+    id,
+    key,
+    kem,
+    rsa: { publicKey, privateKey },
+    body: {
+      keykeeperId: id,
+      key: wrapOrganizationKey(owner, id, key),
+      keys: {
+        publicKey: publicKey.toString("base64"),
+        encryptedPrivateKey: encrypt(key, privateKey),
+      },
+      keykeeperKemPublicKey: kem.publicKey.toString("base64"),
+      keykeeperKemPrivateKey: sealedHybridPrivateForm(key, kem),
+    },
+  };
+}
 
 /** A new organization with a real key, owned by this account. */
 export async function realOrganization(
@@ -193,24 +394,21 @@ export async function realOrganization(
   owner: RealAccount,
   name: string,
 ): Promise<RealOrganization> {
-  const key = randomBytes(64);
-  const { publicKey, privateKey } = rsaKeyPair();
+  const made = newOrganizationKeys(owner);
   const created = await request.post("/api/organizations", {
     headers: auth(owner),
     data: {
       name,
       billingEmail: owner.email,
-      collectionName: encrypt(key, "Default collection"),
-      key: encryptTo(owner.publicKey, key),
-      keys: {
-        publicKey: publicKey.toString("base64"),
-        encryptedPrivateKey: encrypt(key, privateKey),
-      },
+      collectionName: encrypt(made.key, "Default collection"),
+      ...made.body,
       planType: 0,
     },
   });
   expect(created.status(), await created.text()).toBe(200);
-  return { id: (await created.json()).id, key };
+  const id = (await created.json()).id;
+  expect(id, "the server keeps the id the browser made").toBe(made.id);
+  return { id, key: made.key, kem: made.kem };
 }
 
 /** A shared folder (collection) of the organization, with an encrypted name. */
@@ -235,7 +433,7 @@ export async function realCollection(
  * Adds an account to the organization as a regular member with these
  * folders (upstream's grant fields, and a folder's grid in `keykeeper` when
  * it isn't a preset), confirmed with the organization's key wrapped to the
- * member's own public key, as an owner's app confirms them. `role` makes it
+ * member's hybrid public key, as an owner's app confirms them. `role` makes it
  * another role instead, such as a custom role (type 4) with its permissions.
  */
 export async function realMember(
@@ -278,7 +476,7 @@ export async function realMember(
     `/api/organizations/${org.id}/users/${membership.id}/confirm`,
     {
       headers: auth(owner),
-      data: { key: encryptTo(member.publicKey, org.key) },
+      data: { key: wrapOrganizationKey(member, org.id, org.key) },
     },
   );
   expect(confirmed.status(), await confirmed.text()).toBe(200);

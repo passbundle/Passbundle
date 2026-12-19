@@ -18,7 +18,7 @@ import { linkFromSession, settings, ssoOrg, ssoSignIn } from "../support/entra";
 
 import { type MatrixRow, permissionMatrix } from "./matrix";
 import { type Cert, httpsReceiver, throwawayCert, waitFor } from "./siem";
-import { type Account, Api, type Result, encString, nextTotp, publicKey, totp, withMasterPassword } from "./support";
+import { type Account, Api, type Result, encString, nextTotp, totp, withMasterPassword } from "./support";
 
 // The master password these changes need is checked the way a sign-in is
 // (600,000 rounds of PBKDF2 on the server, slow in its debug build), so tests
@@ -84,8 +84,7 @@ async function businessOrg(api: Api, owner: Account, name: string) {
     collectionName: encString(`everyone-${name}`),
     adminsCollectionName: encString(`admins-${name}`),
     preset: "business",
-    key: encString(`org-key-for-${owner.email}`),
-    keys: { publicKey: publicKey(`org-${name}`), encryptedPrivateKey: encString(`org-private-${name}`) },
+    ...(await api.orgCreation(owner, name)),
   });
   expect(created.status, JSON.stringify(created.body)).toBe(200);
   return created.body.id as string;
@@ -873,9 +872,9 @@ test("on a server without email, an invitation signs nobody out: a role counts o
   });
   expect(await works(api, person.token)).toBe(true);
   expectSignedIn(await api.signIn(person.email, person.password));
-  const confirm = () =>
+  const confirm = async () =>
     api.call(owner, "POST", `/api/organizations/${orgId}/users/${personId}/confirm`, {
-      key: encString(`org-key-for-${person.email}`),
+      key: await api.orgKeyFor(owner, person),
     });
   const early = await confirm();
   expect(early.status).toBe(400);

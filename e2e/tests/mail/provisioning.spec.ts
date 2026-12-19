@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
 
-import { Api, encString, expiringSeal, withMasterPassword } from "../api/support";
+import { Api, encString, expiringSeal, joinProof, withMasterPassword } from "../api/support";
 
 import { inviteParams, verifyEmail, waitForMessage } from "./mailbox";
 
@@ -80,7 +80,7 @@ test("the install command's email domains apply to the directory's invitations",
   const join = (who: import("../api/support").Account) =>
     api.call(who, "POST", "/api/keykeeper/enrollment/join", {
       token: command,
-      proof: Buffer.alloc(32, 9).toString("base64"),
+      proof: joinProof(9),
       resetPasswordKey: encString(`recovery-${who.email}`),
     });
 
@@ -107,7 +107,7 @@ test("the install command's email domains apply to the directory's invitations",
   expect(pending.body.data.find((p: { email: string }) => p.email === insider.email)).toMatchObject({
     memberId: insiderId,
     autoConfirm: true,
-    joinProof: Buffer.alloc(32, 9).toString("base64"),
+    joinProof: joinProof(9),
   });
 
   // Once an admin lets the outsider in (sealing their invitation), they're an

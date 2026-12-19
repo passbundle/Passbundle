@@ -25,10 +25,9 @@ import {
   stopTenantsServer,
   type TenantsServer,
   tenantsServer,
-  unseal,
   writeState,
 } from "../support/test-tenants";
-import { masterKeys } from "../support/vault-crypto";
+import { masterKeys, openHybridPrivateForm, openOrganizationKey } from "../support/vault-crypto";
 
 test.describe.configure({ mode: "serial" });
 // The PostgreSQL job runs the API tests again; this one starts a SQLite
@@ -61,11 +60,15 @@ async function vaultOf(state: State, key: string) {
   const sync = await answer.json();
   const { stretched } = masterKeys(who.email, who.password);
   const userKey = open(stretched, sync.profile.key);
-  const privateKey = open(userKey, sync.profile.privateKey);
+  // Organization keys are wrapped to the account's hybrid key (`pq1.`), whose
+  // private form its user key opens (DESIGN.md, "Quantum-safe encryption").
+  const kem = openHybridPrivateForm(userKey, sync.profile.keykeeperKemPrivateKey);
+  expect(kem.publicKey.toString("base64")).toBe(sync.profile.keykeeperKemPublicKey);
   const orgKeys = new Map<string, Buffer>();
   for (const o of sync.profile.organizations) {
     if (o.key && o.status === 2) {
-      orgKeys.set(o.id, unseal(privateKey, o.key));
+      expect(o.key, `${o.name}'s key`).toMatch(/^pq1\./);
+      orgKeys.set(o.id, openOrganizationKey({ userId: sync.profile.id, kem }, o.id, o.key));
     }
   }
   const keyOf = (c: { organizationId: string | null }) => (c.organizationId ? orgKeys.get(c.organizationId)! : userKey);

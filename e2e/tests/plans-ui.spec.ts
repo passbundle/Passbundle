@@ -5,6 +5,8 @@
 // - Legacy contacts and the weak, reused and exposed password reports are
 //   free. The data breach report is Premium, and says so in the server's own
 //   sentence, with a link to the Pricing page on the website.
+// - Signing in with a YubiKey or a person's own Duo, and Archive, are free
+//   too (decision 1): no Premium badge, nothing turned off, no prompt.
 // - The attachments window opens for any item that has files, on any plan, so
 //   a file can be downloaded and removed. Adding one is off without Premium,
 //   with the plain sentence in place of the file picker.
@@ -22,7 +24,7 @@ import { type Browser, type BrowserContext, expect, type Page, test } from "@pla
 import { brand, plansUiOffServerPort, plansUiServerPort } from "../paths.mjs";
 
 import { attachFile, openAttachments, type PlansServer, saveLogin, startPlansServer } from "./support/plans";
-import { menu, reloadVault, signUp, webUserFor, type WebUser } from "./support/web";
+import { menu, menuEntry, pick, reloadVault, signUp, webUserFor, type WebUser } from "./support/web";
 
 test.describe.configure({ mode: "serial" });
 
@@ -88,8 +90,7 @@ test.describe("where plans are enforced", () => {
     await page.goto("/#/settings/emergency-access");
     const add = page.getByTestId("keykeeper-add-legacy-contact");
     await expect(add).toBeEnabled();
-    // No Premium badge beside the heading. (The menu's, beside Archive, is
-    // Archive's, which stays with Premium.)
+    // No Premium badge beside the heading.
     await expect(page.locator("bit-container app-premium-badge")).toHaveCount(0);
 
     await add.click();
@@ -136,6 +137,40 @@ test.describe("where plans are enforced", () => {
     await page.goto("/#/reports/weak-passwords-report");
     await page.waitForURL(/#\/reports\/weak-passwords-report/);
     await expect(planNotice(page)).toHaveCount(0);
+
+    await context.close();
+  });
+
+  test("a Free account sets up a YubiKey or Duo, and archives an item, with no Premium badge", async ({ browser }, testInfo) => {
+    test.setTimeout(90_000);
+    const { page, context } = await person(browser, enforced, "plans-free-archive", testInfo.repeatEachIndex);
+
+    // Two-step login: a YubiKey's codes and the person's own Duo open like every other way.
+    await page.goto("/#/settings/security/two-factor");
+    for (const name of ["Yubico OTP security key", "Duo"]) {
+      const method = page.locator("bit-item").filter({ has: page.getByText(name, { exact: true }) });
+      await expect(method.getByRole("button", { name: "Manage" })).toBeEnabled();
+      await expect(method.locator("app-premium-badge")).toHaveCount(0);
+    }
+    await expect(page.locator("bit-item app-premium-badge")).toHaveCount(0);
+
+    // Archive: no badge in the menu, and an item goes there.
+    await page.goto("/#/vault");
+    await saveLogin(page, "Old router");
+    await expect(menuEntry(page, "Archive")).toBeVisible();
+    await expect(menuEntry(page, "Archive").locator("app-premium-badge")).toHaveCount(0);
+    const row = page.getByRole("row").filter({ hasText: "Old router" });
+    await row.getByRole("button", { name: /options/i }).click();
+    await page.getByRole("menuitem", { name: "Archive" }).click();
+    const archiving = page.getByRole("dialog", { name: "Archive item" });
+    await archiving.getByRole("button", { name: "Archive" }).click();
+    await expect(archiving).toBeHidden();
+    await expect(page.getByRole("row").filter({ hasText: "Old router" })).toHaveCount(0);
+    await pick(page, "Archive");
+    await expect(page.getByRole("row").filter({ hasText: "Old router" })).toBeVisible();
+    // Nothing asked for Premium on the way.
+    await expect(planNotice(page)).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: /Premium/ })).toHaveCount(0);
 
     await context.close();
   });

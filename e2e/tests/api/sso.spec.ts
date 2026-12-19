@@ -28,7 +28,16 @@ import {
   verifyDomain,
 } from "../support/entra";
 
-import { Api, encString, nextTotp, publicKey, serverDatabase, withMasterPassword, type Account } from "./support";
+import {
+  Api,
+  encString,
+  nextTotp,
+  publicKey,
+  serverDatabase,
+  standInKemKeys,
+  withMasterPassword,
+  type Account,
+} from "./support";
 
 // The master password these changes need is checked the way a sign-in is
 // (600,000 rounds of PBKDF2 on the server, slow in its debug build), so tests
@@ -1253,6 +1262,7 @@ test("someone invited without an account signs in with single sign-on, then sets
     masterPasswordHint: null,
     orgIdentifier: identifier,
     keys: { publicKey: publicKey(email), encryptedPrivateKey: encString(`private-key-${email}`) },
+    ...standInKemKeys(),
     kdf: 0,
     kdfIterations: 600000,
   });
@@ -1260,4 +1270,107 @@ test("someone invited without an account signs in with single sign-on, then sets
   const member = (await api.members(owner, orgId)).find((m) => m.email === email)!;
   expect(member.status).toBeGreaterThanOrEqual(1);
   expect(member.status).toBeLessThanOrEqual(CONFIRMED);
+});
+
+// Upstream's edcbb6a2 (December 9, 2026), and ours with it: sign-up never
+// sets a master password on an account single sign-on linked before it had
+// one (DESIGN.md, "Keeping up with upstream"). This server sends no email,
+// so the sign-up form's first step answers anyone with its token.
+test("sign-up can't set a master password on an invitation single sign-on linked, and a plain invitation still signs up", async ({
+  request,
+}) => {
+  const api = new Api(request);
+  const { owner, orgId, tenant, identifier, domain } = await ssoOrg(api, "signup");
+  const invite = async (email: string) => {
+    const invited = await api.call(owner, "POST", `/api/organizations/${orgId}/users/invite`, {
+      emails: [email],
+      type: 2,
+      collections: [],
+      groups: [],
+      permissions: {},
+    });
+    expect(invited.status, JSON.stringify(invited.body)).toBe(200);
+  };
+  // Sign-up as someone else would try it: the form's two steps, with a
+  // master password and keys of their own.
+  const signUp = async (email: string) => {
+    const verify = await request.post("/identity/accounts/register/send-verification-email", {
+      data: { email, name: "Someone else", receiveMarketingEmails: false },
+      headers: { Accept: "application/json" },
+    });
+    expect(verify.status(), await verify.text()).toBe(200);
+    const finish = await request.post("/identity/accounts/register/finish", {
+      data: {
+        email,
+        emailVerificationToken: await verify.json(),
+        masterPasswordHash: Buffer.from(`someone-else-${email}`).toString("base64"),
+        masterPasswordHint: null,
+        userSymmetricKey: encString(`someone-else-user-key-${email}`),
+        userAsymmetricKeys: {
+          publicKey: publicKey(`someone-else-${email}`),
+          encryptedPrivateKey: encString(`someone-else-private-key-${email}`),
+        },
+        kdf: 0,
+        kdfIterations: 600000,
+      },
+    });
+    const text = await finish.text();
+    return { status: finish.status(), body: text ? JSON.parse(text) : null };
+  };
+
+  // Invited, then signed in with single sign-on once, which linked the
+  // invitation, and left before setting a master password.
+  const email = `gus-${randomUUID().slice(0, 8)}@${domain}`;
+  await invite(email);
+  const person = await tenant.person(email);
+  await tenant.next(person);
+  const first = await ssoSignIn(request, origin, identifier);
+  expect(first.token?.status, JSON.stringify(first.token?.body)).toBe(200);
+  expect(first.token!.body.UserDecryptionOptions.HasMasterPassword).toBe(false);
+
+  // Sign-up with that email is refused, as for an account with a master password.
+  const refused = await signUp(email);
+  expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+  expect(message(refused.body)).toMatch(/Registration not allowed or user already exists/);
+  // Nor can the password it asked for sign in.
+  const theirs = await request.post("/identity/connect/token", {
+    form: {
+      grant_type: "password",
+      username: email,
+      password: Buffer.from(`someone-else-${email}`).toString("base64"),
+      scope: "api offline_access",
+      client_id: "web",
+      deviceType: "10",
+      deviceIdentifier: randomUUID(),
+      deviceName: "api-test",
+    },
+  });
+  expect(theirs.status()).toBe(400);
+
+  // It changed nothing: the person's next single sign-on still asks for a
+  // master password, which they set, and so join.
+  await tenant.next(person);
+  const again = await ssoSignIn(request, origin, identifier);
+  expect(again.token?.status, JSON.stringify(again.token?.body)).toBe(200);
+  expect(again.token!.body.UserDecryptionOptions.HasMasterPassword).toBe(false);
+  const set = await api.call({ token: again.token!.body.access_token }, "POST", "/api/accounts/set-password", {
+    masterPasswordHash: Buffer.from(`hash-${email}`).toString("base64"),
+    key: encString(`user-key-${email}`),
+    masterPasswordHint: null,
+    orgIdentifier: identifier,
+    keys: { publicKey: publicKey(email), encryptedPrivateKey: encString(`private-key-${email}`) },
+    kdf: 0,
+    kdfIterations: 600000,
+  });
+  expect(set.status, JSON.stringify(set.body)).toBe(200);
+  const joined = (await api.members(owner, orgId)).find((m) => m.email === email)!;
+  expect(joined.status).toBeGreaterThanOrEqual(1);
+
+  // An invitation single sign-on never linked still signs up, and joins.
+  const plain = `hal-${randomUUID().slice(0, 8)}@${domain}`;
+  await invite(plain);
+  const account = await api.account("signup-plain", plain);
+  expect(account.userId).toBeTruthy();
+  const plainMember = (await api.members(owner, orgId)).find((m) => m.email === plain)!;
+  expect(plainMember.status).toBeGreaterThanOrEqual(1);
 });
