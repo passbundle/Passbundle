@@ -1693,7 +1693,7 @@ The desktop app brings in the passwords saved in the browsers on the person's co
 
 **Where it runs, and why not in the agent.** In the desktop app, through the core, not in the tray agent's process. The app is where the person is signed in and unlocked, so a login read from a browser goes straight from the browser's files to the core, which encrypts it, with nothing on a socket in between. The agent has no keys, and any program running as the person can connect to its socket and say it's the app (see "Biometric unlock"): a "read the browser's passwords" command there would hand them to any such program, past the prompts the OS puts in front of the browser's key (macOS's keychain asks about the program that asks). The agent's tray opens the app, which is where the import is. Linux has no agent yet, and gets the import all the same.
 
-**When it's offered.** After unlocking, on a computer, once per account on that computer, and only when there's a browser profile to import from; "Not now" reads nothing. After that it's in the app's menu, under the tools: Import from browsers. Phones don't have it (their passwords are the phone's own, and Android's and Apple's own exchange is the way there: "Importing from other password managers").
+**When it's offered.** After unlocking, on a computer, once per account on that computer, and only when there's a browser profile to import from; "Not now" reads nothing. After that it's in the app's menu, under the tools: Import from browsers. Phones don't have it (their passwords are the phone's own, and on an iPhone the Passwords app hands them straight over: "Straight from another app on the phone").
 
 **The screen.** Every profile here, grouped by browser: its name, the account it's signed in to (or "Not signed in"), whether it's the browser's default, the domain that manages it where Chrome says, and why it's chosen ("your PassBundle email", "your organization's domain", "the default profile") or not ("Another account, so it's not chosen"). Chosen by "Which browser profiles", changeable by the person. Under the list: after importing, PassBundle turns off password saving in the profiles it imported from, and what they saved stays. Safari on a Mac is listed with its own Export. An organization that keeps items out of Personal (upstream's personal ownership policy, for someone it binds) is said first, with what to do, and Import isn't offered: the server would refuse it.
 
@@ -1942,7 +1942,8 @@ Several items can be selected and changed together in the web vault, an organiza
 Upstream gives us about 70 importers. They include 1Password, LastPass (with direct import), Dashlane, Keeper, Proton Pass, Enpass, KeePass, and the browsers. Our job is making them painless.
 
 - **Right after signing up (built):** before a new account's vault opens, the web vault offers to bring passwords over from where they are now, as big tiles: the browser and Apple Passwords (the guided browser import; on a computer that isn't a Mac, Apple Passwords gives the steps on the Mac and takes the file here), 1Password, Bitwarden, LastPass, and anything else upstream reads. Each password manager gets the steps for its export, and the importer already set to it (1Password's recommends 1PUX, with the steps for a CSV a link away, read by our own "1Password 8 (csv)" importer); after importing, a reminder to delete the export. "Skip for now" is always there. It's offered once, in the tab that signed up, and not on a phone's browser, once the vault has items, or where an organization's policy keeps items out of Personal (an invited member's, say), where the import would put them (`apps/web/src/app/keykeeper/import/setup-import.component.ts` and its route guard). Tests: unit tests for when it's offered; tier 1 checks the offer and Skip at sign-up, and imports a Bitwarden export through it.
-- **Apple Passwords:** now, from a Mac, the Passwords app's CSV export, through the guided import (the Safari guide) and the first-run import step; an iPhone-only person needs a Mac to export today. Later, with iOS and macOS 26, Apple's credential exchange (the FIDO Alliance's Credential Exchange format): Passwords hands logins and passkeys straight to another app on the device, with no file. Our iPhone app, an AutoFill provider already, takes it in, encrypts on the device, and saves to the vault; the Mac app the same way. It needs the iPhone app installed, so it waits on the Apple Developer account. Android's Credential Manager is adding the same exchange; the Android app takes it when it's there.
+- **Apple Passwords:** on an iPhone or iPad with iOS 26 or later, straight from the Passwords app to ours, logins and passkeys, with no file ("Straight from another app on the phone", below). From a Mac, the Passwords app's CSV export, through the guided import (the Safari guide) and the first-run import step. The Mac app could take the same hand-off on macOS 26; not built.
+- **Google Password Manager:** its CSV export, as Chrome's, on every device. Its own hand-off on Android isn't built: Google's library for it puts every password in a plain file on the way ("Straight from another app on the phone", "Android").
 - **Detect and guide:** the desktop agent detects installed password managers and walks the user through that product's export with exact steps. Then it imports and securely deletes the export file.
 - **Direct import** where the source allows it, as upstream already does for LastPass.
 - **Business (built, November 2026):** an admin imports a team's shared items into an organization and says where each of the file's folders goes before anything is saved. Each member's private items go through the same guided import during their onboarding. An MSP's Passportal or IT Glue export goes in one client at a time ("Passportal and IT Glue" below).
@@ -1961,6 +1962,82 @@ Upstream gives us about 70 importers. They include 1Password, LastPass (with dir
   - **Which client:** an MSP's export holds every client, and each client is its own organization. When the file names more than one and the import goes into an organization, the import page asks which client goes in, with how many passwords each has (and the rows with no client, if any), or "All of them", each client as its own shared folder (`libs/importer/src/components/keykeeper/msp-customer-dialog.component.ts`). Then, as for any import into an organization, where each folder goes ("Business" above). The summary counts the other clients' passwords it left out. Into Personal, every client comes in, each a folder.
   - **Tests:** unit tests on hand-written files for each oddity (quoted commas and line breaks, an empty password, an unknown column, two clients, a client with no folder, a header only, the other vendor's file), the question and its dialog, and a planted `keykeeper.*` column; tier 1 imports a two-client Passportal file into an organization, picks one client, and reads its shared folders back with the organization's export (`e2e/tests/import-formats.spec.ts`).
 - **Tests (built):** upstream importer specs, plus one fake vault written out the way each app exports it: Chrome, Edge, Brave, Firefox, Apple Passwords, 1Password (1PUX and CSV), Bitwarden, LastPass, Dashlane, KeePass 2, and Proton Pass (`e2e/fixtures/imports/`, made by a seeded generator and committed, so they can be tried by hand). Tier 1 imports each file into a new account through the screen people use, reads the vault back with its own export, and compares it item by item with what should be there, including what each importer leaves out (listed in that folder's README). Bugs and gaps these found are fixed in our importers with unit tests: KeePass's TOTP fields and extra websites, 1Password 8's CSV, LastPass card brands, an identity for each person in Dashlane's personal info, and Proton Pass addresses, among others.
+
+### Straight from another app on the phone (Credential Exchange)
+
+December 18, 2026. The owner: "we need the password import to work from apple and google too." Phones' password managers hand items to each other in the FIDO Alliance's Credential Exchange Format (CXF 1.0, August 14, 2025, with the errata of March 9, 2026): one JSON document with accounts, items, and each item's credentials. The core reads it (`core/src/import/exchange.rs` in passbundle-apps), and everything after that is the file import's own path ("Archive, export, and import in the apps", "Import"): the summary before anything is saved, where it goes, an organization that keeps items out of Personal, and sending each item once.
+
+#### What comes in
+
+A CXF item holds any number of credentials. Ours holds one kind, so an item with a login and a card comes in as two of the same name. Its notes and custom fields go with the first of: login, card, SSH key, identity, Wi-Fi network, API key; alone, they're a secure note.
+
+| CXF | Ours |
+|---|---|
+| `basic-auth` | A login. A second one in the same item is a login of its own |
+| `passkey` | The login's passkey ("Passkeys", below). Our apps and the extension use a login's first passkey only, so each further one is a login of its own |
+| `totp` | The login's one-time code: the secret alone when it's the usual kind (SHA-1, 6 digits, 30 seconds) with no issuer or account name, else an `otpauth://totp/` address with all of them. A further one is a login of its own |
+| `generated-password` | The login's password when it has none, else a hidden field |
+| `credit-card` | A card; its PIN a hidden field, and the date it's valid from a field |
+| `address`, `person-name`, `identity-document`, `passport`, `drivers-license` | One identity, with a second of the same type an identity of its own. Passports and licenses are identities, as every import has them while the newer kinds are off. What an identity has no place for is a field, hidden when it's a number that identifies someone |
+| `ssh-key` | An SSH key: PKCS#8 to OpenSSH's own file, as from a `.1pux` (Ed25519 and RSA) |
+| `wifi` | The "Wi-Fi network" template, with its own fields' names |
+| `api-key` | The "API key" template |
+| `note` | The item's notes |
+| `custom-fields` | Fields: hidden for `concealed-string` and for a type we don't know, yes or no for `boolean`, text otherwise. A long one, or one on more than one line, is a line of the notes, as in every import |
+
+- **Every website** in the item's scope, and every Android app as `androidapp://<package>`. On something that isn't a login, each is a field, "Website".
+- **A subtitle** is a field, "Subtitle", unless it only repeats the name, the username, or the website.
+- **Folders:** the item's first collection, inside the collections it's in; with none, its first tag. With more than one account, each account's name is a folder around its own. The collections and tags that didn't become its folder are a line of its notes.
+- **Not kept, and said here rather than in the summary:** when an item was made and changed (the server sets its own), an Android app's certificate fingerprint (our apps check an app's certificate themselves when they fill), and the labels an app gave to fields that have their own place.
+- **Counted and named in the summary, never dropped without a word:** files; links between items; one-time codes of a kind we can't make (the format says to ignore an algorithm we don't know); SSH keys and passkeys of a kind we can't use; a credential of a type we don't know; items with nothing in them; who an item was shared with; what an app added in an extension of its own; and the secrets some passkeys hold beside their key (below).
+- **Duplicates:** an item is left out only when everything it would bring is in one the person has, or came earlier in the same hand-off: the same kind and name for a card, note, identity, or SSH key; for a login, the same username and a website in common, with the same password, code, passkey, notes, fields, and websites. A login that matches on website and username but has another password, or brings something the saved one lacks, comes in, in "Check these: from Passwords" (the sending app's own name). A login with no password comes in, unlike from a browser: passkeys have none. Items whose passwords the person can't see aren't compared, as in every import.
+- **Our reserved names** go through the same check as any other app's file: `keykeeper.*` comes in as "Imported keykeeper.*". The template marker on Wi-Fi networks and API keys is ours, put on by the core after that check.
+
+#### Limits
+
+Checked over the raw bytes, before any of it is parsed: 64 MB, 64 levels of nesting, and 5 million values. Then at most 100 accounts and 100,000 items. Over any of them, nothing comes in and the app says why. A document whose major version isn't 1 is refused; a newer minor version is read, as the format asks, and a new type of credential in it is counted as one we don't know.
+
+#### Passkeys
+
+A passkey signs in afterwards exactly as one PassBundle made. Nothing about how items are encrypted changes: the values below are the ones the vault has always kept (`docs/core.md`, "Passkeys"), each encrypted as a field of the login.
+
+| CXF | The vault |
+|---|---|
+| `key`: the private key as a PKCS#8 DER document, in base64url | `keyValue`: read as a P-256 key, then written again as PKCS#8 DER, always with its public half, in base64url without padding. The same 32-byte private key: a document that has its public half already comes out byte for byte the same, and one without gets it worked out |
+| `credentialId`: bytes, in base64url | `credentialId`: `b64.` and the same bytes in base64url without padding, the form the vault has for IDs that weren't made here |
+| `rpId` | `rpId`, as it is. One that isn't a host name is refused |
+| `userHandle`: bytes, in base64url | `userHandle`: the same bytes, in base64url without padding. One that's empty or missing isn't kept, and then `discoverable` is `false`: a site couldn't tell whose it is |
+| `username`, `userDisplayName` | `userName`, `userDisplayName` |
+| (none) | `keyType` `public-key`, `keyAlgorithm` `ECDSA`, `keyCurve` `P-256`, `discoverable` `true`, and `counter` `0`, which the format says never to raise; ours stays at 0 |
+
+- **Refused, and counted:** a key on another curve or of another algorithm, since the core signs with ES256 only; a key whose public half isn't its own; a document that isn't a private key; a credential ID that's empty or over 1,023 bytes. The rest of its login still comes in.
+- **The secrets beside a key** (`fido2Extensions`: `hmacCredentials` for WebAuthn's PRF, `credBlob`, `largeBlob`): the vault has no place for them. The passkey comes in and signs in, and the summary says that a site which uses such a secret to unlock data needs the app it came from kept. iOS 26.2's types don't carry them at all, so on an iPhone the app can't know or say.
+- **Base64** in any of these is read with or without padding, in either alphabet: Apple's own encoder writes some values one way and some the other.
+
+#### iPhone and iPad (iOS 26)
+
+- **Being offered:** the AutoFill extension's `ASCredentialProviderExtensionCapabilities` gets `SupportsCredentialExchange` and `SupportedCredentialExchangeVersions` (`1.0`), and the app's `NSUserActivityTypes` gets `ASCredentialExchangeActivity`, the value the constant of that name has. iOS before 26 ignores both.
+- **The hand-off:** the person starts it in Passwords ("Export Data to Another App"). iOS opens PassBundle with an activity that holds a token, and `ASCredentialImportManager.importCredentials(token:)` gives the items for it.
+- **Unlock first:** the token waits, in memory only, until an account is unlocked; a notice over the lock screen, the sign-in screen, and the first screen says why PassBundle opened (`app/lib/exchange.dart`). Only then is it used, so nothing decrypted is ever in memory while PassBundle is locked. It's used once: it's forgotten before the call, whatever comes of it. "Not now" forgets it. If iOS won't give the items for it any more, the app says to start again in Passwords.
+- **Where it goes** is the account shown. A vault that's only on this device can't import yet, and says so; the token waits for an account.
+- **What's in memory:** Apple's types are turned into JSON by their own encoder, handed to the core as bytes, and those bytes are overwritten. The core reads them in place, with no other copy of the document, and keeps secrets in types that wipe themselves. What can't be wiped is Apple's own values and what their encoder used, which are let go at once. Nothing goes through Dart but counts, the other app's name, and the names of the shared folders it may go in, and nothing is written to a file or a log. The app switcher's picture is covered already.
+- **Where people find it:** first in Import, with what to tap in Passwords, on an iPhone whose iOS can do it; and once after making an account there, with Not now.
+
+#### Android: not built
+
+Google's library (`androidx.credentials.providerevents` 1.0.0-beta01) doesn't fit two rules:
+
+- **It puts every password in a plain file.** `ImportCredentialsController` makes a file in the importing app's own cache (`import_export_temp/`), the other app writes the whole document to it, unencrypted, and the library reads it and deletes it. If the phone or the app dies in between, it stays until the next import. Our rule is that a hand-off is only ever in memory until it's encrypted. No option of the library's changes that.
+- **It isn't open source.** It needs `play-services-identity-credentials` (an alpha) and `play-services-base`, which are under Google's Android SDK license. The app is GPLv3 and has no Google Play services in it today.
+
+The owner decides what's next. Until then Android's way in is Google Password Manager's CSV export, through Import, as before.
+
+#### Tests
+
+- **Vectors:** `docs/vectors/credential-exchange-v1.json`, made by `make-credential-exchange-v1.mjs` with Node's crypto alone: passkeys as each side may write them, what the vault keeps for each, and a signature; keys that must be refused; and a document with an item of every type, in the standard's spelling and in Apple's, with the items it must come in as. The core's copy is the same file, which CI checks.
+- **The core** (`core/tests/exchange.rs`): the vectors, every count in the summary, every refusal and limit, duplicates and "Check these", reserved names, and a run through the stand-in server: saved encrypted, read back, and the passkey signing with the public key the site has.
+- **iPhone** (`app/ios/AutoFillTests/ExchangeTests.swift`, on a simulator): the hand-off with a made-up token and a made-up source, through Apple's own types and encoder into the real core: waiting while locked, used once, given up, and failing.
+- **Only a real run proves** that Passwords offers PassBundle, what its buttons say, and what it sends. Not done yet (December 18, 2026); the simulator may not offer it either, as it doesn't offer PassBundle for AutoFill without a signed build.
 
 ## Generator settings
 
