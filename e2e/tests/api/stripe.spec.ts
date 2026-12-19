@@ -184,6 +184,8 @@ function serverEnv(port: string, dataDir: string, setup: ServerSetup, adminToken
     KK_DATA_DIR: dataDir,
     // A SQLite file in either job: the tests read and change its rows (database).
     KK_SQLITE: "1",
+    // Deleting an account by its emailed link finishes in a scheduled job.
+    KK_RECOVERY_SCHEDULE: "* * * * * *",
     KK_ADMIN_TOKEN: adminToken,
     KK_SERVER_LOG: path.join(dataDir, "server.log"),
     KK_PLANS_ENFORCED: setup.enforced ? "1" : "",
@@ -803,6 +805,18 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
         token: params.get("token"),
       });
       expect(deleted.status, JSON.stringify(deleted.body)).toBe(200);
+      expect((await stripe.callsSince(before)).filter((c) => c.method === "DELETE")).toEqual([]);
+      expect((await api.call(person, "GET", "/api/accounts/profile")).status).toBe(200);
+      const db = await database(server!);
+      const ended = db.write(
+        `UPDATE keykeeper_recovery_requests SET ends_at = strftime('%Y-%m-%d %H:%M:%f', ends_at, '-7 days')
+          WHERE user_uuid = ? AND kind = 'delete' AND state = 'waiting'`,
+        person.userId,
+      );
+      expect(ended).toBe(1);
+      await expect
+        .poll(() => db.count("SELECT count(*) FROM users WHERE uuid = ?", person.userId), { timeout: 15_000 })
+        .toBe(0);
       await canceledAtOnce(before, subscription);
     }
 

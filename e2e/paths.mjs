@@ -157,6 +157,16 @@ export const serverSecretServerPort = process.env.KK_SERVER_SECRET_SERVER_PORT ?
 // start themselves to show the page can't turn anyone's two-step login off
 // (tests/api/two-step-recovery-code.spec.ts).
 export const twoStepAdminServerPort = process.env.KK_TWO_STEP_ADMIN_SERVER_PORT ?? "8225";
+// The servers the tests of getting back into an account start themselves
+// (tests/support/recovery-server.ts; DESIGN.md, "Getting back into a personal
+// account"), each with the job that finishes requests running every second:
+// for the recovery code, a lost second step, deleting by the emailed link, a
+// server that sends no email (with the admin page on), and Strict.
+export const recoveryCodeServerPort = process.env.KK_RECOVERY_CODE_SERVER_PORT ?? "8240";
+export const lostSecondStepServerPort = process.env.KK_LOST_SECOND_STEP_SERVER_PORT ?? "8241";
+export const deleteByEmailServerPort = process.env.KK_DELETE_BY_EMAIL_SERVER_PORT ?? "8242";
+export const noEmailRecoveryServerPort = process.env.KK_NO_EMAIL_RECOVERY_SERVER_PORT ?? "8243";
+export const strictServerPort = process.env.KK_STRICT_SERVER_PORT ?? "8244";
 // The site rules tests (tests/site-rules.spec.ts): a feed of their own, over
 // plain HTTP on 127.0.0.1, signed with the test vectors' key, and two servers
 // of their own that mirror it as an operator's feed (SITE_RULES_FEED): one
