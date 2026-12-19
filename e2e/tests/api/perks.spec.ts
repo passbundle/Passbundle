@@ -24,7 +24,7 @@ import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import { perksServerPort, perksStandinPagesPort, perksStandinPort } from "../../paths.mjs";
 
-import { type Account, Api, type Result, encString, publicKey } from "./support";
+import { type Account, Api, type Result, encString, publicKey, standInKemKeys } from "./support";
 
 const e2eDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -188,6 +188,7 @@ async function signUp(
   email = `${prefix.toLowerCase()}-${randomUUID().slice(0, 8)}@api.example.test`,
 ): Promise<{ account: Account; codeAnswer: any }> {
   const password = Buffer.from(`hash-${email}`).toString("base64");
+  const kemKeys = standInKemKeys();
   const verify = await request.post("/identity/accounts/register/send-verification-email", {
     data: { email, name: prefix, receiveMarketingEmails: false },
     headers: { Accept: "application/json" },
@@ -202,6 +203,7 @@ async function signUp(
         masterPasswordHint: null,
         userSymmetricKey: encString(`user-key-${email}`),
         userAsymmetricKeys: { publicKey: publicKey(email), encryptedPrivateKey: encString(`private-key-${email}`) },
+        ...kemKeys,
         kdf: 0,
         kdfIterations: 600000,
         ...(code === undefined ? {} : { keykeeperCode: code }),
@@ -212,7 +214,8 @@ async function signUp(
   const token = await api.logIn(email, password);
   const profile = await api.call({ token }, "GET", "/api/accounts/profile");
   expect(profile.status).toBe(200);
-  return { account: { email, password, token, userId: profile.body.id }, codeAnswer: finish.body.keykeeperCode };
+  const account = { email, password, token, userId: profile.body.id, kemPublicKey: kemKeys.keykeeperKemPublicKey };
+  return { account, codeAnswer: finish.body.keykeeperCode };
 }
 
 /** Checks a code as the sign-up form does, signed in as nobody. */
@@ -232,8 +235,7 @@ async function newOrganization(api: Api, owner: Account, name: string, preset: "
     name,
     collectionName: encString(`collection-${name}`),
     preset,
-    key: encString(`org-key-for-${owner.email}`),
-    keys: { publicKey: publicKey(`org-${name}`), encryptedPrivateKey: encString(`org-private-${name}`) },
+    ...(await api.orgCreation(owner, name)),
   });
   expect(created.status, JSON.stringify(created.body)).toBe(200);
   return created.body.id as string;
