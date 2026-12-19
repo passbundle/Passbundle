@@ -57,6 +57,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { FEED_LINK, blogPages, feed, readBlog } from "./blog.mjs";
 import { LOGO, SOCIAL, logo, socialCard } from "./card.mjs";
 import { ICONS } from "./icons.mjs";
 import { THEME_BUTTON, THEME_MENU_BUTTON, THEME_SCRIPT, themeable } from "./theme.mjs";
@@ -66,7 +67,11 @@ const pagesDir = path.join(here, "pages");
 const partsDir = path.join(here, "parts");
 const staticDir = path.join(here, "static");
 const artDir = path.join(here, "art");
-const dist = path.join(here, "dist");
+// --out <folder> builds into a new folder instead of dist: check.mjs builds
+// the site again that way, to see that nothing depends on the build's clock.
+const outAt = process.argv.indexOf("--out");
+const dist = outAt === -1 ? path.join(here, "dist") : path.resolve(process.argv[outAt + 1]);
+if (outAt !== -1 && fs.existsSync(dist)) throw new Error(`--out ${dist}: is there already, and the build would empty it`);
 const site = JSON.parse(fs.readFileSync(path.join(here, "site.json"), "utf8"));
 // Where the site lives: each page's canonical address, and the sitemap's.
 const ORIGIN = "https://passbundle.com";
@@ -297,7 +302,12 @@ const application = (description) => ({
   publisher: { "@id": `${ORIGIN}/#organization` },
 });
 
-function layout({ meta, body, file }, route) {
+// The blog (blog.mjs): its posts, and the drafts this build leaves out. While
+// no post is published, there's no /blog/, no feed, and no link to either.
+const blog = readBlog(path.join(here, "blog"), parse);
+const hasBlog = blog.posts.length > 0;
+
+function layout({ meta, body, file, head = "" }, route) {
   // route is null for the 404 page, which has no address of its own.
   const title = route === "/" || meta.title.includes("PassBundle") ? meta.title : `${meta.title} · PassBundle`;
   const kind = meta.layout === "wide" ? "wide" : "doc";
@@ -318,7 +328,12 @@ function layout({ meta, body, file }, route) {
   // has no address of its own either.
   if (meta.index && meta.index !== "no") throw new Error(`${file}: index can only be "no"`);
   const unlisted = meta.index === "no" || route === null ? `\n<meta name="robots" content="noindex">` : "";
-  const address = route === null ? "" : `\n<link rel="canonical" href="${ORIGIN}${route}">\n<meta property="og:url" content="${ORIGIN}${route}">`;
+  // After its own address, the blog's feed, and what a page brings for its
+  // head: a post's structured data.
+  const address =
+    (route === null ? "" : `\n<link rel="canonical" href="${ORIGIN}${route}">\n<meta property="og:url" content="${ORIGIN}${route}">`) +
+    (hasBlog ? FEED_LINK : "") +
+    head;
   const structured = route === "/" ? jsonLd(organization) + jsonLd(application(meta.description)) : "";
   return `<!doctype html>
 <html lang="en">
@@ -402,7 +417,7 @@ ${kind === "doc" ? `<div class="paper">\n${expand(body.trim(), file)}\n</div>` :
     </nav>
     <nav aria-label="Company">
       <h2>Company</h2>
-      <a href="/contact/">Contact</a>
+      <a href="/contact/">Contact</a>${hasBlog ? `\n      <a href="/blog/">Blog</a>` : ""}
       <a href="/partners/">Partners</a>
       <a href="/privacy/">Privacy</a>
       <a href="/terms/">Terms</a>
@@ -488,13 +503,26 @@ if (redirects.length > 0) {
   const note = "# Pages that are built only before the hosted server exists (build.mjs, \"only: invites\").";
   fs.appendFileSync(redirectsFile, `${note}\n${redirects.join("\n")}\n`);
 }
+// The blog: the list, its posts, and the feed. Their days go in the sitemap.
+const changed = new Map();
+const image = `${ORIGIN}/${SOCIAL.file}`;
+for (const post of blogPages(blog.posts, { escape, jsonLd, origin: ORIGIN, organization, image })) {
+  const out = path.join(dist, post.route, "index.html");
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, layout(post.page, post.route));
+  routes.push(post.route);
+  changed.set(post.route, post.changed);
+  pages++;
+}
+if (hasBlog) fs.writeFileSync(path.join(dist, "blog", "feed.xml"), feed(blog.posts, { expand, origin: ORIGIN }));
 // robots.txt lets crawlers in either way. While the site isn't indexed they
 // have to fetch a page to see its noindex header: turned away here, they'd
 // never see it, and a search engine could still list an address it found
 // linked somewhere else. Once the site is indexed, robots.txt also points at
 // sitemap.xml, which lists every page but the 404 and those with "index: no".
 if (site.indexed) {
-  const urls = routes.sort().map((route) => `  <url><loc>${ORIGIN}${route}</loc></url>`);
+  const lastmod = (route) => (changed.has(route) ? `<lastmod>${changed.get(route)}</lastmod>` : "");
+  const urls = routes.sort().map((route) => `  <url><loc>${ORIGIN}${route}</loc>${lastmod(route)}</url>`);
   fs.writeFileSync(
     path.join(dist, "sitemap.xml"),
     `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>\n`,
@@ -507,3 +535,4 @@ console.log(`built ${pages} pages into ${path.relative(process.cwd(), dist) || d
 if (placeholders.length > 0) {
   console.log(`screenshots not made yet, shown as placeholders (${placeholders.length}):\n  ${placeholders.join("\n  ")}`);
 }
+if (blog.drafts.length > 0) console.log(`blog drafts, not built (${blog.drafts.length}):\n  ${blog.drafts.join("\n  ")}`);
