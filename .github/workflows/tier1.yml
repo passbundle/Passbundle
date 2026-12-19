@@ -26,11 +26,10 @@ on:
         type: string
         default: keykeeper
       # The website's screenshots (site-shots.yml) need the builds, not the
-      # end-to-end runs, so they skip those.
+      # end-to-end runs, so they skip those. So do the server's and the
+      # clients' own runs of a change this repo's run tests whole (their
+      # keykeeper-ci.yml, "Where the long tests run").
       skip-tests:
-        # For a release's builds, and for the server's and the clients' own runs
-        # of a change this repo's run tests whole (their keykeeper-ci.yml,
-        # "Where the long tests run").
         type: boolean
         default: false
 
