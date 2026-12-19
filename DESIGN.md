@@ -2683,7 +2683,7 @@ Nothing in a file is trusted before step 8, and after it only as far as the pers
 
 - **Making a vault** ("Use PassBundle without an account"): before any field, three sentences say what this is:
   - "This vault is only on this device. PassBundle's servers never see it."
-  - "If you forget its master password, nobody can open it, including PassBundle. There's no reset and no hint."
+  - "If you forget its master password, nobody can open it, including PassBundle. There's no reset."
   - "If you lose this device or delete the app, a backup file is the only way to get it back. Make one, and keep it somewhere else."
 - **The password:** at least 12 characters and "strong" (4 of 4 by zxcvbn, as Health says it), typed twice. **Characters are Unicode code points in NFC,** so "é" is one however it was typed, an emoji of one code point is one, and a family emoji joined from seven is seven. Both checks are made in the core, on the normalized password, and the screen asks it. (For an account today, the screen counts what a person sees as characters and the core counts code points as typed.) The two entries are compared in NFC too. What was typed is checked for broken text, then unassigned characters, then length, then strength, and only the first problem is said. "Suggest one" comes first: six random words from the generator, at least 77 bits. Nothing is saved until a box is ticked: "I understand that nobody can reset this password."
 - **The sheet** (choice 5): a PDF that comes with the app, which the person saves or prints themselves. It has blank lines for where the backups are, what the vault is called, the master password, and the date, and says to keep it as they'd keep a passport. The app writes nothing on it, and nothing on it comes from the vault, so saving or printing it can't leak anything.
@@ -2708,7 +2708,7 @@ Nothing in a file is trusted before step 8, and after it only as far as the pers
 | Today | To whom | A local vault |
 |---|---|---|
 | Checking a server (`GET /api/config`), which the sign-in screen also does **as it opens** | the server | Nothing. The first screen sends nothing until someone picks Sign in or Create account (below). |
-| Making an account and signing in: prelogin, tokens, the known-device check, two-step login's emails, the password hint, single sign-on (with a listener on `127.0.0.1`), a device's approval, the new-device check and its email | the server | Nothing |
+| Making an account and signing in: prelogin, tokens, the known-device check, two-step login's emails, single sign-on (with a listener on `127.0.0.1`), a device's approval, the new-device check and its email | the server | Nothing |
 | Sync and refreshing the session; the generator's synced settings; password counts for organizations; the two-step nudge; account recovery at unlock | the server | Nothing |
 | Saving, importing, trashing, archiving, moving, and favoriting items; folders; version history | the server | Nothing: done on the device |
 | Attachments and Sends (an attachment's download may come from another HTTPS address the server names) | the server | Attachments are on the device. There's no Send. |
@@ -3209,7 +3209,7 @@ How piece 7 is built in passbundle-apps' `app/lib` (mostly `local_vault.dart`), 
 |---|---|---|
 | The update check as the app starts (`checkForUpdatesOnStart`, GitHub) | at most once a day, at every start | Not at a first start. Picking "Sign in" or "Create account" runs it, as the app starts today. With a local vault, it waits for the question below. (A build with test hooks still checks at once with `PB_UPDATE_NOW`, which `tools/desktop-update-test.sh` sets on its empty folder; releases don't read it.) |
 | Whether PassBundle's server takes new accounts (`GET /api/config`), which the sign-in screen asks as it opens | as the app opened | Only once the sign-in screen opens, after "Sign in" or "Create account" |
-| A server's address checked as someone leaves its field, the master password hint, single sign-on, signing in with a device | on the sign-in screen | Unchanged: only on the sign-in screen |
+| A server's address checked as someone leaves its field, single sign-on, signing in with a device | on the sign-in screen | Unchanged: only on the sign-in screen |
 | Websites' icons, sign-in requests, push, Android's asset links, account recovery | only with an account | Unchanged |
 | The desktop agent (Windows, the Mac), started as the app opens | started | Unchanged: it's a program on this computer, reached through its own socket, and it sends nothing as it starts (its update task is the RMM's, `--update`) |
 
@@ -3217,7 +3217,7 @@ Starts after the first (an account, a local vault, or `last` here) do as the app
 
 **Making a vault** ("Use PassBundle without an account", and "New vault on this device" in the account menu), on one page, in order:
 
-1. The three sentences, word for word, before any field: "This vault is only on this device. PassBundle's servers never see it." "If you forget its master password, nobody can open it, including PassBundle. There's no reset and no hint." "If you lose this device or delete the app, a backup file is the only way to get it back. Make one, and keep it somewhere else."
+1. The three sentences, word for word, before any field: "This vault is only on this device. PassBundle's servers never see it." "If you forget its master password, nobody can open it, including PassBundle. There's no reset." "If you lose this device or delete the app, a backup file is the only way to get it back. Make one, and keep it somewhere else."
 2. **A name and a color:** "Name", empty for "On this device" (at most 40 characters, as an account's), and the ten tones, the first one no account or vault here has chosen.
 3. **"Suggest one",** first: six random words from the core's generator (EFF's long list, 77.5 bits; `pb_local_suggest`), put in both fields and shown, so they can be written down.
 4. **The master password, typed twice,** "Master password" and "Master password again". As it's typed, the core checks it (`pb_local_check_password`, the function `pb_local_make` runs: broken text, then a character PassBundle doesn't know, then fewer than 12 characters in NFC, then not strong, then the two not the same in NFC), and only the first problem is said, in the core's words, under the field it's about. Both cross as UTF-8 bytes and a length, never as text the core trims.
@@ -3245,7 +3245,7 @@ Starts after the first (an account, a local vault, or `last` here) do as the app
 - **Version history** (`pb_item` says no `viewHistory` for a local vault's item) and **attachments** (`changesAttachments` false: piece 12).
 - **"Edit in web vault":** for SSH keys and the newer kinds, the item says "PassBundle can't edit this kind of item yet." (`cantEditKind`).
 - **Signing in with a device and sign-in requests:** never asked for; Settings has no "Confirm before approving".
-- **Two-step login's nudge, account recovery at unlock, plans, "Your own passwords", the web vault and its account settings, the master password hint.**
+- **Two-step login's nudge, account recovery at unlock, plans, "Your own passwords", the web vault and its account settings.**
 - **Import** (piece 10), and importing from the browsers, which isn't offered. **The PIN and biometrics** (piece 8), and their offer after unlocking. **Android's autofill offer** (piece 9).
 - **"All accounts"** in the first half: a local vault's items weren't in it, so it was offered only on an account's screens, with more than one account. The second half puts them in ("All accounts", below).
 - **Push:** a local vault is never handed to Android's push.
@@ -3869,12 +3869,22 @@ The same rules wherever a master password is set or changed for an account: sign
   3. **The account's email or "passbundle" in it:** compared in lowercase, with spaces, hyphens, dots, and underscores taken out of both: the whole email, the part before the `@` when it's 4 characters or more, and `passbundle`. "Leave your email address out of it." / "Leave the word PassBundle out of it."
   4. **Guessable:** zxcvbn's score under 4 (fewer than 10^10 guesses by its estimate), with the email, its parts, "passbundle", and the account's name as zxcvbn's user inputs. zxcvbn's own lists are the list of common passwords: about 30,000 from leaked password sets, English words, names, and words from TV and film, which both implementations already carry (upstream's `zxcvbn` in the web clients, the `zxcvbn` crate in the core, where local vaults use it). "That's too easy to guess. Try a longer sentence that only you would write."
   5. **Leaked:** seen at least once in Have I Been Pwned's Pwned Passwords, asked as "Exposed passwords" asks (5 characters of its SHA-1 hash, padded answers, nothing kept). "That password is in a list of leaked passwords. Pick another." Not a box to untick any more. When the service can't be reached within 10 seconds, the password is taken and the device asks again the next time it's unlocked with that password and the service answers; a match then says, over the vault, "Your master password is in a list of leaked passwords. Change it." with Change it. Our apps ask the service themselves, as the web vault does, from the core (`api.pwnedpasswords.com`, the same request), never through our server.
-- **The guide**, on the personal sign-up screen above the fields, word for word: "Your master password is the one password we can't reset. Make it a sentence only you would write: at least 15 characters, used nowhere else, and not a quote or a song lyric. Spaces are fine. Next you'll choose what happens if you forget it." Elsewhere (changing it, the end of a recovery) the first three sentences only.
+- **The guide**, above the fields on every screen where someone sets their own master password (signing up, joining by invitation, a first one after single sign-on, changing it, the end of a recovery), word for word: "Long beats complicated. Write a sentence or phrase only you would think of, at least 15 characters. Spaces are fine. We can't reset it, so make it one you'll remember." One text (D64, December 18, 2026), in place of a longer one at sign-up and its first three sentences elsewhere. It puts length over complexity, and it no longer says a choice about forgetting it comes next, since that step isn't built yet.
 - **Suggest one:** a small link under the field, never a value already in it. It puts six random words from the generator (EFF's long list, 77.5 bits, as local vaults do) in both fields and shows them, so they can be written down.
 - **Organizations' policies add to these and never lower them** (R8, decided: these rules are a floor for a business's members too, under the company's policy): upstream's master password policy (its minimum length, score, and character rules) still applies to a business's members on top, in the web vault's and the extension's own checks; our apps already read it.
 - **What the server can and can't check:** it never sees the master password, only the hash a device makes from it, so it can check none of this. A changed client, or a script against the API, can set any password. The rules protect people from a weak choice in our clients, not from someone determined to make one. What the server does check is unchanged: the KDF settings ("KDF settings an account can have"), and that a password change proves the old one (or, for the paths below, what each takes instead).
 - **One shared check in each code base:** the web clients' `libs/common/src/key-management/keykeeper/master-password-rules.ts`, used by upstream's input password component through a `// Keykeeper:` block (sign-up, change, takeover, and the recovery pages), and the core's `core/src/password_rules.rs`, used by sign-up, changing it, and the recovery screens. The two agree on a shared list of examples and verdicts, `docs/vectors/master-password-rules-v1.json`, copied into both ("Build order").
 - **Later, after launch: hardening with the server (OPRF, RFC 9497).** The device would blind the master password, the server would apply a key of its own (kept outside the database, like the server's secret) and send it back, and the device would unblind it and feed the result into the KDF with the password. A copy of the database alone would then be no use for guessing: every guess would need the server, which limits how fast anyone can ask. It would slot in as a new KDF type beside PBKDF2 and Argon2id: prelogin names it, the device does the OPRF round before the KDF, and a password change moves an account onto it. It changes how the master key is made, so it needs its own note, vectors, and the outside review; upstream's SDK can't do it, so the web clients would need a bridge like the hybrid wrap's; and the server's OPRF key becomes something whose loss locks every account out, so it needs a backup plan first.
+
+### No master password hint (D64)
+
+The owner decided on December 18, 2026: PassBundle has no master password hint, in any client, for an account or a local vault.
+
+- **Why:** no check can spot a hint that gives the password away ("my daughter's name and her birthday"). The server kept it where it could read it, and emailed it to the account's address for anyone who asked, with no sign-in. NIST SP 800-63B-4 (section 3.1.1.2) says a verifier doesn't let someone store a hint that a person who hasn't signed in can get.
+- **The server:** Vaultwarden's own setting, `PASSWORD_HINTS_ALLOWED`, is off by default in ours, and that's the whole change. With it off, an account is made and its master password set and changed without one; a hint sent with any of those is refused ("Password hints have been disabled by the administrator. Remove the hint and try again."), and nothing is saved; and `POST /api/accounts/password-hint` looks up no account, emails nobody, and gives everyone the same answer (400, "This server is not configured to provide password hints."). Nothing the server answers with has a hint in it. A server whose settings were saved on its admin page before this keeps what `config.json` says, which wins over the default: turn "Allow password hints" off there.
+- **The web vault and the extension:** upstream's form for setting a master password has no hint field, sign-in has no link to one, and the hint page's address (`/hint`) goes to sign-in. Upstream's hint page and its strings stay in the code, unused, so its changes still merge.
+- **The apps:** no Hint field, no link on sign-in or the lock screen, and no calls for one in the core. A new account is sent without one.
+- **Forgetting it:** sign-in's "Forgot your master password?" comes with the recovery code ("Build order"). Until then nothing takes the link's place.
 
 ### The recovery code (D47.1)
 
@@ -4423,7 +4433,7 @@ The owner's answers, December 15 (after D47.1 to D47.6 and D49):
 - A recovery code that works without the mailbox after a longer wait.
 - Requiring two helpers at once.
 - Push to iPhones (APNs) for the notices: "Push to phones", "Not yet".
-- Master password hints: upstream's hint, emailed on request, stays as it is.
+- Master password hints: there are none ("No master password hint (D64)").
 
 ## Account keys (open)
 
