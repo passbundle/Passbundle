@@ -362,6 +362,15 @@ const child = spawn(paths.serverBin, [], {
       ? { PLAN_REMINDERS_SCHEDULE: process.env.KK_PLAN_REMINDERS_SCHEDULE, JOB_POLL_INTERVAL_MS: "250" }
       : { PLAN_REMINDERS_SCHEDULE: "" }),
     ...(keptData && process.env.KK_ADMIN_TOKEN ? { ADMIN_TOKEN: process.env.KK_ADMIN_TOKEN } : {}),
+    // KK_RECOVERY_SCHEDULE: when the job that moves requests to get back into
+    // an account runs (reminders, and what finishes once its 7 days have
+    // passed; DESIGN.md, "Getting back into a personal account"), for a side
+    // server whose test needs it to run now and again
+    // (tests/support/recovery-server.ts), so the scheduler checks four times a
+    // second there. Others keep the default, every minute.
+    ...(keptData && process.env.KK_RECOVERY_SCHEDULE
+      ? { RECOVERY_SCHEDULE: process.env.KK_RECOVERY_SCHEDULE, JOB_POLL_INTERVAL_MS: "250" }
+      : {}),
     // KK_BILLING_PROVIDER: the payment provider the server learns who has
     // paid from (DESIGN.md, "Learning who has paid"), with its API address and
     // the secrets a test makes up for the run (KK_BILLING_API_KEY,
