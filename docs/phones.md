@@ -79,7 +79,7 @@ Attaching a file to an item (DESIGN.md, "Attachments in the apps"; `core/src/app
 
 On an iPhone with iOS 26 or later, Apple's Passwords app hands logins and passkeys straight to PassBundle ("Export Data to Another App"), with no file. DESIGN.md, "Straight from another app on the phone", has the rules, what each item comes in as, and why Android doesn't have it.
 
-- **The native piece** (`Exchange.swift`): the scene delegate takes the activity iOS opens PassBundle with (`ASCredentialExchangeActivity`) and keeps its token, in memory only. Dart asks whether one waits (`exchangeStatus`), and once an account's vault is open, has it read (`exchangeRead`): Swift asks the core whether the account is unlocked, forgets the token, gets the items from iOS, and hands their JSON to the core (`pb_import_exchange`), which answers only with counts. The JSON's bytes are overwritten.
+- **The native piece** (`Exchange.swift`): the scene delegate takes the activity iOS opens PassBundle with (`ASCredentialExchangeActivity`) and keeps its token, in memory only. Dart asks whether one waits (`exchangeStatus`), and once an account's vault is open, has it read (`exchangeRead`): Swift asks the core whether the account is unlocked, forgets the token, gets the items from iOS, and hands their JSON to the core (`pb_import_exchange`), which answers with counts and names of places, never an item. The JSON's bytes are overwritten.
 - **On the list in Passwords:** the AutoFill extension's `SupportsCredentialExchange` and `SupportedCredentialExchangeVersions`, and the app's `NSUserActivityTypes`.
 - **After that** it's an import like any other (`transfer.dart`): what came in, where it goes, and Import or Cancel.
 
