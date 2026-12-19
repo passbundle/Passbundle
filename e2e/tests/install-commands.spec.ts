@@ -83,6 +83,21 @@ test("the install command comes for Windows, Mac, and Linux with the same token,
   );
   await panel.getByRole("button", { name: "Copy command" }).click();
   await expect(toast(admin, "Copied the install command")).toBeVisible();
+  // What it does to the people at those computers, personal browser profiles
+  // included, and how to undo it (DESIGN.md, "What people will notice").
+  const notice = panel.getByTestId("msp-install-notice");
+  await expect(notice.getByRole("heading", { name: "What people will notice" })).toBeVisible();
+  for (const said of [
+    "every browser profile on the computer, personal ones too",
+    "The exception is an Edge profile signed in with a personal Microsoft account",
+    "Firefox stops filling them and hides its saved-passwords page",
+    "Tell people before you run it.",
+  ]) {
+    await expect(notice).toContainText(said);
+  }
+  await expect(notice).not.toContainText("Flatpak");
+  const undo = panel.getByTestId("msp-install-undo");
+  await expect(undo).toContainText(`run .\\${brand.installScript} -Remove as an administrator`);
 
   // Linux: the same parts, single-quoted for the shell. The real script
   // checks each one and stops only because this isn't root.
@@ -93,6 +108,8 @@ test("the install command comes for Windows, Mac, and Linux with the same token,
     `./${brand.installScriptMacLinux} --server-url '${server}' --enrollment-token '${token}' --join-secret '${secret}' --org-key '${orgKey}'`,
   );
   await expect(panel).toContainText("as root, from your RMM");
+  await expect(notice).toContainText("Firefox from Flatpak");
+  await expect(undo).toContainText(`run ./${brand.installScriptMacLinux} --remove as root`);
   if (process.getuid?.() !== 0) {
     const ran = run(
       linux,
@@ -111,6 +128,9 @@ test("the install command comes for Windows, Mac, and Linux with the same token,
   await choose("Mac");
   await expect(command).toHaveAttribute("data-platform", "macos");
   await expect(panel).toContainText("macOS takes managed settings only from a configuration profile that an MDM installs");
+  await expect(undo).toContainText(
+    `remove the profile from your MDM, and run ./${brand.installScriptMacLinux} --remove as root`,
+  );
   const mac = (await command.textContent())!;
   expect(mac).toBe(
     `./make-profile.sh --server-url '${server}' --enrollment-token '${token}' --join-secret '${secret}' --org-key '${orgKey}' > ${brand.macProfile}`,
@@ -402,7 +422,7 @@ test("with the browsers' card and address autofill turned off, every command tur
   const setting = admin.getByTestId("browser-autofill-setting");
   await expect(setting.getByRole("radio", { name: /Leave as is/ })).toBeChecked({ timeout: 30_000 });
   await expect(setting.getByTestId("browser-autofill-setting-computers")).toContainText(
-    "covers every profile in Chrome, Edge, and Firefox",
+    "covers every profile in Chrome, Edge, and Firefox, personal ones too, since browsers take that policy per computer. The exception is an Edge profile signed in with a personal Microsoft account",
   );
   await setting.getByRole("radio", { name: /^Turn off\b/ }).first().check();
   await setting.getByRole("button", { name: "Save" }).click();
