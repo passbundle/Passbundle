@@ -13,3 +13,9 @@
 /products /  302
 /products/:page / 302
 /products/:page/ / 302
+# Where people and feed readers guess the blog's feed is.
+/feed /blog/feed.xml 301
+/feed/ /blog/feed.xml 301
+/rss /blog/feed.xml 301
+/rss/ /blog/feed.xml 301
+/rss.xml /blog/feed.xml 301
