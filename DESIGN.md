@@ -2037,7 +2037,7 @@ The owner decides what's next. Until then Android's way in is Google Password Ma
 - **Vectors:** `docs/vectors/credential-exchange-v1.json`, made by `make-credential-exchange-v1.mjs` with Node's crypto alone: passkeys as each side may write them, what the vault keeps for each, and a signature; keys that must be refused; and a document with an item of every type, in the standard's spelling and in Apple's, with the items it must come in as. The core's copy is the same file, which CI checks.
 - **The core** (`core/tests/exchange.rs`): the vectors, every count in the summary, every refusal and limit, duplicates and "Check these", reserved names, and a run through the stand-in server: saved encrypted, read back, and the passkey signing with the public key the site has.
 - **iPhone** (`app/ios/AutoFillTests/ExchangeTests.swift`, on a simulator): the hand-off with a made-up token and a made-up source, through Apple's own types and encoder into the real core: waiting while locked, used once, given up, and failing.
-- **Only a real run proves** that Passwords offers PassBundle, and what it sends.
+- **Only a real run proves** that Passwords offers PassBundle, what its buttons say, and what it sends. Not done yet (December 18, 2026); the simulator may not offer it either, as it doesn't offer PassBundle for AutoFill without a signed build.
 
 ## Generator settings
 
