@@ -110,7 +110,11 @@ export class RecoveryServer {
     }
   }
 
-  /** As if this many hours had passed for a request. */
+  /**
+   * As if this many hours had passed for a request, and for its person's
+   * sign-ins so far, so one from before it started still is: the cancel
+   * email's link refuses a device that signed in since.
+   */
   async age(requestId: string, hours: number) {
     const back = `-${hours} hours`;
     const at = (column: string) => `${column} = strftime('%Y-%m-%d %H:%M:%f', ${column}, ?)`;
@@ -122,6 +126,12 @@ export class RecoveryServer {
       requestId,
     );
     expect(changed, `the request ${requestId}`).toBe(1);
+    await this.sql(
+      `UPDATE keykeeper_sign_in_history SET ${at("created_at")}
+       WHERE user_uuid = (SELECT user_uuid FROM keykeeper_recovery_requests WHERE uuid = ?)`,
+      back,
+      requestId,
+    );
   }
 
   /** The hours between a request's start and its end, as the server answers them. */

@@ -82,7 +82,13 @@ export function signingKey(userKey: SymmetricKey, userId: string) {
 }
 
 /** ECDSA P-384 with SHA-384 over a challenge and a hash, for one purpose and account: r then s (base64). */
-function prove(userKey: SymmetricKey, userId: string, purpose: "register" | "finish", challenge: string, hash: Buffer) {
+function prove(
+  userKey: SymmetricKey,
+  userId: string,
+  purpose: "register" | "finish" | "without-current",
+  challenge: string,
+  hash: Buffer,
+) {
   const message = Buffer.concat([
     ...["passbundle user key proof v1", purpose, userId].flatMap((part) => [Buffer.from(part), zero]),
     Buffer.from(challenge, "base64"),
@@ -122,4 +128,19 @@ export function valuesHash(v: NewValues): Buffer {
 /** The signature that finishes a recovery, by the user key it opened. */
 export const signFinish = (userKey: SymmetricKey, userId: string, challenge: string, values: NewValues) =>
   prove(userKey, userId, "finish", challenge, valuesHash(values));
+
+/** The signature that sets a new master password from a device that still unlocks: no request id, and no new code. */
+export const signWithoutCurrent = (
+  userKey: SymmetricKey,
+  userId: string,
+  challenge: string,
+  values: Pick<NewValues, "masterPasswordHash" | "key" | "kdf">,
+) =>
+  prove(
+    userKey,
+    userId,
+    "without-current",
+    challenge,
+    valuesHash({ ...values, requestId: "", recoveryCodeProofHash: "", recoveryCodeWrap: "" }),
+  );
 
