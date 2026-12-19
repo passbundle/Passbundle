@@ -75,6 +75,14 @@ Attaching a file to an item (DESIGN.md, "Attachments in the apps"; `core/src/app
 - **iPhone** (`AppDelegate.swift`, `Picker`): the Files picker, which copies the file into the app's `tmp` folder; the app moves it to `tmp/picked` under a name of its own, and deletes it at once if it's over 100 MB.
 - **Deleting the copies:** when the upload ends, however it ends (`forgetPicked`, from `app/lib/attaching.dart`), and whatever is left there (the app was stopped) when the app next starts.
 
+## Passwords from another app
+
+On an iPhone with iOS 26 or later, Apple's Passwords app hands logins and passkeys straight to PassBundle ("Export Data to Another App"), with no file. DESIGN.md, "Straight from another app on the phone", has the rules, what each item comes in as, and why Android doesn't have it.
+
+- **The native piece** (`Exchange.swift`): the scene delegate takes the activity iOS opens PassBundle with (`ASCredentialExchangeActivity`) and keeps its token, in memory only. Dart asks whether one waits (`exchangeStatus`), and once an account's vault is open, has it read (`exchangeRead`): Swift asks the core whether the account is unlocked, forgets the token, gets the items from iOS, and hands their JSON to the core (`pb_import_exchange`), which answers only with counts. The JSON's bytes are overwritten.
+- **On the list in Passwords:** the AutoFill extension's `SupportsCredentialExchange` and `SupportedCredentialExchangeVersions`, and the app's `NSUserActivityTypes`.
+- **After that** it's an import like any other (`transfer.dart`): what came in, where it goes, and Import or Cancel.
+
 ## Autofill
 
 The part that's most of the work, and native, because each OS draws its own lists.

@@ -1986,6 +1986,7 @@ A CXF item holds any number of credentials. Ours holds one kind, so an item with
 | `custom-fields` | Fields: hidden for `concealed-string` and for a type we don't know, yes or no for `boolean`, text otherwise. A long one, or one on more than one line, is a line of the notes, as in every import |
 
 - **Every website** in the item's scope, and every Android app as `androidapp://<package>`. On something that isn't a login, each is a field, "Website".
+- **A subtitle** is a field, "Subtitle", unless it only repeats the name, the username, or the website.
 - **Folders:** the item's first collection, inside the collections it's in; with none, its first tag. With more than one account, each account's name is a folder around its own. The collections and tags that didn't become its folder are a line of its notes.
 - **Not kept, and said here rather than in the summary:** when an item was made and changed (the server sets its own), an Android app's certificate fingerprint (our apps check an app's certificate themselves when they fill), and the labels an app gave to fields that have their own place.
 - **Counted and named in the summary, never dropped without a word:** files; links between items; one-time codes of a kind we can't make (the format says to ignore an algorithm we don't know); SSH keys and passkeys of a kind we can't use; a credential of a type we don't know; items with nothing in them; who an item was shared with; what an app added in an extension of its own; and the secrets some passkeys hold beside their key (below).
@@ -1994,7 +1995,7 @@ A CXF item holds any number of credentials. Ours holds one kind, so an item with
 
 #### Limits
 
-Checked over the raw bytes, before any of it is parsed: 64 MB, 64 levels of nesting, and 5 million values. Then at most 100 accounts and 100,000 items. Over any of them, nothing comes in and the app says why. A document whose major version isn't 1 is refused; a newer minor version is read, as the format asks, and what's new in it is counted.
+Checked over the raw bytes, before any of it is parsed: 64 MB, 64 levels of nesting, and 5 million values. Then at most 100 accounts and 100,000 items. Over any of them, nothing comes in and the app says why. A document whose major version isn't 1 is refused; a newer minor version is read, as the format asks, and a new type of credential in it is counted as one we don't know.
 
 #### Passkeys
 
@@ -2005,7 +2006,7 @@ A passkey signs in afterwards exactly as one PassBundle made. Nothing about how 
 | `key`: the private key as a PKCS#8 DER document, in base64url | `keyValue`: read as a P-256 key, then written again as PKCS#8 DER, always with its public half, in base64url without padding. The same 32-byte private key: a document that has its public half already comes out byte for byte the same, and one without gets it worked out |
 | `credentialId`: bytes, in base64url | `credentialId`: `b64.` and the same bytes in base64url without padding, the form the vault has for IDs that weren't made here |
 | `rpId` | `rpId`, as it is. One that isn't a host name is refused |
-| `userHandle`: bytes, in base64url | `userHandle`: the same bytes, in base64url without padding |
+| `userHandle`: bytes, in base64url | `userHandle`: the same bytes, in base64url without padding. One that's empty or missing isn't kept, and then `discoverable` is `false`: a site couldn't tell whose it is |
 | `username`, `userDisplayName` | `userName`, `userDisplayName` |
 | (none) | `keyType` `public-key`, `keyAlgorithm` `ECDSA`, `keyCurve` `P-256`, `discoverable` `true`, and `counter` `0`, which the format says never to raise; ours stays at 0 |
 
@@ -2017,9 +2018,11 @@ A passkey signs in afterwards exactly as one PassBundle made. Nothing about how 
 
 - **Being offered:** the AutoFill extension's `ASCredentialProviderExtensionCapabilities` gets `SupportsCredentialExchange` and `SupportedCredentialExchangeVersions` (`1.0`), and the app's `NSUserActivityTypes` gets `ASCredentialExchangeActivity`, the value the constant of that name has. iOS before 26 ignores both.
 - **The hand-off:** the person starts it in Passwords ("Export Data to Another App"). iOS opens PassBundle with an activity that holds a token, and `ASCredentialImportManager.importCredentials(token:)` gives the items for it.
-- **Unlock first:** the token waits, in memory only, until an account is unlocked; the lock screen and the sign-in screen say why PassBundle opened. Only then is it used, so nothing decrypted is ever in memory while PassBundle is locked. It's used once: it's forgotten before the call, whatever comes of it. "Not now" forgets it. If iOS won't give the items for it any more, the app says to start again in Passwords.
+- **Unlock first:** the token waits, in memory only, until an account is unlocked; a notice over the lock screen, the sign-in screen, and the first screen says why PassBundle opened (`app/lib/exchange.dart`). Only then is it used, so nothing decrypted is ever in memory while PassBundle is locked. It's used once: it's forgotten before the call, whatever comes of it. "Not now" forgets it. If iOS won't give the items for it any more, the app says to start again in Passwords.
 - **Where it goes** is the account shown. A vault that's only on this device can't import yet, and says so; the token waits for an account.
 - **What's in memory:** Apple's types are turned into JSON by their own encoder, handed to the core as bytes, and those bytes are overwritten. The core reads them in place, with no other copy of the document, and keeps secrets in types that wipe themselves. What can't be wiped is Apple's own values and what their encoder used, which are let go at once. Nothing goes through Dart but counts, and nothing is written to a file or a log. The app switcher's picture is covered already.
+
+- **Where people find it:** first in Import, with what to tap in Passwords, on an iPhone whose iOS can do it; and once after making an account there, with Not now.
 
 #### Android: not built
 
