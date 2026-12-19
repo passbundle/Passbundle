@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
-import { type Account, Api, encString, publicKey } from "./support";
+import { type Account, Api, encString, publicKey, standInKemKeys } from "./support";
 
 const TOO_FEW = "PBKDF2 needs at least 600,000 iterations.";
 
@@ -17,6 +17,7 @@ function registration(email: string, token: string, iterations: number, flat: bo
   const password = Buffer.from(`hash-${email}`).toString("base64");
   const keys = { publicKey: publicKey(email), encryptedPrivateKey: encString(`private-key-${email}`) };
   const userKey = encString(`user-key-${email}`);
+  const kem = standInKemKeys();
   return flat
     ? {
         email,
@@ -25,6 +26,7 @@ function registration(email: string, token: string, iterations: number, flat: bo
         masterPasswordHint: null,
         userSymmetricKey: userKey,
         userAsymmetricKeys: keys,
+        ...kem,
         kdf: 0,
         kdfIterations: iterations,
       }
@@ -33,6 +35,7 @@ function registration(email: string, token: string, iterations: number, flat: bo
         emailVerificationToken: token,
         masterPasswordHint: null,
         userAsymmetricKeys: keys,
+        ...kem,
         masterPasswordAuthentication: {
           kdf: pbkdf2(iterations),
           salt: email,

@@ -59,7 +59,14 @@ const GRACE = 7 * DAY;
  * PLAN_TRIAL_DAYS as the server ships it: the trial tests below check the
  * server's trials are this long.
  */
-const TRIAL = Number(JSON.parse(fs.readFileSync(path.join(e2eDir, "../site/site.json"), "utf8")).prices.trialDays) * DAY;
+const SITE_PRICES = JSON.parse(fs.readFileSync(path.join(e2eDir, "../site/site.json"), "utf8")).prices;
+const TRIAL = Number(SITE_PRICES.trialDays) * DAY;
+/**
+ * The least an organization's plan gives for attachments, as the Pricing page
+ * says it (`site/site.json`), which has to be PLAN_ORG_STORAGE_MIN_GB as the
+ * server ships it: a new organization of one or two people has that much.
+ */
+const ORG_STORAGE_MIN_GB = Number(SITE_PRICES.orgStorageMinGb);
 
 /** A moment this far from now, to the second, as the operator's route takes dates. */
 const fromNow = (ms: number) => new Date(Math.floor((Date.now() + ms) / 1000) * 1000).toISOString();
@@ -1074,13 +1081,13 @@ test.describe("where plans are enforced", () => {
       expect(profile.premiumFromOrganization).toBe(true);
       const org = profile.organizations.find((o: { id: string }) => o.id === orgId);
       expect(org.usersGetPremium).toBe(true);
-      expect(org.maxStorageGb).toBe(5);
+      expect(org.maxStorageGb).toBe(ORG_STORAGE_MIN_GB);
       expect(org.seats).toBeNull();
       expect(org.productTierType).toBe(3);
       expect(org.enabled).toBe(true);
       expect(org.usePolicies).toBe(true);
       expect(org.useSso).toBe(true);
-      expect(org.keykeeperPlan).toMatchObject({ plan: "business", state: "trial", storageGb: 5, canManage: who === owner });
+      expect(org.keykeeperPlan).toMatchObject({ plan: "business", state: "trial", storageGb: ORG_STORAGE_MIN_GB, canManage: who === owner });
     }
     // Its owner is told the dates, and when it ends: when its free time does.
     const plan = (await orgOf(api, owner, orgId)).keykeeperPlan;
@@ -2072,7 +2079,7 @@ test.describe("where plans are enforced", () => {
     expect(bulkError(await api.call(owner, "POST", `/api/organizations/${orgId}/users/reinvite`, { ids: [invitedId] }), invitedId)).toBe(
       ORGANIZATION_ENDED,
     );
-    const key = encString(`org-key-for-${waiting.email}`);
+    const key = await api.orgKeyFor(owner, waiting);
     expectRefused(await api.call(owner, "POST", `/api/organizations/${orgId}/users/${waitingId}/confirm`, { key }), ORGANIZATION_ENDED);
     expect(
       bulkError(await api.call(owner, "POST", `/api/organizations/${orgId}/users/confirm`, { keys: [{ id: waitingId, key }] }), waitingId),
@@ -2249,8 +2256,7 @@ test.describe("where plans are enforced", () => {
     const client = await api.call(admin, "POST", `/api/keykeeper/msp/${mspId}/clients`, {
       name: "Plans Pool Ended Second",
       collectionName: encString("collection"),
-      key: encString(`org-key-for-${admin.email}`),
-      keys: { publicKey: "cHVibGlj", encryptedPrivateKey: encString("private") },
+      ...(await api.orgCreation(admin, "Plans Pool Ended Second")),
     });
     expectRefused(client, POOL_ENDED);
     expectRefused(await api.call(admin, "POST", `/api/keykeeper/msp/${mspId}/staff`, { email: another.email, role: "technician" }), POOL_ENDED);
@@ -2533,12 +2539,11 @@ test.describe("where plans are enforced", () => {
     const tech = await api.account("plans-client-owner-tech");
     await api.addStaff(admin, mspId, tech, "technician");
     expect((await api.call(admin, "GET", `/api/keykeeper/msp/${mspId}`)).body.clientOwnerRequired).toBe(true);
-    const add = (name: string, owner?: string) =>
+    const add = async (name: string, owner?: string) =>
       api.call(admin, "POST", `/api/keykeeper/msp/${mspId}/clients`, {
         name,
         collectionName: encString("collection"),
-        key: encString(`org-key-for-${admin.email}`),
-        keys: { publicKey: "cHVibGlj", encryptedPrivateKey: encString("private") },
+        ...(await api.orgCreation(admin, name)),
         owner,
       });
 
@@ -2565,7 +2570,7 @@ test.describe("where plans are enforced", () => {
     // An owner confirms her (nothing vouched for her); then she's its own owner.
     await api.acceptRole(dana, clientId);
     const confirmed = await api.call(admin, "POST", `/api/organizations/${clientId}/users/${danas.id}/confirm`, {
-      key: encString(`org-key-for-${dana.email}`),
+      key: await api.orgKeyFor(admin, dana),
     });
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
     expect((await clientRow()).ownOwners).toEqual([{ email: dana.email, joined: true }]);

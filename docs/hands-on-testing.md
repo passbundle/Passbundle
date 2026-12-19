@@ -672,6 +672,52 @@ On a real computer and the Pixel, with logins saved for each:
 - [ ] As Tom Alvarez (once linked), `passbundle login --sso <identifier>`: the web vault's page says it's for the command-line tool (Continue), then the server's page names the organization ("Continue to Microsoft"), then `passbundle unlock`.
 - [ ] As Tom (once linked), "Use single sign-on" in the desktop app on Windows, the Mac, and Linux: his default browser opens the server's page ("Sign in to the PassBundle app?", naming Northwind Dental and `http://127.0.0.1:<port>/sso`), "Continue to Microsoft", Microsoft, then a page that says to go back to PassBundle, which asks for his master password. On Android: a Custom Tab, then back in the app by itself; closing the tab instead says "Single sign-on wasn't finished." On iPhone: iOS asks to use the server to sign in, then the sign-in sheet, which closes by itself. With Require single sign-on on, his master password on the sign-in screen goes to "Single sign-on" with the identifier filled in.
 
+**What merged December 1 to 17, on real devices**
+
+Vaults that stay on one device with no account, their backups, new accounts' Argon2id settings, asking again before a passkey sign-in, the two-step recovery code shown once, and copying from a shown field. CI runs all of it on emulators, simulators, and stand-ins; these steps are what only a real device shows. Android 0.1.127 and the Mac's 0.1.123 (or later) have all of it, and Linux 0.1.140 all but the new signature on updates. Windows releases stop at 0.1.111 (December 15) until the desktop update key exists (tools/release-signing/make-key.sh), so steps marked "(new build)" wait for the next Windows release. Of the extensions, only the Mac's unpacked copy (section 1) has the passkey and sign-up changes so far.
+
+For a new account on this invite-only server: as Grace Liu, invite a made-up address to Northwind Dental from the Members page. Nothing is mailed, and the invited address may sign up. Delete each such account before a reset.
+
+**On the Pixel**
+- [ ] (changes the seed) **Argon2id at sign-up:** "Create account" in the app with a newly invited address. In the web vault, as that person, Settings, Security, Keys shows Argon2id with 64 MB of memory, 6 iterations, and 4 parallelism. Lock and unlock in the app, and note how long the unlock takes. On the oldest or lowest-memory Android phone you have, unlocking works or says "This device doesn't have enough free memory right now. Close other apps, then try again."; the app never closes.
+- [ ] (changes the seed) **Asking again before a passkey sign-in:** as Alex Morgan, with a passkey for webauthn.io saved in PassBundle (section 3, Android), Settings, Passkeys, "Ask again before signing in with a passkey": "On these sites", `webauthn.io`, and his master password. It says "Saved. You'll confirm it's you before signing in with a passkey on the sites you chose." The web vault's Settings, Security, Passkeys shows the same choice. In Chrome, sign in at webauthn.io with the passkey: PassBundle asks for the fingerprint (or the master password) before it signs. Cancel: webauthn.io shows no sign-in. A passkey on another site asks nothing more. Set it back to "No, an unlocked vault is enough" afterwards.
+- [ ] **The same, locked:** lock PassBundle, then sign in at webauthn.io with the passkey: unlocking in PassBundle's sheet counts as the check. Note if it asks a second time (a known issue).
+- [ ] (changes the seed) **An organization's setting:** as Grace in the web vault, Northwind Dental's Joining and security, "Ask again before a passkey sign-in" on every site (saving asks for her master password). As Tom Alvarez on the Pixel, with a passkey of his own and his own setting off: every passkey sign-in asks first, and his Settings, Passkeys names Northwind Dental. Turn it off afterwards.
+- [ ] (changes the seed) **A vault on this device:** "Use PassBundle without an account" on the first screen (or "New vault on this device" in the account menu). Make a vault, add a few items, then turn on airplane mode: everything still works. Settings, "Unlock with a PIN": set one, lock, and type it wrong 5 times: the PIN turns off, and the master password still opens the vault. Turn on fingerprint unlock: it's offered after a master password unlock, never after a PIN unlock. A few days after the vault was made, unlocking asks for the master password once, to check you still remember it.
+- [ ] (changes the seed) **Backup and restore:** "Save a backup" through Android's picker, once to Files and once to Google Drive. Delete the vault, then "Restore a backup" from Files: it comes back as a vault of its own. Then restore the Drive copy: "This vault is on this device already.", with each side's items and which has more saves; Replace opens the vault with the backup's items, and its PIN and fingerprint unlock go. The copy Replace keeps is there, but nothing on Android opens it yet.
+- [ ] (changes the seed) **The two-step recovery code:** as Alex in the web vault, Settings, Security, Two-step login, turn on an authenticator app. The recovery code shows right away, once: "Save it somewhere safe now. It won't be shown again." The page has "Make a new recovery code" and no "View recovery code". Make a new one (it asks for the master password): a new code, shown once. On the Pixel, sign in as Alex with the old code: refused. With the new one: it signs in and says two-step login is off now. The server's admin page has no Remove 2FA for anyone.
+- [ ] **Copying from a shown field:** as Alex, open a login's editor, show the password, long-press it, and Copy: the keyboard's clipboard preview hides it, and it's gone after 30 seconds.
+- [ ] (changes the seed; only where the test server enforces plans) **After a plan ends:** on the server's admin page, set Northwind Dental's plan to have ended 31 days ago. As Tom on the Pixel, after a sync Northwind's shared items are gone. Note what the app says (today, nothing; the web vault and the extension say why). Put the plan back afterwards.
+
+**On the Mac**
+- [ ] (changes the seed) Argon2id at sign-up in the Mac app, as on the Pixel.
+- [ ] (changes the seed) A vault on this device with Touch ID and a PIN, as on the Pixel. With Little Snitch, or `nettop -p PassBundle` in Terminal, use it for a few minutes with no account signed in: it connects to nothing, except the update check if you said yes to it. CI checks this on Linux and Android, not on a Mac.
+- [ ] Backup and restore: the save and open dialogs are titled for a backup and a restore, never "Save your export" or "Choose a file to import". Replace keeps the vault it replaces in its folder, as a file named for when it was replaced.
+- [ ] (changes the seed) Change the vault's master password, then restore a backup from before and Replace: it says the backup has another master password, then opens with the backup's, and Touch ID and the PIN are off.
+- [ ] The managed setting: make a profile with `installer/macos/make-profile.sh`, once with `--allow-local-vaults` and once without, and install each (System Settings, Privacy & Security, Profiles, or an MDM). Without it, making a vault is refused, saying your organization or an administrator turned them off; a vault already there still opens, backs up, and exports. Remove the profile afterwards.
+- [ ] The clipboard: "Universal Clipboard" above, including Copy and Cut in a shown field.
+
+**On Windows**
+- [ ] (changes the seed) A vault on this device with Windows Hello (it needs the desktop agent): face or fingerprint, then the Windows Hello PIN. Note whether the Windows Hello PIN alone opens it: that's Windows' rule, not ours. Change the vault's master password: Windows Hello turns off and is offered again.
+- [ ] With TCPView or Resource Monitor's Network tab open, use a vault on this device with no account signed in: no connections. CI has no such check on Windows.
+- [ ] Copy a shown password from a field's menu and with Ctrl+C: it isn't in clipboard history (Win+V), doesn't reach another PC with cloud clipboard on, and clears after 30 seconds.
+- [ ] On a PC you can wipe, the install command with `-AllowLocalVaults` (section 4, "Install commands on real computers"): people can make a vault on this device. Run it again without it: making one is refused, and a vault already there still opens.
+- [ ] (new build) Argon2id at sign-up, as on the Pixel; sign in and sync; and Replace after a master password change, as on the Mac.
+- [ ] (new build) The first signed update: install the release before it, let the app update itself from Settings, Updates, and check it opens as the new version.
+
+**On Linux**
+- [ ] (changes the seed) A vault on this device with a PIN (Linux has no biometrics): make it, lock, a wrong PIN 5 times, back up, restore, and Replace.
+- [ ] `install-passbundle.sh --allow-local-vaults`, then again without it, as on Windows. A Flatpak PassBundle doesn't see `/etc/passbundle/policy.json` (known).
+- [ ] Sign in and sync on 0.1.140 or later, which offers post-quantum key agreement first.
+- [ ] (new build) The first signed update, as on Windows.
+
+**In the extension (the Mac's unpacked copy)**
+- [ ] (changes the seed) As Alex, in Chrome, with "Ask again before a passkey sign-in" on for `webauthn.io` (the web vault's Settings, Security, Passkeys; saving asks for his master password): signing in with a PassBundle passkey there asks "Confirm it's you" in PassBundle's window, with the master password, a PIN, or biometrics, once he picks the passkey. Cancel signs nothing. With the extension locked, unlocking in that window counts, and it doesn't ask twice.
+- [ ] (changes the seed) With Northwind Dental's setting on every site (on the Pixel, above), Tom is asked here too, with his own setting off.
+- [ ] In Edge on Windows, the same with Windows Hello through the agent, where it's set up ("Windows Hello in the extension", above). Cancel signs nothing.
+- [ ] (changes the seed) Argon2id at sign-up: make an account from the extension with a newly invited address; the web vault's Keys shows Argon2id, 64 MB, 6 iterations, 4 parallelism.
+- [ ] A site whose sign-in window opens as the page loads: the menu inside its username field shows. After Save in the save prompt, it keeps saying "Login saved".
+
 ## 5. Needs email on the test server (waiting on a sending provider)
 
 The test server sends no email. These wait for a sending provider (docs/prelaunch.md, "Waiting on you"); on a server that sends email, try each:
@@ -716,6 +762,7 @@ DESIGN or the apps say these aren't built; note it only if one appears:
 - "Private items stay with the organization" (it needs upstream's newer data ownership policy, which Vaultwarden doesn't support yet).
 - An account key for Solo and Family accounts, and its recovery kit (DESIGN, "Account keys (open)").
 - Store listings for the extensions (the install scripts' store extension IDs are placeholders).
+- Coming, not merged yet: master password rules at sign-up, the sign-up step that chooses Strict (whether a forgotten master password can be recovered), recovery codes for accounts, and hybrid quantum-safe keys for organizations.
 
 ## 7. How it feels
 

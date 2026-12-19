@@ -36,10 +36,16 @@ permissions:
 
 concurrency:
   group: tier1-${{ github.repository }}-${{ github.ref }}
-  # A newer push to a PR replaces its running build. On main, a running build
-  # finishes (the test server and the Mac's extension deploy from main's
-  # newest green build) and only the newest waiting one runs after it.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # A newer push to a PR replaces its running build. On a base branch a
+  # running build finishes and only the newest waiting one runs after it:
+  # main here (the test server and the Mac's extension deploy from main's
+  # newest green build), and keykeeper in passbundle-server and
+  # passbundle-clients, whose CI calls this with their own ref (until
+  # December 17, 2026 their merges cancelled each other's runs, and most
+  # never finished). GitHub keeps one waiting run per group: a merge whose
+  # run is still waiting when the next merge lands is tested only as part
+  # of the next.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/keykeeper' }}
 
 jobs:
   refs:
@@ -201,6 +207,17 @@ jobs:
             exit 0
           fi
           cmp "$vectors" src/keykeeper_push/vectors/web-push-rfc8291.json
+      # The hybrid wrap's forms (src/keykeeper_hybrid.rs) and join proofs,
+      # version 2 (src/db/models/keykeeper_seals.rs). A meta branch from
+      # before them has nothing to compare.
+      - name: The server's hybrid wrap and join proof test vectors are the meta repo's
+        run: |
+          if [ ! -e meta/docs/vectors/hybrid-wrap-v1.json ]; then
+            echo "No hybrid wrap vectors on this meta branch yet."
+            exit 0
+          fi
+          cmp meta/docs/vectors/hybrid-wrap-v1.json src/keykeeper_hybrid/vectors/hybrid-wrap-v1.json
+          cmp meta/docs/vectors/join-proofs-v2.json src/db/models/vectors/join-proofs-v2.json
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       # One binary for both supported databases (SQLite and PostgreSQL); the
       # database URL picks which one at startup.
@@ -413,9 +430,114 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # The hybrid wrap (DESIGN.md, "Quantum-safe encryption", "Order of
+  # work"): the vectors as their generator makes them (plain Node, from the
+  # official vectors' KEM parts), every value in them and in the official
+  # vectors checked by Go's own crypto/hpke (docs/vectors/check-hybrid), and
+  # new wraps made by Go, with its own random encapsulation, for the core
+  # (hybrid-core below) and the web clients (clients-unit) to open. Go is
+  # the release named here, installed by actions/setup-go at a pinned commit.
+  # A meta branch from before the vectors has nothing to check.
+  hybrid:
+    name: Hybrid wrap vectors, checked by Go
+    needs: refs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      made: ${{ steps.fresh.outputs.made }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: passbundle/Passbundle
+          ref: ${{ needs.refs.outputs.meta }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: passbundle/passbundle-apps
+          ref: ${{ needs.refs.outputs.apps }}
+          path: passbundle-apps
+          sparse-checkout: core/src/words
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # ML-KEM keys from seeds (raw-seed) and crypto.decapsulate.
+          node-version: 24.21.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: The vectors as their generator makes them
+        run: |
+          if [ ! -e docs/vectors/hybrid-wrap-v1.json ]; then
+            echo "No hybrid wrap vectors on this meta branch yet."
+            exit 0
+          fi
+          node docs/vectors/make-hybrid-wrap-v1.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - docs/vectors/hybrid-wrap-v1.json
+          node docs/vectors/make-join-proofs-v2.mjs | cmp - docs/vectors/join-proofs-v2.json
+      - name: Every value, and the official vectors, checked with Go's crypto/hpke
+        run: |
+          if [ ! -e docs/vectors/hybrid-wrap-v1.json ]; then
+            exit 0
+          fi
+          cd docs/vectors/check-hybrid
+          go version
+          go run . check .. "$GITHUB_WORKSPACE/passbundle-apps/core/src/words/eff-large.txt"
+      - name: New wraps from Go, for the core and the web clients to open
+        id: fresh
+        run: |
+          if [ ! -e docs/vectors/hybrid-wrap-v1.json ]; then
+            echo "made=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/hybrid"
+          cd docs/vectors/check-hybrid
+          go run . fresh ../hybrid-wrap-v1.json "$RUNNER_TEMP/hybrid/hybrid-fresh.json"
+          echo "made=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.fresh.outputs.made == 'true'
+        with:
+          name: hybrid-fresh
+          path: ${{ runner.temp }}/hybrid/hybrid-fresh.json
+          if-no-files-found: error
+          retention-days: 3
+
+  # The core (passbundle-apps), built as the interop tool, opens each of Go's
+  # new wraps (examples/interop.rs, `open-hybrid`). An apps branch from
+  # before the hybrid wrap has nothing to open.
+  hybrid-core:
+    name: The core opens Go's wraps
+    needs: [refs, hybrid, core-interop]
+    if: needs.hybrid.outputs.made == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: passbundle/passbundle-apps
+          ref: ${{ needs.refs.outputs.apps }}
+          sparse-checkout: core/src/hybrid.rs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hybrid-fresh
+          path: build/hybrid
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: core-interop
+          path: build/core
+      - name: Open them
+        run: |
+          if [ ! -e core/src/hybrid.rs ]; then
+            echo "No hybrid wrap on this apps branch yet."
+            exit 0
+          fi
+          chmod +x build/core/interop
+          build/core/interop open-hybrid build/hybrid/hybrid-fresh.json
+
   clients-unit:
     name: Clients unit tests
-    needs: refs
+    needs: [refs, hybrid]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -601,6 +723,59 @@ jobs:
           cmp meta/docs/vectors/script-grants-v3.json libs/admin-console/src/common/keykeeper/script-grants-v3.vectors.json
           node meta/docs/vectors/check-script-grants-vectors.mjs meta/docs/vectors/script-grants-v2.json .
           node meta/docs/vectors/check-script-grants-v3-vectors.mjs meta/docs/vectors/script-grants-v3.json .
+      # The hybrid wrap (DESIGN.md, "Quantum-safe encryption"): the web
+      # clients' copies of the vectors and of the official vectors, which their
+      # unit tests (libs/key-management/src/keykeeper/hybrid/, run below) read,
+      # and the core's copies, which its tests read in passbundle-apps' CI. A
+      # meta branch from before them has nothing to compare, and an apps
+      # branch from before its copies has nothing to compare there.
+      - name: The hybrid wrap's test vectors, the web clients' copies and the core's
+        run: |
+          vectors=meta/docs/vectors
+          if [ ! -e "$vectors/hybrid-wrap-v1.json" ]; then
+            echo "No hybrid wrap vectors on this meta branch yet."
+            exit 0
+          fi
+          copies=libs/key-management/src/keykeeper/hybrid
+          cmp "$vectors/hybrid-wrap-v1.json" "$copies/hybrid-wrap-v1.vectors.json"
+          cmp "$vectors/official/hpke-pq-05-a6.json" "$copies/hpke-pq-05-a6.vectors.json"
+          cmp "$vectors/official/concrete-hybrid-kems-04-b3.json" "$copies/concrete-hybrid-kems-04-b3.vectors.json"
+          cmp "$vectors/join-proofs-v2.json" libs/admin-console/src/common/keykeeper/join-proofs-v2.vectors.json
+          core=passbundle-apps/core/tests/vectors
+          if [ ! -e "$core/hybrid-wrap-v1.json" ]; then
+            echo "No copy of them on this apps branch yet."
+            exit 0
+          fi
+          cmp "$vectors/hybrid-wrap-v1.json" "$core/hybrid-wrap-v1.json"
+          cmp "$vectors/official/hpke-pq-05-a6.json" "$core/official/hpke-pq-05-a6.json"
+          cmp "$vectors/official/concrete-hybrid-kems-04-b3.json" "$core/official/concrete-hybrid-kems-04-b3.json"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.hybrid.outputs.made == 'true'
+        with:
+          name: hybrid-fresh
+          path: ${{ runner.temp }}/hybrid
+      # The web clients open each of Go's new wraps (hybrid-fresh.spec.ts,
+      # which runs only with KK_HYBRID_FRESH set): the run must pass every
+      # test and skip none.
+      - name: The web clients open Go's new wraps
+        if: needs.hybrid.outputs.made == 'true'
+        env:
+          KK_HYBRID_FRESH: ${{ runner.temp }}/hybrid/hybrid-fresh.json
+        run: |
+          spec=libs/key-management/src/keykeeper/hybrid/hybrid-fresh.spec.ts
+          if [ ! -e "$spec" ]; then
+            echo "No hybrid wrap on this clients branch yet."
+            exit 0
+          fi
+          npx jest --ci --runTestsByPath "$spec" --json --outputFile="$RUNNER_TEMP/hybrid-fresh-jest.json"
+          node -e '
+            const r = require(process.argv[1]);
+            if (r.numPassedTests < 1 || r.numPendingTests > 0 || r.numFailedTests > 0) {
+              console.error(`Passed ${r.numPassedTests}, skipped ${r.numPendingTests}, failed ${r.numFailedTests}.`);
+              process.exit(1);
+            }
+            console.log(`The web clients opened the new wraps Go made: ${r.numPassedTests} tests passed.`);
+          ' "$RUNNER_TEMP/hybrid-fresh-jest.json"
       - name: Upstream unit tests for every file we changed
         run: |
           base=$(cat .keykeeper-base)
