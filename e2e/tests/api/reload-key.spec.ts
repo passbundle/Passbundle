@@ -12,7 +12,7 @@ import { type APIRequestContext, type APIResponse, expect, test } from "@playwri
 
 import { limitsServerPort, port } from "../../paths.mjs";
 
-import { Api, type Account, encString, publicKey } from "./support";
+import { Api, type Account, encString, kemKeyChange, publicKey } from "./support";
 
 const VAULT_LOCK = 9;
 const r = () => randomBytes(64).toString("base64");
@@ -364,6 +364,7 @@ test("key rotation, and deleting the account, forget every tab's R", async ({ re
   const laptop = await session(request, ana);
   const tabId = tab();
   expect((await keep(api, laptop, tabId, r())).status).toBe(200);
+  const kem = kemKeyChange(ana.kemPublicKey);
   const rotated = await api.call(ana, "POST", "/api/accounts/key-management/rotate-user-account-keys", {
     oldMasterKeyAuthenticationHash: ana.password,
     accountUnlockData: {
@@ -379,9 +380,11 @@ test("key rotation, and deleting the account, forget every tab's R", async ({ re
       emergencyAccessUnlockData: [],
       organizationAccountRecoveryUnlockData: [],
     },
+    keykeeperKemPrivateKey: kem.keykeeperKemPrivateKey,
     accountKeys: {
       userKeyEncryptedAccountPrivateKey: encString(`new-private-key-${ana.email}`),
       accountPublicKey: publicKey(ana.email),
+      ...kem,
     },
     accountData: { ciphers: [], folders: [], sends: [] },
   });

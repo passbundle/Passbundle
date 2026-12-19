@@ -89,7 +89,7 @@ test("MSP staff can't join a client's account recovery or be recovered by it; in
     "POST",
     `/api/organizations/${orgId}/users/${memberId}/confirm`,
     {
-      key: encString(`org-key-for-${member.email}`),
+      key: await api.orgKeyFor(admin, member),
     },
   );
   expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);

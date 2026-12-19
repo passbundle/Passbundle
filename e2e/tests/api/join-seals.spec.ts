@@ -14,9 +14,9 @@ import { expect, test } from "@playwright/test";
 
 import { limitsServerPort } from "../../paths.mjs";
 
-import { type Account, Api, encString, expiringSeal } from "./support";
+import { type Account, Api, encString, expiringSeal, joinProof } from "./support";
 
-/** A version 1 seal-shaped value (client seals, proofs): the server can't tell a real one from this. */
+/** A version 1 seal-shaped value (client seals): the server can't tell a real one from this. */
 const seal = (n: number) => Buffer.alloc(32, n).toString("base64");
 /**
  * A version 3 joining seal's shape, from the organization's own setting or a
@@ -154,23 +154,24 @@ test("each person waiting comes with what vouches for them, for the apps to chec
     keykeeperSeals: { [v1.email]: seal(5) },
   });
   expect(refusedV1.status).toBe(400);
-  // Someone who joins with the install command, with a proof.
+  // Someone who joins with the install command, with a proof (version 2:
+  // DESIGN.md, "Formats", "Join proofs, version 2").
   const joiner = await api.account("vouch-joiner");
   const joined = await api.call(joiner, "POST", "/api/keykeeper/enrollment/join", {
     token: enrollment.body.token,
-    proof: seal(6),
+    proof: joinProof(6),
   });
   expect(joined.status, JSON.stringify(joined.body)).toBe(200);
-  // A malformed proof is refused.
+  // A malformed proof is refused, and so is version 1's form, a bare
+  // 44-character MAC, with the same words.
   const late = await api.account("vouch-late");
-  expect(
-    (
-      await api.call(late, "POST", "/api/keykeeper/enrollment/join", {
-        token: enrollment.body.token,
-        proof: "not a proof",
-      })
-    ).status,
-  ).toBe(400);
+  for (const proof of ["not a proof", seal(6), `v2.${Buffer.alloc(32, 6).toString("base64")}`, `${joinProof(6)}=`]) {
+    const refused = await api.call(late, "POST", "/api/keykeeper/enrollment/join", {
+      token: enrollment.body.token,
+      proof,
+    });
+    expect([proof, refused.status, refused.body?.message]).toEqual([proof, 400, "That seal isn't one"]);
+  }
 
   const joining = { autoConfirm: true, domains: [], seal: joiningSeal(3, "default") };
   expect(await pendingFor(api, admin, mspId, tech.email)).toMatchObject({
@@ -191,14 +192,14 @@ test("each person waiting comes with what vouches for them, for the apps to chec
   expect(await pendingFor(api, admin, mspId, joiner.email)).toMatchObject({
     joining,
     inviteSeal: null,
-    joinProof: seal(6),
+    joinProof: joinProof(6),
     enrollmentSecret: secret,
   });
   // The organizations list says the same.
   const everywhere = await api.call(admin, "GET", "/api/keykeeper/organizations/pending");
   expect(
     everywhere.body.data.find((p: { email: string }) => p.email === joiner.email),
-  ).toMatchObject({ joinProof: seal(6), enrollmentSecret: secret, joining });
+  ).toMatchObject({ joinProof: joinProof(6), enrollmentSecret: secret, joining });
 });
 
 test("a change made without a seal never keeps an old one's word", async ({ request }) => {
@@ -294,7 +295,7 @@ test("the seals that vouched for someone are used up once they're confirmed", as
     admin,
     "POST",
     `/api/organizations/${orgId}/users/${member.id}/confirm`,
-    { key: encString("org-key-for-used-up") },
+    { key: await api.orgKeyFor(admin, { orgId, membershipId: member.id }) },
   );
   expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
   expect(
@@ -328,8 +329,7 @@ test("a company's own owners and admins seal their organization; an MSP's client
     billingEmail: owner.email,
     collectionName: encString("Everyone"),
     adminsCollectionName: encString("Admins"),
-    key: encString("org-key"),
-    keys: { publicKey: Buffer.alloc(32, 1).toString("base64"), encryptedPrivateKey: encString("private") },
+    ...(await api.orgCreation(owner, "Sealed Co")),
   });
   expect(created.status, JSON.stringify(created.body)).toBe(200);
   const orgId = created.body.id;
@@ -343,10 +343,11 @@ test("a company's own owners and admins seal their organization; an MSP's client
   );
 
   // The browser derives the fingerprint from the organization's private key,
-  // encrypted with the organization key owners and admins already hold.
+  // encrypted with the organization key owners and admins already hold: the
+  // one it was made with (api.orgCreation).
   const privateKey = `/api/keykeeper/organizations/${orgId}/private-key`;
   expect((await api.call(owner, "GET", privateKey)).body.encryptedPrivateKey).toBe(
-    encString("private"),
+    encString("org-private-Sealed Co"),
   );
 
   const member = await api.account("own-member");
