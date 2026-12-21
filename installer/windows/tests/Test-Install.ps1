@@ -45,6 +45,17 @@ $foreign = "cccccccccccccccccccccccccccccccc;https://clients2.google.com/service
 New-Item -Path "$chromeRoot\ExtensionInstallForcelist" -Force | Out-Null
 New-ItemProperty -Path "$chromeRoot\ExtensionInstallForcelist" -Name "1" -Value $foreign -PropertyType String -Force | Out-Null
 
+# A group policy, or another vendor, already turned some of what we turn off
+# off. Those stay theirs: -Remove leaves them, and takes back only ours.
+$theirs = @(
+  @{ Root = $edgeRoot; Name = "PasswordManagerEnabled" },
+  @{ Root = $edgeRoot; Name = "AutofillCreditCardEnabled" },
+  @{ Root = $chromeRoot; Name = "NativeMessagingUserLevelHosts" })
+foreach ($policy in $theirs) {
+  if (-not (Test-Path $policy.Root)) { New-Item -Path $policy.Root -Force | Out-Null }
+  New-ItemProperty -Path $policy.Root -Name $policy.Name -Value 0 -PropertyType DWord -Force | Out-Null
+}
+
 # What was there before us, so the checks below see only what we add.
 $chromeHad = @(ManagedIds $chromeRoot)
 $edgeHad = @(ManagedIds $edgeRoot)
@@ -75,6 +86,14 @@ Check "Address autofill untouched" { $null -eq (Dword $chromeRoot "AutofillAddre
 Check "Firefox card autofill off" { (Dword $firefoxRoot "AutofillCreditCardEnabled") -eq 0 }
 Check "Firefox address autofill untouched" { $null -eq (Dword $firefoxRoot "AutofillAddressEnabled") }
 Check "It records the card policies it set" { (Dword $ownPolicies "Firefox.AutofillCreditCardEnabled") -eq 1 }
+Check "It records the password manager and native-messaging policies it set" {
+  (Dword $ownPolicies "Chrome.PasswordManagerEnabled") -eq 1 -and (Dword $ownPolicies "Edge.NativeMessagingUserLevelHosts") -eq 1
+}
+Check "It doesn't record the ones that were off already" {
+  $null -eq (Dword $ownPolicies "Edge.PasswordManagerEnabled") -and
+  $null -eq (Dword $ownPolicies "Edge.AutofillCreditCardEnabled") -and
+  $null -eq (Dword $ownPolicies "Chrome.NativeMessagingUserLevelHosts")
+}
 Check "Firefox password manager off" { (Dword $firefoxRoot "PasswordManagerEnabled") -eq 0 }
 Check "Firefox doesn't offer to save passwords" { (Dword $firefoxRoot "OfferToSaveLogins") -eq 0 }
 Check "It records Firefox's password policies it set" {
@@ -351,6 +370,10 @@ if ($env:KK_SKIP_REMOVE -ne "1") {
   Check "Remove drops our Edge extension" { -not ((Forcelist $edgeRoot) -like "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;*") }
   Check "Remove restores the password manager setting" { $null -eq (Dword $chromeRoot "PasswordManagerEnabled") }
   Check "Remove restores user-level native-messaging hosts" { $null -eq (Dword $edgeRoot "NativeMessagingUserLevelHosts") }
+  Check "Remove leaves the policies a group policy or another vendor set" {
+    -not ($theirs | Where-Object { (Dword $_.Root $_.Name) -ne 0 })
+  }
+  foreach ($policy in $theirs) { Remove-ItemProperty -Path $policy.Root -Name $policy.Name }
   Check "Remove drops the extension's settings" { -not (Test-Path "$chromeRoot\3rdparty\extensions\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") }
   Check "Remove drops the Edge extension's settings" { -not (Test-Path "$edgeRoot\3rdparty\extensions\bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") }
   Check "Remove drops the settings for an extension loaded by hand, in Chrome" { -not (Test-Path "$chromeRoot\3rdparty\extensions\$ownId") }
@@ -407,6 +430,23 @@ if ($env:KK_SKIP_REMOVE -ne "1") {
     Check "Remove takes the app's server, organization key fingerprint, and LocalVaults away" { -not (Test-Path $agentPolicy) }
     Check "Remove uninstalls the app installed alone" { -not (Test-Path $installDir) }
     Remove-Item -Path $appOnly -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  # Removing from one browser, and later from the other: each gets its own back.
+  & $script | Out-Null
+  & $script -Browsers Edge -Remove | Out-Null
+  Check "Remove for Edge alone leaves Chrome's" {
+    $null -eq (Dword $edgeRoot "PasswordManagerEnabled") -and (Dword $chromeRoot "PasswordManagerEnabled") -eq 0
+  }
+  & $script -Remove | Out-Null
+  Check "Remove later takes Chrome's back" {
+    $null -eq (Dword $chromeRoot "PasswordManagerEnabled") -and $null -eq (Dword $chromeRoot "NativeMessagingUserLevelHosts")
+  }
+  # A server address with anything a browser or the app would read as more
+  # than an address is refused, and nothing is written.
+  foreach ($bad in "https://user:pass@vault.example.test", "https://vault.example.test`n", "https://vault.example.test/`"x", "https://vault.example.test?x=1", "http://vault.example.test") {
+    $refused = $false
+    try { & $script -ServerUrl $bad | Out-Null } catch { $refused = $true }
+    Check "The server address $($bad.Trim()) is refused" { $refused -and $null -eq (Dword $chromeRoot "PasswordManagerEnabled") }
   }
   # Leave the policies applied for the browser check that follows.
   & $script -DisableCardAutofill | Out-Null
