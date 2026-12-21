@@ -7,7 +7,11 @@ never force-installed, and that each script that turns off Chrome's password
 manager, card autofill, or address autofill turns off Firefox's too, with the
 same options. And LocalVaults "on" for the app with --allow-local-vaults
 (-AllowLocalVaults on Windows), and nothing for it without (DESIGN.md, "The
-managed setting (piece 6)"). It installs nothing.
+managed setting (piece 6)"). And our extensions pinned to Chrome's and Edge's
+toolbar by ExtensionSettings, an entry with the pin and nothing else for our
+IDs only: in the Mac profile only with --pin, and by the Windows and Linux
+scripts unless -NoPin or --no-pin (DESIGN.md, "Pinned to the
+toolbar"). It installs nothing.
 
     python3 installer/macos/tests/test_profile.py
 """
@@ -33,6 +37,10 @@ EDGE = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 # "PassBundle's extension IDs"). It gets the extension's settings and is
 # never force-installed.
 OWN = "cenoidjoogmoieibpcokkafjnaabhokg"
+# Our pins: Chrome's ExtensionSettings field and Edge's, as Google's and
+# Microsoft's policy documentation name them.
+CHROME_PIN = {"toolbar_pin": "force_pinned"}
+EDGE_PIN = {"toolbar_state": "force_shown"}
 TOKEN = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJ0123456"
 JOIN = "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8"
 ORG_KEY = "gpfywOP9ms6QtlYF65DLr2GSIBBe-lYsna8wlVbDQYE"
@@ -135,6 +143,9 @@ check(
     == [f"{EDGE};https://edge.microsoft.com/extensionwebstorebase/v1/crx"],
 )
 check("it forces our two store extensions and nothing else", forced(p) == [CHROME, EDGE])
+# Not pinned without --pin: another profile of the MDM's may set
+# ExtensionSettings, and only one of the two would count.
+check("no extension settings without --pin", "ExtensionSettings" not in text and "toolbar_" not in text)
 check("our own ID isn't in a profile with nothing for the extension", OWN not in text)
 check("Chrome password manager off", items["com.google.Chrome"]["PasswordManagerEnabled"] is False)
 check("Edge password manager off", items["com.microsoft.Edge"]["PasswordManagerEnabled"] is False)
@@ -234,6 +245,7 @@ check("a Chrome extension loaded by hand gets the same settings", settings(chrom
 check("an Edge extension loaded by hand gets the same settings", settings(edge_own) == settings(edge_ext) == everything)
 check("our own ID is never force-installed", forced(p) == [CHROME, EDGE])
 check("our own ID is in the profile for those settings only", full_text.count(OWN) == 2)
+check("and no extension settings without --pin", "ExtensionSettings" not in full_text)
 check(
     "the agent gets the server address",
     items.get("com.passbundle.agent", {}).get("ServerUrl") == "https://vault.example.test",
@@ -315,9 +327,51 @@ check(
 check("a plain profile has no agent payload, so nothing for local vaults", "com.passbundle.agent" not in payloads(profile()[1]))
 check("a misspelled flag is refused", make("--allow-local-vault").returncode != 0)
 
+# --pin: Chrome's and Edge's payloads pin our extensions, the store's and a
+# build loaded by hand, with the pin and nothing else, and the rest of the
+# profile is as it is without it. A profile made without it replaces one
+# made with it, which takes the pin away.
+for args in ([], ["--server-url", "https://vault.example.test", "--enrollment-token", TOKEN, "--join-secret", JOIN, "--org-key", ORG_KEY]):
+    pinned_text, pinned_profile = profile(*args, "--pin")
+    unpinned_text, unpinned = profile(*args)
+    pinned, unpinned = payloads(pinned_profile), payloads(unpinned)
+    which = "with the extension's settings" if args else "plain"
+    check(f"--pin, {which}: a valid profile", is_valid_profile(pinned_profile))
+    check(
+        f"--pin, {which}: Chrome pins our extension to the toolbar, and a build loaded by hand, and nothing else",
+        pinned["com.google.Chrome"].get("ExtensionSettings") == {CHROME: CHROME_PIN, OWN: CHROME_PIN},
+    )
+    check(
+        f"--pin, {which}: Edge shows them on the toolbar, and nothing else",
+        pinned["com.microsoft.Edge"].get("ExtensionSettings") == {EDGE: EDGE_PIN, OWN: EDGE_PIN},
+    )
+    check(
+        f"--pin, {which}: only Chrome's and Edge's payloads have extension settings",
+        [item["PayloadType"] for item in pinned_profile["PayloadContent"] if "ExtensionSettings" in item]
+        == ["com.google.Chrome", "com.microsoft.Edge"],
+    )
+    check(
+        f"--pin, {which}: everything else as it is without it",
+        set(pinned) == set(unpinned)
+        and all({k: v for k, v in pinned[name].items() if k != "ExtensionSettings"} == unpinned[name] for name in pinned),
+    )
+    check(f"--pin, {which}: our own ID in the pins too", pinned_text.count(OWN) == (4 if args else 2))
+    check(f"--pin, {which}: still never force-installed", forced(pinned_profile) == [CHROME, EDGE])
+    check(f"--pin, {which}: the same options make the same profile", make(*args, "--pin").stdout == pinned_text)
+_, p = profile("--pin", "--browsers", "edge", "--disable-card-autofill")
+check(
+    "--pin with other options: Edge's pins only",
+    [item["PayloadType"] for item in p["PayloadContent"] if "ExtensionSettings" in item] == ["com.microsoft.Edge"]
+    and payloads(p)["com.microsoft.Edge"]["ExtensionSettings"] == {EDGE: EDGE_PIN, OWN: EDGE_PIN}
+    and forced(p) == [EDGE],
+)
+check("a misspelled --pin is refused", make("--pins").returncode != 0)
+check("--no-pin isn't the Mac's: without --pin there's no pin", make("--no-pin").returncode != 0)
+
 _, p = profile("--keep-browser-password-manager", "--browsers", "edge")
 items = payloads(p)
 check("one browser only, and Firefox untouched with nothing to turn off there", set(items) == {"com.microsoft.Edge"})
+check("and no pins without --pin", "ExtensionSettings" not in items["com.microsoft.Edge"])
 check("its password manager kept", "PasswordManagerEnabled" not in items["com.microsoft.Edge"])
 check("its native-messaging hosts still from /Library only", items["com.microsoft.Edge"]["NativeMessagingUserLevelHosts"] is False)
 
@@ -557,10 +611,95 @@ check(
 )
 
 # Nothing installs an extension in Firefox: ours isn't signed by Mozilla yet.
+# ExtensionSettings is Chrome's and Edge's only, for the pin; never in what
+# the scripts write for Firefox.
 for script in (MAKE, LINUX, WINDOWS):
     check(
         f"{script.parent.name}/{script.name} installs no Firefox extension",
-        not re.search(r"ExtensionSettings|\"Extensions\"|moz-extension|\.xpi", script.read_text(encoding="utf-8")),
+        not re.search(r"\"Extensions\"|moz-extension|\.xpi", script.read_text(encoding="utf-8")),
+    )
+make_text = MAKE.read_text(encoding="utf-8")
+make_firefox = re.search(r"^# Firefox reads its policies.*?^fi$", make_text, re.M | re.S)
+check(
+    "macos/make-profile.sh: Firefox's payload has no extension settings",
+    bool(make_firefox) and "ExtensionSettings" not in make_firefox.group(0),
+)
+check(
+    "linux/install-passbundle.sh: Firefox's file has no extension settings, written or added",
+    "ExtensionSettings" not in function(linux, "firefox_policy") and bool(merge) and "ExtensionSettings" not in merge.group(1),
+)
+check(
+    "windows/Install-PassBundle.ps1: Firefox's part has no extension settings, and no pin",
+    bool(windows_firefox) and "ExtensionSettings" not in windows_firefox and "Pin" not in windows_firefox,
+)
+
+# Pinned to the toolbar (DESIGN.md, "Pinned to the toolbar"): the same field
+# and value for each browser in every script, as Google's and Microsoft's
+# policy documentation name them, and the switch that leaves it out.
+for script in (MAKE, LINUX):
+    text = script.read_text(encoding="utf-8")
+    where = f"{script.parent.name}/{script.name}"
+    check(
+        f"{where} pins with Chrome's toolbar_pin and Edge's toolbar_state",
+        re.findall(r'^(CHROME|EDGE)_PIN_(FIELD|VALUE)="([a-z_]+)"$', text, re.M)
+        == [("CHROME", "FIELD", "toolbar_pin"), ("CHROME", "VALUE", "force_pinned"), ("EDGE", "FIELD", "toolbar_state"), ("EDGE", "VALUE", "force_shown")],
+    )
+check(
+    "macos/make-profile.sh pins only with --pin",
+    '    --pin) pin=yes ;;' in make_text and re.findall(r"^pin=(.*)$", make_text, re.M) == ['""'] and "--no-pin)" not in make_text,
+)
+check(
+    "linux/install-passbundle.sh pins unless --no-pin",
+    '    --no-pin) pin="" ;;' in linux and re.findall(r"^pin=(.*)$", linux, re.M) == ["yes"],
+)
+check(
+    "windows/Install-PassBundle.ps1 pins with Chrome's toolbar_pin and Edge's toolbar_state",
+    bool(
+        re.search(
+            r'\$Pins = @\{\s*Chrome = @\{ Field = "toolbar_pin"; Value = "force_pinned" \}\s*'
+            r'Edge   = @\{ Field = "toolbar_state"; Value = "force_shown" \}\s*\}',
+            windows,
+        )
+    ),
+)
+check(
+    "windows/Install-PassBundle.ps1 takes -NoPin as a switch, which takes our pins back, and -Remove takes them back too",
+    "[switch] $NoPin," in windows
+    and "if ($NoPin) { Remove-ToolbarPin $browser } else { Set-ToolbarPin $browser }" in windows
+    and bool(re.search(r"if \(\$Remove\) \{\s*Remove-ForcedExtension \$browser\s*Remove-ToolbarPin \$browser", windows)),
+)
+check(
+    "windows/Install-PassBundle.ps1 pins our IDs only: the store ID and our own",
+    windows.count("Get-ManagedExtensionIds $Browser") >= 3 and "function Get-ManagedExtensionIds([string] $Browser) {\n  @($Extensions[$Browser].Id, $OwnExtension)\n}" in windows,
+)
+
+# Linux: our own file has the pins for the store ID and our own, with the pin
+# and nothing else, when the script asks for them, and none otherwise.
+for browser_id, url, field, value, wanted in (
+    (CHROME, "https://clients2.google.com/service/update2/crx", "toolbar_pin", "force_pinned", CHROME_PIN),
+    (EDGE, "https://edge.microsoft.com/extensionwebstorebase/v1/crx", "toolbar_state", "force_shown", EDGE_PIN),
+):
+    lines = [
+        "extension_settings() { :; }",
+        f'OWN_EXTENSION="{OWN}"',
+        function(linux, "pins"),
+        function(linux, "policy"),
+        'keep_password_manager="" card="" address=""',
+    ]
+    pinned = shell(*lines, f'policy "{browser_id}" "{url}" "{field}" "{value}"')
+    unpinned = shell(*lines, f'policy "{browser_id}" "{url}"')
+    try:
+        pinned, unpinned = json.loads(pinned), json.loads(unpinned)
+    except (TypeError, ValueError):
+        pinned, unpinned = {}, {}
+    check(
+        f"linux/install-passbundle.sh: {field} pins {browser_id[0] * 4} and our own ID, with nothing else in the entries",
+        pinned.get("ExtensionSettings") == {browser_id: wanted, OWN: wanted}
+        and pinned.get("ExtensionInstallForcelist") == [f"{browser_id};{url}"],
+    )
+    check(
+        f"linux/install-passbundle.sh: without the pin, no extension settings ({browser_id[0] * 4})",
+        "ExtensionSettings" not in unpinned and {k: v for k, v in pinned.items() if k != "ExtensionSettings"} == unpinned,
     )
 
 if failures:
