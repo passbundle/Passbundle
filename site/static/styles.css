@@ -4974,6 +4974,15 @@ main.doc > .paper {
   margin-top: 24px;
 }
 
+/* Under a blog post: the one before it, the one after, and the list. */
+.paper .post-nav {
+  display: grid;
+  gap: 12px;
+  margin-top: 44px;
+  padding-top: 32px;
+  border-top: 1px solid var(--divider);
+}
+
 /* Numbered steps in a guide (and in Download's card for installing the
    extension). */
 .paper ol.steps,

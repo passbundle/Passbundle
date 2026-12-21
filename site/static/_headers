@@ -19,3 +19,9 @@ https://:project.pages.dev/*
 
 https://:version.:project.pages.dev/*
   X-Robots-Tag: noindex
+
+# The blog's feed. Every reader takes text/xml, and a browser shows it, with
+# feed.css, which the CSP allows. As application/rss+xml, Firefox would
+# download it, and browsers would ignore the styles.
+/blog/feed.xml
+  Content-Type: text/xml; charset=utf-8
