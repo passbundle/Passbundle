@@ -17,6 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { checkBlog } from "./blog-check.mjs";
 import { THEME_SCRIPT } from "./theme.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -205,7 +206,12 @@ if (org.length !== 1 || org[0].legalName !== site.legalName || org[0].name !== "
   problems.push("index.html: needs one Organization in its structured data, PassBundle with site.json's legalName");
 }
 if (app.length !== 1) problems.push("index.html: needs one SoftwareApplication in its structured data");
-for (const rel of structuredData.keys()) if (rel !== "index.html") problems.push(`${rel}: has structured data, which only the homepage has`);
+for (const rel of structuredData.keys()) {
+  if (rel !== "index.html" && !/^blog[\\/][^\\/]+[\\/]/.test(rel)) problems.push(`${rel}: has structured data, which only the homepage and the blog's posts have`);
+}
+
+// The blog and its feed (blog-check.mjs).
+const blog = checkBlog({ here, dist, origin: ORIGIN, pages: pageMeta, structuredData, sitemap, resolves, problems });
 
 // Before the hosted server exists: links.invites, with links.vault empty,
 // puts Request an invite where Sign in and Create an account will be, and
@@ -253,6 +259,7 @@ if (problems.length > 0) {
 }
 console.log(`site ok: ${REQUIRED.length} required paths, ${links} internal links, ${pageMeta.length} pages with their titles, descriptions, and previews`);
 console.log(search);
+console.log(blog);
 if (preServer) console.log("before the hosted server: Request an invite stands in for Sign in, and leads to /invite/ (site.json, links.invites)");
 else if (site.links.vault !== "" && site.links.invites !== "") console.log("links.invites isn't used: links.vault is filled in");
 if (blocking.length > 0) {
