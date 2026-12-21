@@ -7,8 +7,8 @@
 // - Vaultwarden shipping a newer web vault than the clients' base
 //   (passbundle-clients' .keykeeper-base). We follow the web vault Vaultwarden
 //   supports, not Bitwarden's newest: the server must understand the clients.
-// - Known vulnerabilities in what we ship (cargo audit for the server, the
-//   desktop agent, and the apps' core, npm audit of the clients' production
+// - Known vulnerabilities in what we ship (cargo audit for the server and
+//   every Rust project in passbundle-apps, npm audit of the clients' production
 //   dependencies), and in this repository's own tools: the offline signing
 //   tool, what packs the command-line tool, and the test rig.
 // - Apple's site data (apple/password-manager-resources: sites' password
@@ -189,6 +189,26 @@ async function raw(repo, ref, file) {
 
 const readJson = (path) => (path && fs.existsSync(path) ? JSON.parse(fs.readFileSync(path, "utf8")) : null);
 
+/** What each passbundle-apps project calls itself in the report. */
+const APPS_NAMES = { agent: "Desktop agent", core: "Apps' core" };
+
+/**
+ * The audits of every Rust project in passbundle-apps: one `cargo audit
+ * --json` file each in `dir`, named for the project's folder.
+ */
+export function appsAudits(dir) {
+  if (!dir || !fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith(".json"))
+    .sort()
+    .map((f) => {
+      const project = f.slice(0, -".json".length);
+      const name = APPS_NAMES[project] ?? `passbundle-apps ${project}`;
+      return { name: `${name} (cargo audit)`, findings: cargoFindings(readJson(`${dir}/${f}`)) };
+    });
+}
+
 async function main() {
   const args = Object.fromEntries(
     process.argv.slice(2).map((a) => a.replace(/^--/, "").split(/=(.*)/s).slice(0, 2)),
@@ -217,8 +237,7 @@ async function main() {
     clientReleases.find((r) => !r.prerelease && r.tag_name.startsWith(prefix))?.tag_name;
   const audits = [
     { name: "Server (cargo audit)", findings: cargoFindings(readJson(args["cargo-server"])) },
-    { name: "Desktop agent (cargo audit)", findings: cargoFindings(readJson(args["cargo-agent"])) },
-    { name: "Apps' core (cargo audit)", findings: cargoFindings(readJson(args["cargo-core"])) },
+    ...appsAudits(args["cargo-apps"]),
     { name: "Offline signing tool (cargo audit)", findings: cargoFindings(readJson(args["cargo-release-signing"])) },
     { name: "Clients (npm audit, production)", npm: true, findings: npmFindings(readJson(args["npm-clients"])) },
     { name: "Command-line tool's packing (npm audit)", npm: true, findings: npmFindings(readJson(args["npm-cli"])) },

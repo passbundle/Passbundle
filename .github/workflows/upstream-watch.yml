@@ -64,9 +64,9 @@ jobs:
         with:
           repository: passbundle/passbundle-apps
           path: apps
+          # Every Cargo.lock, at any depth: each of its Rust projects.
           sparse-checkout: |
-            agent/Cargo.lock
-            core/Cargo.lock
+            Cargo.lock
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -81,8 +81,14 @@ jobs:
         # what. Every lockfile in this repository is here (watch.test.mjs).
         run: |
           cargo audit --json --file server/Cargo.lock > server-audit.json || true
-          cargo audit --json --file apps/agent/Cargo.lock > agent-audit.json || true
-          cargo audit --json --file apps/core/Cargo.lock > core-audit.json || true
+          # Every lockfile passbundle-apps has, by the list git keeps, so one
+          # that wasn't checked out stops the watch instead of going unaudited.
+          mkdir -p apps-audit
+          for lock in $(git -C apps ls-files '*Cargo.lock'); do
+            [ -f "apps/$lock" ] || { echo "::error::apps/$lock wasn't checked out"; exit 1; }
+            name=$(dirname "$lock" | tr / -)
+            cargo audit --json --file "apps/$lock" > "apps-audit/$name.json" || true
+          done
           cargo audit --json --file tools/release-signing/Cargo.lock > release-signing-audit.json || true
           (cd clients && npm audit --omit=dev --package-lock-only --json > ../npm-audit.json) || true
           (cd tools/cli && npm audit --package-lock-only --json > ../../npm-cli-audit.json) || true
@@ -95,8 +101,8 @@ jobs:
           CLIENTS_REF: ${{ steps.refs.outputs.clients }}
         run: |
           node tools/upstream-watch/watch.mjs \
-            --cargo-server=server-audit.json --cargo-agent=agent-audit.json \
-            --cargo-core=core-audit.json --cargo-release-signing=release-signing-audit.json \
+            --cargo-server=server-audit.json --cargo-apps=apps-audit \
+            --cargo-release-signing=release-signing-audit.json \
             --npm-clients=npm-audit.json --npm-cli=npm-cli-audit.json --npm-e2e=npm-e2e-audit.json \
             --server-ref="$SERVER_REF" --clients-ref="$CLIENTS_REF" --out=report.md
           tee -a "$GITHUB_STEP_SUMMARY" < report.md
