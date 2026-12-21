@@ -694,9 +694,7 @@ function Remove-Agent {
   Write-Output "Removed the PassBundle desktop agent and app"
 }
 
-if ($Remove) {
-  Remove-Agent
-} else {
+if (-not $Remove) {
   $withAgent = Test-AgentSource
   $withApp = Test-AppSource
   if ($withAgent) {
@@ -727,6 +725,8 @@ foreach ($browser in $Browsers) {
     foreach ($name in "PasswordManagerEnabled", "AutofillCreditCardEnabled", "AutofillAddressEnabled", "NativeMessagingUserLevelHosts") {
       Remove-OwnAutofillPolicy $browser $root $name
     }
+    $hostKey = Join-Path $HostRoots[$browser] $HostName
+    if (Test-Path $hostKey) { Remove-Item -Path $hostKey -Recurse -Force }
     Write-Output "Removed PassBundle policies for $browser"
     continue
   }
@@ -743,11 +743,30 @@ foreach ($browser in $Browsers) {
   Write-Output "Applied PassBundle policies for $browser"
 }
 
+# -Remove for some browsers takes away only theirs. The desktop agent, the
+# app, the machine's PassBundle policy, and Firefox's policies are for every
+# browser, so they go only once no other browser has our extension forced.
+$keptIn = @(if ($Remove) {
+    foreach ($browser in @($PolicyRoots.Keys | Where-Object { $Browsers -notcontains $_ })) {
+      $ext = $Extensions[$browser]
+      $forced = @(Get-ForcelistEntries (Join-Path $PolicyRoots[$browser] "ExtensionInstallForcelist")) |
+        Where-Object { $_.Value -like "$($ext.Id);*" -or $_.Value -eq $ext.Id }
+      if ($forced) { $browser }
+    }
+  })
+if ($Remove -and $keptIn) {
+  Write-Output "PassBundle stays in $($keptIn -join ' and '), so the desktop agent, the app, and Firefox's policies stay too. Run -Remove for every browser to remove them."
+} elseif ($Remove) {
+  Remove-Agent
+}
+
 # Firefox: its password manager, and card and address autofill, as the
 # options say. A run with -KeepBrowserPasswordManager takes back the password
 # policies this script set before, as a run without the card and address
 # options takes those back.
-if ($Remove) {
+if ($Remove -and $keptIn) {
+  # Left as they are (above).
+} elseif ($Remove) {
   foreach ($name in $FirefoxPasswordPolicies + @("AutofillCreditCardEnabled", "AutofillAddressEnabled")) {
     Remove-OwnAutofillPolicy "Firefox" $FirefoxRoot $name
   }

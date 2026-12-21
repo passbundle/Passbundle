@@ -555,15 +555,35 @@ if ($env:KK_SKIP_REMOVE -ne "1") {
     Check "Remove uninstalls the app installed alone" { -not (Test-Path $installDir) }
     Remove-Item -Path $appOnly -Recurse -Force -ErrorAction SilentlyContinue
   }
-  # Removing from one browser, and later from the other: each gets its own back.
-  & $script | Out-Null
-  & $script -Browsers Edge -Remove | Out-Null
+  # Removing from one browser, and later from the other: each gets its own
+  # back, and what's for every browser (the agent, the app, the machine's
+  # PassBundle policy, Firefox's policies) stays until the last one goes.
+  & $script -ServerUrl "$serverUrl/" -OrgKey $orgKey | Out-Null
+  $said = @(& $script -Browsers Edge -Remove)
   Check "Remove for Edge alone leaves Chrome's" {
     $null -eq (Dword $edgeRoot "PasswordManagerEnabled") -and (Dword $chromeRoot "PasswordManagerEnabled") -eq 0
+  }
+  Check "Remove for Edge alone leaves Firefox's policies, and says why" {
+    (Dword $firefoxRoot "PasswordManagerEnabled") -eq 0 -and @($said -like "PassBundle stays in Chrome*").Count -eq 1
+  }
+  if ($haveAgent -or $haveApp) {
+    Check "Remove for Edge alone leaves the agent, the app, and the server they read" {
+      (Test-Path $installDir) -and (RegValue $agentPolicy "ServerUrl") -eq $serverUrl
+    }
+  }
+  if ($haveAgent) {
+    Check "Remove for Edge alone takes Edge's native-messaging host and leaves Chrome's" {
+      -not (Test-Path "HKLM:\SOFTWARE\Microsoft\Edge\NativeMessagingHosts\com.passbundle.agent") -and
+      (Test-Path "HKLM:\SOFTWARE\Google\Chrome\NativeMessagingHosts\com.passbundle.agent")
+    }
   }
   & $script -Remove | Out-Null
   Check "Remove later takes Chrome's back" {
     $null -eq (Dword $chromeRoot "PasswordManagerEnabled") -and $null -eq (Dword $chromeRoot "NativeMessagingUserLevelHosts")
+  }
+  Check "and everything for every browser" {
+    -not (Test-Path $installDir) -and -not (Test-Path $agentPolicy) -and $null -eq (Dword $firefoxRoot "PasswordManagerEnabled") -and
+    -not ($hostKeys | Where-Object { Test-Path $_ })
   }
   # A server address with anything a browser or the app would read as more
   # than an address is refused, and nothing is written.
