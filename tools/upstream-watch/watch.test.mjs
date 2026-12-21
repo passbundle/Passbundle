@@ -171,3 +171,20 @@ test("the site data's commit comes from the generated file's header", () => {
   assert.equal(siteDataCommit(header), "0879dd8857d87150a6221d075933a51bef988766");
   assert.equal(siteDataCommit("export const X = {};"), null);
 });
+
+test("the watch audits every lockfile in this repository", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const root = new URL("../../", import.meta.url);
+  const workflow = fs.readFileSync(new URL(".github/workflows/upstream-watch.yml", root), "utf8");
+  const lockfiles = execFileSync("git", ["ls-files", "*Cargo.lock", "*package-lock.json"], { cwd: root, encoding: "utf8" })
+    .split("\n")
+    .filter(Boolean);
+  assert.ok(lockfiles.length >= 3, `lockfiles found: ${lockfiles}`);
+  for (const file of lockfiles) {
+    const audited = file.endsWith("Cargo.lock")
+      ? `cargo audit --json --file ${file}`
+      : `cd ${file.replace(/\/package-lock\.json$/, "")} && npm audit --package-lock-only`;
+    assert.ok(workflow.includes(audited), `upstream-watch.yml doesn't audit ${file}`);
+  }
+});

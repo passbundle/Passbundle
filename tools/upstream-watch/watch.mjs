@@ -9,7 +9,8 @@
 //   supports, not Bitwarden's newest: the server must understand the clients.
 // - Known vulnerabilities in what we ship (cargo audit for the server, the
 //   desktop agent, and the apps' core, npm audit of the clients' production
-//   dependencies).
+//   dependencies), and in this repository's own tools: the offline signing
+//   tool, what packs the command-line tool, and the test rig.
 // - Apple's site data (apple/password-manager-resources: sites' password
 //   rules and change-password pages) changed since the commit the clients
 //   take it from.
@@ -218,7 +219,10 @@ async function main() {
     { name: "Server (cargo audit)", findings: cargoFindings(readJson(args["cargo-server"])) },
     { name: "Desktop agent (cargo audit)", findings: cargoFindings(readJson(args["cargo-agent"])) },
     { name: "Apps' core (cargo audit)", findings: cargoFindings(readJson(args["cargo-core"])) },
+    { name: "Offline signing tool (cargo audit)", findings: cargoFindings(readJson(args["cargo-release-signing"])) },
     { name: "Clients (npm audit, production)", npm: true, findings: npmFindings(readJson(args["npm-clients"])) },
+    { name: "Command-line tool's packing (npm audit)", npm: true, findings: npmFindings(readJson(args["npm-cli"])) },
+    { name: "Test rig (npm audit)", npm: true, findings: npmFindings(readJson(args["npm-e2e"])) },
   ];
   const accepted = JSON.parse(fs.readFileSync(new URL("./accepted.json", import.meta.url), "utf8"));
   // The site data's commit, and whether Apple changed its quirks since.
