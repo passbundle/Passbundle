@@ -442,8 +442,26 @@ test.describe("where plans are enforced", () => {
     expectOk(made);
     const scimToken = made.body.newToken as string;
     const apiToken = await orgApiToken(request, api, owner, orgId);
+    // And a policy turned on: Remove individual vault (5), which the
+    // member's apps are sent to apply.
+    const kindsSentTo = async (who: Account) => {
+      const sync = await api.call(who, "GET", "/api/sync?excludeDomains=true");
+      expectOk(sync);
+      return sync.body.policies
+        .filter((p: { organizationId: string }) => p.organizationId === orgId)
+        .map((p: { type: number }) => p.type);
+    };
+    expectOk(await api.call(owner, "PUT", `/api/organizations/${orgId}/policies/5`, { policy: { enabled: true, data: null } }));
+    expect(await kindsSentTo(member)).toContain(5);
 
     await operator.set(orgId, families());
+
+    // The policy it had stays stored, for its owners to read and turn off,
+    // and nothing applies it: the member's apps aren't sent it.
+    const stored = await api.call(owner, "GET", `/api/organizations/${orgId}/policies`);
+    expectOk(stored);
+    expect(stored.body.data.map((p: { type: number }) => p.type)).toContain(5);
+    expect(await kindsSentTo(member)).not.toContain(5);
 
     // Policies: none turned on, and turning one off goes on.
     const policy = (enabled: boolean) =>
@@ -552,6 +570,7 @@ test.describe("where plans are enforced", () => {
 
     // Business again: each is there again.
     await operator.set(orgId, business());
+    expect(await kindsSentTo(member)).toContain(5);
     expectOk(await policy(true));
     expectOk(await api.call(owner, "POST", `/api/organizations/${orgId}/groups`, aGroup("Kids")));
     expect((await eventLog(api, owner, orgId)).length).toBeGreaterThan(0);

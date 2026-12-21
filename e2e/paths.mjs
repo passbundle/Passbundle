@@ -138,6 +138,11 @@ export const streamingSecondServerPort = process.env.KK_STREAMING_SECOND_SERVER_
 // start themselves.
 export const familyLinkServerPort = process.env.KK_FAMILY_LINK_SERVER_PORT ?? "8180";
 export const familyLinkUiServerPort = process.env.KK_FAMILY_LINK_UI_SERVER_PORT ?? "8181";
+// A server that enforces plans and isn't taking new accounts, as the hosted
+// service is while it's invite-only, with the admin page on, which the tests
+// of signing up with a family's invite link start themselves (tests/api/
+// family-sign-up.spec.ts).
+export const familySignUpServerPort = process.env.KK_FAMILY_SIGN_UP_SERVER_PORT ?? "8182";
 // A server that may push to phones' endpoints on 127.0.0.1, trusting the
 // stand-in push service's certificate, with the new-device check on, which
 // the push tests start themselves (tests/api/unified-push.spec.ts).
