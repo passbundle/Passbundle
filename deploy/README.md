@@ -218,7 +218,7 @@ Each can also be read from a file named by the same setting with `_FILE` on the 
 | `BILLING_WEBHOOK_SECRET` | none | The webhook endpoint's signing secret (`whsec_...`). |
 | `BILLING_WEBHOOK_SECRET_OLD` | none | While you roll the signing secret in Stripe: the old one. Remove it when Stripe stops signing with it (at most 7 days). |
 | `BILLING_API_BASE` | empty | Leave it empty: Stripe's own address. Tests set a loopback address, and the server won't start with it set beside a live key. |
-| `BILLING_INVOICE_SCHEDULE` | `0 35 * * * *` | When the month job runs (hourly): it invoices the month just ended on its first run after the month ends, and a month Stripe couldn't take on the next. Blank turns billing by the day off. Only where `PLANS_ENFORCED` and `BILLING_PROVIDER` are set. |
+| `BILLING_INVOICE_SCHEDULE` | `0 35 * * * *` | When the month job runs (hourly): it invoices the month just ended on its first run after the month ends, and every month Stripe couldn't take yet, oldest first, on each run until it can. Blank turns billing by the day off. Only where `PLANS_ENFORCED` and `BILLING_PROVIDER` are set. |
 | `BILLING_SEAT_PRICES_MSP` | none | An MSP's seat a month, at each pool size where the price changes: `1:1.50,500:1.25,2500:1.00` is $1.50 a seat from 1 seat, $1.25 from 500, and $1.00 from 2,500. Monthly prices: there are no one-year commitments until after launch. Environment only. Needed while `BILLING_INVOICE_SCHEDULE` isn't blank. |
 | `BILLING_SEAT_PRICES_BUSINESS` | none | A Business organization's seat a month, the same way: `1:2.00,250:1.75`. Environment only. Needed while `BILLING_INVOICE_SCHEDULE` isn't blank. |
 
