@@ -291,6 +291,7 @@ The Flutter app calls the core through plain C functions (`core/src/ffi.rs`), wi
 - Each call about an account takes the account's id on this device first: the one the screens showed when the call was made (`Core.account`), so a slow call can't land on another account the screens switched to meanwhile. "" is the account being signed in to; an id that isn't here sees an app with nothing in it. DESIGN.md, "Several accounts in the apps". A local vault's id is taken too, by the calls about a vault, and refused by an account's ("A local vault in the core", "The bridge", below).
 - Calls that take a while (signing in, unlocking, syncing, saving) run on a background isolate, and the screens don't read from the core while one runs.
 - Calls that wait on the network or the desktop agent's socket run on a thread of the core's own. Dart signals the threads that run Dart (its profiler does, in debug builds), and a signal arriving during a blocking read or connect ends it with "Interrupted system call". The Android tests found this.
+- **A panic never crosses it.** Each call catches one and answers in words ("Something went wrong inside PassBundle"), and one that got past that would stop the app at the function's edge, never unwind into Dart or Swift. Pointers that come with a length may be null. The calls for tests are only in test builds. `core/tests/bridge.rs` reads the code of every function on both bridges (C's and Android's) and fails on one that misses any of these.
 
 ## Unlock with Windows Hello or Touch ID
 
