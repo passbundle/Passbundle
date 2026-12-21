@@ -47,9 +47,11 @@ function emailDomain(name) {
 
 /**
  * A website's host, or null for anything that isn't a website: with "://",
- * only http and https; without, the whole text is the address. The host is
- * what comes before the first "/", "?", or "#", without anything up to an
- * "@" and without a ":port". No URL parser, so every app reads it the same.
+ * only http and https; without, the whole text is the address, unless what
+ * follows its first ":" isn't a port ("mailto:"). The host is what comes
+ * before the first "/", "\\", "?", or "#" (browsers read a backslash there as
+ * a slash), without anything up to an "@" and without a ":port"; an IPv6
+ * address keeps its brackets. No URL parser, so every app reads it the same.
  */
 function host(uri) {
   let rest = String(uri ?? "").trim();
@@ -61,16 +63,18 @@ function host(uri) {
     }
     rest = rest.slice(marker + 3);
   }
-  const end = rest.search(/[/?#]/);
-  let h = end >= 0 ? rest.slice(0, end) : rest;
+  let h = rest.split(/[/\\?#]/)[0];
+  if (marker < 0 && !h.startsWith("[")) {
+    const [, ...after] = h.split(":");
+    if (!/^\d*$/.test(after.join(":"))) {
+      return null;
+    }
+  }
   const at = h.lastIndexOf("@");
   if (at >= 0) {
     h = h.slice(at + 1);
   }
-  const colon = h.indexOf(":");
-  if (colon >= 0) {
-    h = h.slice(0, colon);
-  }
+  h = h.startsWith("[") && h.includes("]") ? h.slice(0, h.indexOf("]") + 1) : h.split(":")[0];
   h = domain(h);
   return h === "" ? null : h;
 }

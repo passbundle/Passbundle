@@ -68,7 +68,12 @@ async function synced(api: Api, who: Account) {
   const sync = await api.call(who, "GET", "/api/sync");
   expect(sync.status, JSON.stringify(sync.body)).toBe(200);
   return sync.body as {
-    collections: { id: string; type: number; defaultUserCollectionEmail: string | null }[];
+    collections: {
+      id: string;
+      name: string;
+      type: number;
+      defaultUserCollectionEmail: string | null;
+    }[];
     ciphers: { id: string; keykeeperSortedAt: string | null }[];
     profile: { organizations: { id: string; keykeeperWorkSites?: string[] }[] };
   };
@@ -211,7 +216,11 @@ test("each member gets a folder of their own: made at confirm or by an owner or 
   for (const who of [owner, admin]) {
     expect((await api.call(who, "GET", `/api/ciphers/${saved.body.id}/admin`)).status, who.email).toBe(200);
   }
-  expect((await api.call(ben, "GET", `/api/ciphers/${saved.body.id}`)).status).toBe(404);
+  // A coworker is refused it (upstream's answer for an item someone can't
+  // open), and gets nothing of it.
+  const theirs = await api.call(ben, "GET", `/api/ciphers/${saved.body.id}`);
+  expect(theirs.status).toBe(400);
+  expect(JSON.stringify(theirs.body)).not.toContain(saved.body.name);
 
   // When Ana leaves, her folder stays with the organization, under her email,
   // with what's in it. If she joins again, she gets a new one.
@@ -327,8 +336,7 @@ test("a login an import sorted: marked once, only what the person's own import j
   expect(marked.status, JSON.stringify(marked.body)).toBe(200);
   expect(marked.body.marked).toEqual([sorted, alsoElsewhere]);
   expect((await mark(null, [sorted])).status).toBe(401);
-  // Once: marking again, with or without a date, changes nothing, and an
-  // app's date isn't taken.
+  // Once: marking again, with or without a date, changes nothing.
   expect((await mark(ana, [sorted])).body.marked).toEqual([]);
   expect((await mark(ana, [sorted], new Date(Date.now() - 6 * DAY).toISOString())).body.marked).toEqual([]);
   const markedAt = (await synced(api, ana)).ciphers.find((c) => c.id === sorted)?.keykeeperSortedAt;
@@ -337,6 +345,20 @@ test("a login an import sorted: marked once, only what the person's own import j
   // A personal account marks its own Personal items, just made.
   const own = (await savePersonal(api, personal)).body.id as string;
   expect((await mark(personal, [own, sorted])).body.marked).toEqual([own]);
+  // One moved there from the other account keeps the date it was first
+  // sorted: earlier only, and never one that can't be read.
+  const markedWhen = async (id: string) =>
+    Date.parse((await synced(api, personal)).ciphers.find((c) => c.id === id)!.keykeeperSortedAt!);
+  const first = Date.now() - 6 * DAY;
+  const movedHere = (await savePersonal(api, personal)).body.id as string;
+  expect((await mark(personal, [movedHere], "yesterday")).status).toBe(400);
+  expect((await mark(personal, [movedHere], new Date(first).toISOString())).body.marked).toEqual([
+    movedHere,
+  ]);
+  expect(Math.abs((await markedWhen(movedHere)) - first)).toBeLessThan(2000);
+  const fromAhead = (await savePersonal(api, personal)).body.id as string;
+  await mark(personal, [fromAhead], new Date(Date.now() + 6 * DAY).toISOString());
+  expect(await markedWhen(fromAhead)).toBeLessThan(Date.now() + 60_000);
 
   // Ana's sync says when; the owner's doesn't.
   expect((await synced(api, ana)).ciphers.find((c) => c.id === notSorted)?.keykeeperSortedAt ?? null).toBeNull();
@@ -362,6 +384,27 @@ test("a login an import sorted: marked once, only what the person's own import j
   expect(both.status, JSON.stringify(both.body)).toBe(200);
   expect((await move(ana, alsoElsewhere)).status).toBe(400);
 
+  // Nor while the organization hides its password from her, or takes share
+  // away: the same folder, with what she gets changed by the owner.
+  const access = async (hidePasswords: boolean) => {
+    const name = (await synced(api, owner)).collections.find((c) => c.id === anaFolder)!.name;
+    const members = await api.call(owner, "GET", `/api/organizations/${orgId}/users`);
+    const anaId = members.body.data.find((m: { userId: string }) => m.userId === ana.userId).id;
+    const users = [{ id: anaId, readOnly: false, hidePasswords, manage: false }];
+    const saved = await api.call(
+      owner,
+      "PUT",
+      `/api/organizations/${orgId}/collections/${anaFolder}`,
+      { name, users, groups: [] },
+    );
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+  };
+  await access(true);
+  const hidden = await move(ana, sorted);
+  expect(hidden.status).toBe(400);
+  expect(JSON.stringify(hidden.body)).toContain("Your organization doesn't let you see");
+  await access(false);
+
   const moved = await move(ana, sorted);
   expect(moved.status, JSON.stringify(moved.body)).toBe(200);
   // Into the organization's trash, where the owner restores it.
@@ -371,6 +414,10 @@ test("a login an import sorted: marked once, only what the person's own import j
   const restored = await api.call(owner, "PUT", `/api/ciphers/${sorted}/restore-admin`);
   expect(restored.status, JSON.stringify(restored.body)).toBe(200);
   expect((await api.call(owner, "GET", `/api/ciphers/${sorted}/admin`)).body.deletedDate ?? null).toBeNull();
+  // The owner took it back: it's the organization's to keep now.
+  const again = await move(ana, sorted);
+  expect(again.status).toBe(400);
+  expect(JSON.stringify(again.body)).toContain("Someone else at your organization has changed this item");
   // Never silent: the organization's log names the item.
   const events = await api.call(owner, "GET", `/api/organizations/${orgId}/events?${range()}`);
   expect(events.status).toBe(200);
