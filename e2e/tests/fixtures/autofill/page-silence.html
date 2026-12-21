@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sign in</title>
+  </head>
+  <body>
+    <!-- A plain site's sign-in form. The page-silence tests script it, as any
+         page can, and check that the extension tells it nothing (DESIGN.md,
+         "What a web page learns from the extension"). -->
+    <form id="login" action="/page-silence.html" method="post">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username webauthn" />
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" />
+      <button type="submit">Sign in</button>
+    </form>
+    <script>
+      // What the page hears, and every node added to it since the last reset.
+      const heard = [];
+      const posted = new Set();
+      let added = 0;
+      window.addEventListener("message", (event) => {
+        const data = event.data;
+        if (data && typeof data === "object" && typeof data.command === "string") {
+          heard.push(data.command);
+        }
+      });
+      new MutationObserver((records) => {
+        for (const record of records) added += record.addedNodes.length;
+      }).observe(document, { childList: true, subtree: true });
+      window.silence = {
+        post(message) {
+          posted.add(message.command);
+          window.postMessage(message, "*");
+        },
+        // Messages with a command the page didn't post itself: an answer.
+        replies: () => heard.filter((command) => !posted.has(command)),
+        added: () => added,
+        reset() {
+          heard.length = 0;
+          added = 0;
+        },
+      };
+    </script>
+  </body>
+</html>
