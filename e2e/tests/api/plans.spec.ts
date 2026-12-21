@@ -55,12 +55,14 @@ const HOUR = 3_600_000;
 /** PLAN_GRACE_DAYS as the server ships it (the owner's answer, December 6, 2026). */
 const GRACE = 7 * DAY;
 /**
- * The trial the site promises (`site/site.json`), which has to be
- * PLAN_TRIAL_DAYS as the server ships it: the trial tests below check the
- * server's trials are this long.
+ * The trials the site and the Terms promise (`site/site.json`): a business's,
+ * which has to be PLAN_TRIAL_DAYS as the server ships it, and an MSP's,
+ * PLAN_MSP_TRIAL_DAYS. The servers here set neither, and the trial tests
+ * below check their trials are exactly this long.
  */
-const SITE_PRICES = JSON.parse(fs.readFileSync(path.join(e2eDir, "../site/site.json"), "utf8")).prices;
+const { prices: SITE_PRICES, offers: SITE_OFFERS } = JSON.parse(fs.readFileSync(path.join(e2eDir, "../site/site.json"), "utf8"));
 const TRIAL = Number(SITE_PRICES.trialDays) * DAY;
+const MSP_TRIAL = Number(SITE_OFFERS.mspTrialDays) * DAY;
 /**
  * The least an organization's plan gives for attachments, as the Pricing page
  * says it (`site/site.json`), which has to be PLAN_ORG_STORAGE_MIN_GB as the
@@ -1113,7 +1115,7 @@ test.describe("where plans are enforced", () => {
     expect((await profileOf(api, owner)).keykeeperPlan).toEqual({ ...noPlan("free", true), storageGb: 5 });
   });
 
-  test("a new MSP's pool gets 30 days too, which cover its clients, and a client that leaves gets 30 days of its own from then", async ({
+  test("a new MSP's pool gets 60 days, which cover its clients, and a client that leaves gets 30 days of its own from then", async ({
     request,
   }) => {
     test.setTimeout(120_000);
@@ -1121,6 +1123,7 @@ test.describe("where plans are enforced", () => {
     const admin = await api.account("plans-trial-msp-admin");
     const before = Date.now();
     const mspId = await api.msp(admin, "Plans Trial MSP");
+    const after = Date.now();
     const clientId = await api.client(admin, mspId, "Plans Trial Client");
     const clientOwner = await api.account("plans-trial-client-owner");
     await api.addMember(admin, clientId, clientOwner, "owner");
@@ -1129,7 +1132,9 @@ test.describe("where plans are enforced", () => {
     expect(pool.status).toBe(200);
     expect(pool.body).toMatchObject({ plan: "msp", state: "trial", freeWhy: "trial", until: null, storageGb: null });
     const freeUntil = moment(pool.body.freeUntil)!;
-    expect(freeUntil).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000 + TRIAL);
+    // PLAN_MSP_TRIAL_DAYS as the server ships it: 60 days from the moment it's made.
+    expect(freeUntil).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000 + MSP_TRIAL);
+    expect(freeUntil).toBeLessThanOrEqual(after + MSP_TRIAL);
     expect(moment(pool.body.endsAt)).toBe(freeUntil);
     expect((await profileOf(api, admin)).premiumFromOrganization).toBe(true);
     // The client is the pool's, and has no row of its own.
@@ -1145,6 +1150,15 @@ test.describe("where plans are enforced", () => {
       canManage: false,
     });
 
+    // An MSP found with no plan (here, its pool's row removed) gets its 60
+    // days from that moment.
+    expect((await operator.remove("msps", mspId)).status).toBe(200);
+    const found = Date.now();
+    const again = await api.call(admin, "GET", `/api/keykeeper/plan?msp=${mspId}`);
+    expect(again.body).toMatchObject({ plan: "msp", state: "trial", freeWhy: "trial" });
+    expect(moment(again.body.freeUntil)).toBeGreaterThanOrEqual(Math.floor(found / 1000) * 1000 + MSP_TRIAL);
+    expect(moment(again.body.freeUntil)).toBeLessThanOrEqual(Date.now() + MSP_TRIAL);
+
     // The pool ends; the client leaves its MSP, and from that moment has
     // 30 days of its own to make its own arrangement.
     await operator.set("msps", mspId, paidUntil("msp", fromNow(-10 * DAY), false));
@@ -1156,6 +1170,7 @@ test.describe("where plans are enforced", () => {
     expect(org.usersGetPremium).toBe(true);
     expect(org.keykeeperPlan).toMatchObject({ plan: "business", state: "trial", coveredBy: null, canManage: true });
     expect(moment(org.keykeeperPlan.freeUntil)).toBeGreaterThanOrEqual(Math.floor(left / 1000) * 1000 + TRIAL);
+    expect(moment(org.keykeeperPlan.freeUntil)).toBeLessThanOrEqual(Date.now() + TRIAL);
     expect((await operator.read("organizations", clientId)).body.plan).toMatchObject({ freeWhy: "trial", setBy: "server" });
   });
 

@@ -531,10 +531,10 @@ test.describe("where plans are enforced, Stripe is the payment provider, and bil
     const api = new Api(request);
     const admin = await api.account("invoices-card");
     const mspId = await api.msp(admin, "Invoices Card MSP");
-    // A new MSP's pool gets the same 30-day trial as a Business organization (decision 10).
+    // A new MSP's pool gets a trial of 60 days, twice a Business organization's (decision 10).
     const trial = await planOf(api, admin, `?msp=${mspId}`);
     expect(trial).toMatchObject({ plan: "msp", state: "trial", freeWhy: "trial", canManage: true, canPay: true });
-    expect(new Date(trial.freeUntil).getTime() - Date.now()).toBeGreaterThan(29 * DAY);
+    expect(new Date(trial.freeUntil).getTime() - Date.now()).toBeGreaterThan(59 * DAY);
 
     const before = (await stripe.calls()).length;
     const asked = await api.call(admin, "POST", "/api/keykeeper/plan/pay", { msp: mspId, plan: "msp" });
