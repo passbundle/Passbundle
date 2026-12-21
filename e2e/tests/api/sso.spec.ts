@@ -1310,6 +1310,7 @@ test("sign-up can't set a master password on an invitation single sign-on linked
           publicKey: publicKey(`someone-else-${email}`),
           encryptedPrivateKey: encString(`someone-else-private-key-${email}`),
         },
+        ...standInKemKeys(),
         kdf: 0,
         kdfIterations: 600000,
       },
@@ -1359,6 +1360,7 @@ test("sign-up can't set a master password on an invitation single sign-on linked
     masterPasswordHint: null,
     orgIdentifier: identifier,
     keys: { publicKey: publicKey(email), encryptedPrivateKey: encString(`private-key-${email}`) },
+    ...standInKemKeys(),
     kdf: 0,
     kdfIterations: 600000,
   });
