@@ -7,7 +7,7 @@ description: How PassBundle protects your vault: encryption on your device, a se
 
 <h2>Your vault is encrypted on your device</h2>
 <ul>
-  <li><strong>Your master password never leaves your device.</strong> PassBundle turns it into a key with PBKDF2-SHA256 at 600,000 rounds, or Argon2id if you choose it, salted with your email address.</li>
+  <li><strong>Your master password never leaves your device.</strong> PassBundle turns it into a key with Argon2id (64 MiB of memory, 6 passes, 4 lanes), or PBKDF2-SHA256 at 600,000 rounds or more if you choose it, salted with your email address.</li>
   <li><strong>Everything in your vault is encrypted with AES-256</strong>, with an HMAC-SHA256 check on every item, before it's saved or synced. That includes names, usernames, website addresses, notes, and files, as well as passwords.</li>
   <li><strong>Sharing keeps the encryption.</strong> Each organization's shared folders are encrypted with the organization's own key, which travels to each member encrypted to that member's own RSA key. The server passes it along but can't open it.</li>
   <li><strong>Sends</strong> are encrypted with a key that's only in the link you share, never on our servers.</li>
@@ -41,7 +41,7 @@ description: How PassBundle protects your vault: encryption on your device, a se
   <li><strong>Install commands are credentials.</strong> Each one is random and can be limited to your email domains or replaced at any time. Joins through it are recorded.</li>
   <li><strong>Everything an MSP does is logged</strong>, with who, when, from where, and in which client.</li>
   <li><strong>Directory tokens are scoped and shown once.</strong> An organization's Entra provisioning token reaches only that organization's people and groups, is stored hashed, and can be replaced or revoked at any time.</li>
-  <li><strong>No remote control.</strong> PassBundle's Windows app takes no commands from the server, so a compromised server can't run anything on your computers. It installs only updates signed with PassBundle's release key. While the apps are test builds, that's a test key; for launch, signing moves to a key kept offline. A copy your RMM installed, and the desktop agent, don't update themselves: the app says when a new version is out, and your RMM installs it.</li>
+  <li><strong>No remote control.</strong> PassBundle's Windows app takes no commands from the server, so a compromised server can't run anything on your computers. It installs only updates signed with PassBundle's release key. While the apps are test builds, that's a test key; for launch, signing moves to a key kept offline. From then on, a copy your RMM installed on Windows checks every day for a release signed with that key and installs it, the app and the desktop agent together, unless the install script ran with <code>-DisableAgentUpdates</code>. Until then, and on a Mac or Linux, your RMM installs new versions of the copies it installed.</li>
 </ul>
 
 <h2>Reporting a vulnerability</h2>
