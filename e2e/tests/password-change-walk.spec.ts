@@ -71,6 +71,32 @@ async function changeStatus(context: BrowserContext) {
   });
 }
 
+/** Posts a hand-off and a question about results in a page, and answers with what's posted back within 2 seconds. */
+async function answersIn(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const answers: string[] = [];
+    const listen = (event: MessageEvent) => {
+      if (/^keykeeper\.passwordChange\w+Answer$/.test(String(event.data?.command))) {
+        answers.push(event.data.command);
+      }
+    };
+    window.addEventListener("message", listen);
+    const id = "1b9b2c1e-0000-4000-8000-0000000000ff";
+    const post = (message: object) => window.postMessage(message, location.origin);
+    post({
+      command: "keykeeper.passwordChangeHandOff",
+      requestId: "ask-1",
+      cipherId: id,
+      list: "offboarding",
+      ids: [id],
+    });
+    post({ command: "keykeeper.passwordChangeResults", requestId: "ask-2", ids: [id] });
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    window.removeEventListener("message", listen);
+    return answers.sort();
+  });
+}
+
 /** The page the extension's toolbar button opens. */
 async function toolbarPage(context: BrowserContext): Promise<string> {
   return context.serviceWorkers()[0].evaluate(() => chrome.action.getPopup({}));
@@ -126,7 +152,13 @@ test("an admin removes someone and changes two of the logins they could see, one
 
   // The owner in the extension and in the web vault, in the same browser.
   const popup = await openPopup(context, extensionId);
+  const otherSite = await context.newPage();
+  await otherSite.goto(`https://${hosts.shop}/cp/form`);
+  expect(await answersIn(otherSite)).toEqual([]);
   await logInPopup(popup, { email: owner.email, password: owner.password, name: "cpw-owner" });
+  // Another site hears nothing from the extension, signed out or unlocked.
+  expect(await answersIn(otherSite)).toEqual([]);
+  await otherSite.close();
   const web = await context.newPage();
   await web.goto(`${serverUrl}/#/vault`);
   await web.getByRole("textbox", { name: /Email address/ }).fill(owner.email);
@@ -136,6 +168,11 @@ test("an admin removes someone and changes two of the logins they could see, one
   await expect(web.getByRole("heading", { name: "All items" }).first()).toBeVisible({
     timeout: 30_000,
   });
+  // The account's own web vault does.
+  expect(await answersIn(web)).toEqual([
+    "keykeeper.passwordChangeHandOffAnswer",
+    "keykeeper.passwordChangeResultsAnswer",
+  ]);
 
   // Removing the member lists the logins they could see, each with Change on the site.
   await web.goto(`${serverUrl}/#/organizations/${org.id}/members`);
