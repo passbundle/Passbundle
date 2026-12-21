@@ -5,6 +5,8 @@
 .DESCRIPTION
   Run once with admin rights, typically from an RMM. For each targeted browser it:
     - force-installs the PassBundle extension (IDs are fixed in this script, never passed in),
+    - pins it to the toolbar, where people see whether PassBundle is locked,
+      unless -NoPin (a run with -NoPin takes back the pin an earlier run set),
     - turns off the browser's own password saving and filling,
     - optionally turns off card and address autofill,
     - optionally gives the extension its server address and the client's
@@ -39,7 +41,9 @@
   -AllowLocalVaults puts LocalVaults "on" in the same key (DESIGN.md, "The
   managed setting (piece 6)"). A run without it takes an earlier run's "on"
   away.
-  Existing policies from other vendors are left alone. Running it again changes nothing.
+  Existing policies from other vendors are left alone: our extension and its
+  pin are added to the force-install list and the extension settings already
+  there, and nothing of theirs changes. Running it again changes nothing.
 
 .EXAMPLE
   .\Install-PassBundle.ps1 -Browsers Edge,Chrome -DisableCardAutofill
@@ -49,6 +53,8 @@
 .EXAMPLE
   .\Install-PassBundle.ps1 -ServerUrl https://vault.example.com -EnrollmentToken <token> -JoinSecret <secret> -OrgKey <fingerprint> -AllowLocalVaults
   (people may make vaults that are only on their computer; the console adds it when asked)
+.EXAMPLE
+  .\Install-PassBundle.ps1 -NoPin   # the extension isn't pinned to the toolbar
 .EXAMPLE
   .\Install-PassBundle.ps1 -DisableAgentUpdates   # the RMM updates PassBundle instead
 .EXAMPLE
@@ -61,6 +67,9 @@ param(
   [switch] $DisableCardAutofill,
   [switch] $DisableAddressAutofill,
   [switch] $KeepBrowserPasswordManager,
+  # Leaves the extension unpinned: no ExtensionSettings entry of ours, and
+  # the one an earlier run added is taken back.
+  [switch] $NoPin,
   # The server the extension signs in to. HTTPS only, with no user name, and
   # the characters the Mac and Linux scripts take. \z, not $, which would let
   # a line break through at the end.
@@ -108,6 +117,14 @@ $OwnExtension = "cenoidjoogmoieibpcokkafjnaabhokg"
 $PolicyRoots = @{
   Chrome = "HKLM:\SOFTWARE\Policies\Google\Chrome"
   Edge   = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
+}
+# Our extension pinned to the toolbar, by each browser's ExtensionSettings
+# policy: Chrome's field is toolbar_pin, Edge's toolbar_state. Our entry for
+# an extension ID is this one field and nothing else, so it never installs,
+# allows, or blocks anything. See DESIGN.md, "Pinned to the toolbar".
+$Pins = @{
+  Chrome = @{ Field = "toolbar_pin"; Value = "force_pinned" }
+  Edge   = @{ Field = "toolbar_state"; Value = "force_shown" }
 }
 # Firefox takes the card and address autofill policies under the same names.
 $FirefoxRoot = "HKLM:\SOFTWARE\Policies\Mozilla\Firefox"
@@ -256,6 +273,138 @@ function Remove-ForcedExtension([string] $Browser) {
     if ($entry.Value -like "$($ext.Id);*" -or $entry.Value -eq $ext.Id) {
       Remove-ItemProperty -Path $path -Name $entry.Name
     }
+  }
+}
+
+# Pinned to the toolbar. The ExtensionSettings policy comes in two forms on
+# Windows, and a browser reads either: a JSON string (REG_SZ) named
+# ExtensionSettings under its policy key, as group policy writes it, or a key
+# of that name with a key for each extension ID, as Microsoft's guide to the
+# policy writes it. Where both are there, the browser reads the key and not
+# the string (Chromium, components/policy/core/common/registry_dict.cc reads
+# a key's values, then its keys over them). So our entries go where the
+# browser reads them: into the key when there is one, and otherwise into the
+# string, another vendor's or a new one. A new one is always the string,
+# never the key, so what group policy or another vendor writes later
+# replaces our entries rather than our key hiding theirs. Our entries are
+# under our IDs only (the browser's store ID, and our own for a build loaded
+# by hand), and an entry already under one of them that isn't exactly our
+# pin is someone else's and stays as it is. Nothing else in the policy is
+# changed. See DESIGN.md, "Pinned to the toolbar".
+
+# Our entry for one extension ID: the pin's field, and nothing else.
+function New-PinEntry([hashtable] $Pin) {
+  $entry = [ordered]@{}
+  $entry[$Pin.Field] = $Pin.Value
+  [pscustomobject] $entry
+}
+
+# True when an entry from the JSON string is exactly our pin.
+function Test-PinEntry($Entry, [hashtable] $Pin) {
+  if ($Entry -isnot [System.Management.Automation.PSCustomObject]) { return $false }
+  $fields = @($Entry.PSObject.Properties)
+  $fields.Count -eq 1 -and $fields[0].Name -ceq $Pin.Field -and
+    $fields[0].Value -is [string] -and $fields[0].Value -ceq $Pin.Value
+}
+
+# True when an extension ID's key, in the key form, is exactly our pin: that
+# one value, a string, and no keys under it.
+function Test-PinKey([string] $Path, [hashtable] $Pin) {
+  $item = Get-Item -Path $Path
+  $names = @($item.GetValueNames())
+  $names.Count -eq 1 -and $names[0] -eq $Pin.Field -and
+    $item.GetValueKind($Pin.Field) -eq [Microsoft.Win32.RegistryValueKind]::String -and
+    [string] $item.GetValue($Pin.Field) -ceq $Pin.Value -and $item.SubKeyCount -eq 0
+}
+
+# The ExtensionSettings JSON string under $Root: $null where there's none,
+# the policy as an object, or $false where there's one this script can't read
+# as a JSON object, which it leaves alone.
+function Read-SettingsString([string] $Root) {
+  if (-not (Test-Path $Root)) { return $null }
+  $item = Get-Item -Path $Root
+  if ($item.GetValueNames() -notcontains "ExtensionSettings") { return $null }
+  $kind = $item.GetValueKind("ExtensionSettings")
+  if ($kind -notin @([Microsoft.Win32.RegistryValueKind]::String, [Microsoft.Win32.RegistryValueKind]::ExpandString)) { return $false }
+  try {
+    $settings = ConvertFrom-Json -InputObject ([string] $item.GetValue("ExtensionSettings")) -ErrorAction Stop
+  } catch {
+    return $false
+  }
+  if ($settings -isnot [System.Management.Automation.PSCustomObject]) { return $false }
+  $settings
+}
+
+function Write-SettingsString([string] $Root, $Settings) {
+  if (-not (Test-Path $Root)) { New-Item -Path $Root -Force | Out-Null }
+  $json = ConvertTo-Json -InputObject $Settings -Depth 100 -Compress
+  New-ItemProperty -Path $Root -Name "ExtensionSettings" -Value $json -PropertyType String -Force | Out-Null
+}
+
+# What to add by hand to pin our extensions where this script can't, as JSON.
+function Get-PinAdvice([string] $Browser) {
+  $pin = $Pins[$Browser]
+  (@(Get-ManagedExtensionIds $Browser) | ForEach-Object { "`"$_`": {`"$($pin.Field)`": `"$($pin.Value)`"}" }) -join ", "
+}
+
+function Set-ToolbarPin([string] $Browser) {
+  $pin = $Pins[$Browser]
+  $root = $PolicyRoots[$Browser]
+  $key = Join-Path $root "ExtensionSettings"
+  if (Test-Path $key) {
+    foreach ($id in @(Get-ManagedExtensionIds $Browser)) {
+      $idKey = Join-Path $key $id
+      if (-not (Test-Path $idKey)) {
+        New-Item -Path $idKey -Force | Out-Null
+        New-ItemProperty -Path $idKey -Name $pin.Field -Value $pin.Value -PropertyType String -Force | Out-Null
+      } elseif (-not (Test-PinKey $idKey $pin)) {
+        Write-Warning "$idKey has someone else's settings for PassBundle's extension, which stay as they are, so it isn't pinned to $Browser's toolbar. Add $($pin.Field) = $($pin.Value) to them to pin it."
+      }
+    }
+    return
+  }
+  $settings = Read-SettingsString $root
+  if ($settings -is [bool]) {
+    Write-Warning "$root has an ExtensionSettings value this script can't read as JSON, so it's left alone, and PassBundle isn't pinned to $Browser's toolbar. Add $(Get-PinAdvice $Browser) to it to pin it, or run this with -NoPin."
+    return
+  }
+  if ($null -eq $settings) { $settings = [pscustomobject]@{} }
+  $changed = $false
+  foreach ($id in @(Get-ManagedExtensionIds $Browser)) {
+    $there = $settings.PSObject.Properties[$id]
+    if (-not $there) {
+      $settings | Add-Member -NotePropertyName $id -NotePropertyValue (New-PinEntry $pin)
+      $changed = $true
+    } elseif (-not (Test-PinEntry $there.Value $pin)) {
+      Write-Warning "$root's ExtensionSettings has someone else's settings for PassBundle's extension $id, which stay as they are, so it isn't pinned to $Browser's toolbar. Add `"$($pin.Field)`": `"$($pin.Value)`" to them to pin it."
+    }
+  }
+  if ($changed) { Write-SettingsString $root $settings }
+}
+
+# Takes back our pins, in either form: under our IDs, each entry that is
+# exactly our pin. Everything else stays; a JSON string with nothing left in
+# it goes.
+function Remove-ToolbarPin([string] $Browser) {
+  $pin = $Pins[$Browser]
+  $root = $PolicyRoots[$Browser]
+  $key = Join-Path $root "ExtensionSettings"
+  $ids = @(Get-ManagedExtensionIds $Browser)
+  if (Test-Path $key) {
+    foreach ($id in $ids) {
+      $idKey = Join-Path $key $id
+      if ((Test-Path $idKey) -and (Test-PinKey $idKey $pin)) { Remove-Item -Path $idKey -Recurse -Force }
+    }
+  }
+  $settings = Read-SettingsString $root
+  if ($null -eq $settings -or $settings -is [bool]) { return }
+  $ours = @($ids | Where-Object { $settings.PSObject.Properties[$_] -and (Test-PinEntry $settings.PSObject.Properties[$_].Value $pin) })
+  if (-not $ours) { return }
+  foreach ($id in $ours) { $settings.PSObject.Properties.Remove($id) }
+  if (@($settings.PSObject.Properties).Count -eq 0) {
+    Remove-ItemProperty -Path $root -Name "ExtensionSettings"
+  } else {
+    Write-SettingsString $root $settings
   }
 }
 
@@ -573,6 +722,7 @@ foreach ($browser in $Browsers) {
   $root = $PolicyRoots[$browser]
   if ($Remove) {
     Remove-ForcedExtension $browser
+    Remove-ToolbarPin $browser
     Remove-ManagedSettings $browser
     foreach ($name in "PasswordManagerEnabled", "AutofillCreditCardEnabled", "AutofillAddressEnabled", "NativeMessagingUserLevelHosts") {
       Remove-OwnAutofillPolicy $browser $root $name
@@ -582,6 +732,7 @@ foreach ($browser in $Browsers) {
   }
 
   Add-ForcedExtension $browser
+  if ($NoPin) { Remove-ToolbarPin $browser } else { Set-ToolbarPin $browser }
   Set-ManagedSettings $browser
   # Native-messaging hosts from the machine only: Chrome and Edge look in
   # HKCU before HKLM, so a program running as the person could otherwise
