@@ -3,6 +3,8 @@
 # their MDM: macOS takes managed settings only from a profile the MDM installs.
 # It sets what Install-PassBundle.ps1 sets on Windows. For Chrome and Edge, it:
 #   - force-installs the PassBundle extension (IDs are fixed here, never passed in),
+#   - with --pin, pins it to the toolbar, where people see whether PassBundle
+#     is locked (off without it, unlike Windows and Linux: see below),
 #   - turns off the browser's own password saving and filling,
 #   - optionally turns off card and address autofill,
 #   - optionally gives the extension its server address and the client's
@@ -24,10 +26,20 @@
 # --allow-local-vaults puts LocalVaults "on" there too (DESIGN.md, "The
 # managed setting (piece 6)").
 # The same options make the same profile, so the MDM replaces it in place: a
-# profile made without --allow-local-vaults takes an earlier one's "on" away.
+# profile made without --allow-local-vaults takes an earlier one's "on" away,
+# and one made without --pin takes an earlier one's pin away.
+# The pin is the browsers' ExtensionSettings policy, with an entry for our
+# extensions only. A managed preference has one value, so two profiles can't
+# each add entries to it: where the MDM already sets ExtensionSettings for
+# Chrome or Edge in a profile of its own (an extension blocklist, often), only
+# one of the two counts, and nobody is told which. So the pin is only with
+# --pin, for an MDM that doesn't manage Chrome's or Edge's extensions; one
+# that does adds our entries to its own profile instead. See DESIGN.md,
+# "Pinned to the toolbar".
 #
 #   ./make-profile.sh --disable-card-autofill > PassBundle.mobileconfig
 #   ./make-profile.sh --browsers edge > PassBundle.mobileconfig
+#   ./make-profile.sh --pin > PassBundle.mobileconfig
 #   ./make-profile.sh --server-url https://vault.example.com --enrollment-token <token> \
 #     --join-secret <secret> --org-key <fingerprint> > PassBundle.mobileconfig
 #   (the MSP console's install command has all three)
@@ -49,6 +61,12 @@ EDGE_UPDATE_URL="https://edge.microsoft.com/extensionwebstorebase/v1/crx"
 # IDs. It is never force-installed: it has no update URL. See DESIGN.md,
 # "PassBundle's extension IDs".
 OWN_EXTENSION="cenoidjoogmoieibpcokkafjnaabhokg"
+# Our extension pinned to the toolbar: the field and value of each browser's
+# ExtensionSettings entry, Chrome's toolbar_pin and Edge's toolbar_state.
+CHROME_PIN_FIELD="toolbar_pin"
+CHROME_PIN_VALUE="force_pinned"
+EDGE_PIN_FIELD="toolbar_state"
+EDGE_PIN_VALUE="force_shown"
 # The profile's identity, fixed so a new profile replaces the old one.
 PROFILE="com.passbundle.profile"
 PROFILE_UUID="AB9F110B-7156-4A6E-ADFD-888DD9FD0935"
@@ -75,6 +93,7 @@ token=""
 join_secret=""
 org_key=""
 local_vaults=""
+pin=""
 
 # True when $1 has no newline, carriage return, or other control character.
 plain() {
@@ -112,6 +131,7 @@ while [ $# -gt 0 ]; do
     --disable-address-autofill) address=yes ;;
     --keep-browser-password-manager) keep_password_manager=yes ;;
     --allow-local-vaults) local_vaults=on ;;
+    --pin) pin=yes ;;
     --server-url)
       [ $# -ge 2 ] || fail "--server-url needs the server's address."
       # HTTPS only, and nothing that could break out of the profile's XML.
@@ -179,10 +199,25 @@ text() {
   printf '\t\t\t<key>%s</key>\n\t\t\t<string>%s</string>\n' "$1" "$2"
 }
 
-# A browser's policies: our extension forced, and its password manager off.
-browser() {
+# Our extensions pinned to the toolbar: an ExtensionSettings entry for the
+# store's extension and for our own ID, with the pin and nothing else, so it
+# never installs, allows, or blocks anything.
+pins() { # store-extension field value
+  printf '\t\t\t<key>ExtensionSettings</key>\n\t\t\t<dict>\n'
+  for id in "$1" "$OWN_EXTENSION"; do
+    printf '\t\t\t\t<key>%s</key>\n\t\t\t\t<dict>\n' "$id"
+    printf '\t\t\t\t\t<key>%s</key>\n\t\t\t\t\t<string>%s</string>\n' "$2" "$3"
+    printf '\t\t\t\t</dict>\n'
+  done
+  printf '\t\t\t</dict>\n'
+}
+
+# A browser's policies: our extension forced (and pinned, with --pin), and
+# its password manager off.
+browser() { # domain name uuid display store-extension update-url pin-field pin-value
   payload_start "$1" "$2" "$3" "$4"
   printf '\t\t\t<key>ExtensionInstallForcelist</key>\n\t\t\t<array>\n\t\t\t\t<string>%s;%s</string>\n\t\t\t</array>\n' "$5" "$6"
+  [ -z "$pin" ] || pins "$5" "$7" "$8"
   # Native-messaging hosts from /Library only, not one a program running as
   # the person put in ~/Library (enrollment hands it the user key).
   off NativeMessagingUserLevelHosts
@@ -233,14 +268,16 @@ EOF
 for b in $browsers; do
   case "$b" in
     chrome)
-      browser com.google.Chrome chrome "$CHROME_UUID" "Chrome" "$CHROME_EXTENSION" "$CHROME_UPDATE_URL"
+      browser com.google.Chrome chrome "$CHROME_UUID" "Chrome" "$CHROME_EXTENSION" "$CHROME_UPDATE_URL" \
+        "$CHROME_PIN_FIELD" "$CHROME_PIN_VALUE"
       if [ -n "$server_url$token$join_secret$org_key" ]; then
         extension_settings com.google.Chrome "$CHROME_EXTENSION" chrome-extension "$CHROME_SETTINGS_UUID" "PassBundle in Chrome"
         extension_settings com.google.Chrome "$OWN_EXTENSION" chrome-own-extension "$CHROME_OWN_SETTINGS_UUID" "PassBundle in Chrome, loaded by hand"
       fi
       ;;
     edge)
-      browser com.microsoft.Edge edge "$EDGE_UUID" "Edge" "$EDGE_EXTENSION" "$EDGE_UPDATE_URL"
+      browser com.microsoft.Edge edge "$EDGE_UUID" "Edge" "$EDGE_EXTENSION" "$EDGE_UPDATE_URL" \
+        "$EDGE_PIN_FIELD" "$EDGE_PIN_VALUE"
       if [ -n "$server_url$token$join_secret$org_key" ]; then
         extension_settings com.microsoft.Edge "$EDGE_EXTENSION" edge-extension "$EDGE_SETTINGS_UUID" "PassBundle in Edge"
         extension_settings com.microsoft.Edge "$OWN_EXTENSION" edge-own-extension "$EDGE_OWN_SETTINGS_UUID" "PassBundle in Edge, loaded by hand"
