@@ -37,6 +37,9 @@ server_url="https://vault.example.test"
 token="abcdefghijklmnopqrstuvwxyzABCDEFGHIJ0123456"
 join_secret="QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8"
 org_key="gpfywOP9ms6QtlYF65DLr2GSIBBe-lYsna8wlVbDQYE"
+# Our pins, as Python sees them: Chrome's toolbar_pin and Edge's toolbar_state.
+chrome_pin="{'toolbar_pin': 'force_pinned'}"
+edge_pin="{'toolbar_state': 'force_shown'}"
 failures=0
 
 check() {
@@ -137,7 +140,16 @@ check "address autofill untouched" policy_is "$chrome/passbundle.json" '"Autofil
 check "Firefox password manager and card autofill off, and nothing else" policy_is "$firefox" \
   'p == {"policies": {"PasswordManagerEnabled": False, "OfferToSaveLogins": False, "AutofillCreditCardEnabled": False}}'
 check "no extension settings without the console's values" policy_is "$chrome/passbundle.json" '"3rdparty" not in p'
-check "our own extension ID is nowhere in them" sh -c "! grep -q cenoidjoogmoieibpcokkafjnaabhokg '$chrome/passbundle.json' '$edge/passbundle.json'"
+# Pinned to the toolbar (DESIGN.md, "Pinned to the toolbar"): the store
+# extension and a build loaded by hand, the pin and nothing else.
+check "Chrome pins our extension to the toolbar, and a build loaded by hand" policy_is "$chrome/passbundle.json" \
+  "p['ExtensionSettings'] == {'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa': $chrome_pin, 'cenoidjoogmoieibpcokkafjnaabhokg': $chrome_pin}"
+check "Edge shows them on the toolbar" policy_is "$edge/passbundle.json" \
+  "p['ExtensionSettings'] == {'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb': $edge_pin, 'cenoidjoogmoieibpcokkafjnaabhokg': $edge_pin}"
+for file in "$chrome/passbundle.json" "$edge/passbundle.json"; do
+  check "our own extension ID is in $file only for the pin" policy_is "$file" \
+    "'cenoidjoogmoieibpcokkafjnaabhokg' not in json.dumps({k: v for k, v in p.items() if k != 'ExtensionSettings'})"
+done
 check "the policy files are root's and read-only" sh -c "[ \"\$(stat -c '%U:%G %a' '$chrome/passbundle.json')\" = 'root:root 644' ]"
 check "the other vendor's file is untouched" sh -c "[ \"\$(cat '$foreign')\" = \"\$1\" ]" _ "$foreign_before"
 rm -rf "$alone"
@@ -231,6 +243,37 @@ sh "$script" --keep-browser-password-manager --server-url "$server_url/" --enrol
   --join-secret "$join_secret" --org-key "$org_key" > /dev/null || failures=$((failures + 1))
 check "Chrome password manager no longer set" policy_is "$chrome/passbundle.json" '"PasswordManagerEnabled" not in p'
 check "our Firefox policies are gone" test ! -e "$firefox"
+
+echo "Pinned to the toolbar: --no-pin, and another vendor's extension settings"
+sh "$script" --no-pin --disable-card-autofill > /dev/null || failures=$((failures + 1))
+check "--no-pin: no extension settings in our Chrome file" policy_is "$chrome/passbundle.json" '"ExtensionSettings" not in p'
+check "nor in our Edge file" policy_is "$edge/passbundle.json" '"ExtensionSettings" not in p'
+check "and it still forces our extension" policy_is "$chrome/passbundle.json" \
+  'p["ExtensionInstallForcelist"] == ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;https://clients2.google.com/service/update2/crx"]'
+# A browser takes ExtensionSettings from one file in the folder, the last by
+# name, so ours go in another vendor's file that sets it, and none in our own.
+vendor_settings="$chrome/zz-vendor.json"
+printf '{ "ExtensionSettings": { "*": { "blocked_permissions": ["usb"] } } }\n' > "$vendor_settings"
+chmod 640 "$vendor_settings"
+out=$(sh "$script" --disable-card-autofill 2>&1)
+echo "$out"
+check "ours go in their extension settings, and theirs stay as they were" policy_is "$vendor_settings" \
+  "p == {'ExtensionSettings': {'*': {'blocked_permissions': ['usb']}, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa': $chrome_pin, 'cenoidjoogmoieibpcokkafjnaabhokg': $chrome_pin}}"
+check "keeping their file's owner and mode" sh -c "[ \"\$(stat -c '%U:%G %a' '$vendor_settings')\" = 'root:root 640' ]"
+check "and none in our own Chrome file, which would hide theirs or theirs ours" policy_is "$chrome/passbundle.json" '"ExtensionSettings" not in p'
+check "Edge's are in our own Edge file" policy_is "$edge/passbundle.json" \
+  "p['ExtensionSettings'] == {'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb': $edge_pin, 'cenoidjoogmoieibpcokkafjnaabhokg': $edge_pin}"
+out=$(sh "$script" --disable-card-autofill 2>&1)
+check "again, nothing changed" sh -c "printf '%s' \"\$1\" | grep -q 'nothing changed'" _ "$out"
+sh "$script" --no-pin --disable-card-autofill > /dev/null || failures=$((failures + 1))
+check "--no-pin takes ours back out of theirs, and leaves theirs" policy_is "$vendor_settings" \
+  "p == {'ExtensionSettings': {'*': {'blocked_permissions': ['usb']}}}"
+sh "$script" --disable-card-autofill > /dev/null || failures=$((failures + 1))
+sh "$script" --remove > /dev/null || failures=$((failures + 1))
+check "--remove takes ours back out of theirs too" policy_is "$vendor_settings" \
+  "p == {'ExtensionSettings': {'*': {'blocked_permissions': ['usb']}}}"
+check "and their file keeps its owner and mode" sh -c "[ \"\$(stat -c '%U:%G %a' '$vendor_settings')\" = 'root:root 640' ]"
+rm -f "$vendor_settings"
 
 echo "Another vendor's Firefox policies"
 # Firefox reads one policies file, so ours are added to theirs: only policies

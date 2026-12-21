@@ -7,6 +7,8 @@
 # menu and opens passbundle:// links (Duo's way back at sign-in) for everyone
 # on the computer, replacing an older one. For each browser (Chrome and Edge) it:
 #   - force-installs the PassBundle extension (IDs are fixed in this script, never passed in),
+#   - pins it to the toolbar, where people see whether PassBundle is locked,
+#     unless --no-pin (a run with --no-pin takes back the pin an earlier run set),
 #   - turns off the browser's own password saving and filling,
 #   - optionally turns off card and address autofill,
 #   - optionally gives the extension its server address and the client's
@@ -25,9 +27,12 @@
 # same files), the package manager has the app: this script says so, leaves
 # it alone, and sets the policies. The policies are a file of our own in
 # each browser's managed policies folder; other vendors' files are left
-# alone. Firefox reads only one policies file, so when another vendor's is
-# there, ours are added to it (with python3, where the computer has it), and
-# nothing of theirs is changed. When there's none but a Firefox
+# alone, but for the pin: a browser takes ExtensionSettings from one file
+# only, so where another vendor's file sets it, our pins are added to theirs
+# (with python3) and nothing of theirs is changed. Firefox reads only one
+# policies file, so when another vendor's is there, ours are added to it
+# (with python3, where the computer has it), and nothing of theirs is
+# changed. When there's none but a Firefox
 # installation has a policies file in its own folder, which ours would hide,
 # Firefox is left as it is, with a warning.
 # With a server address, a key fingerprint, or --allow-local-vaults, it also
@@ -47,6 +52,7 @@
 #   sudo ./install-passbundle.sh --server-url https://vault.example.com --enrollment-token <token> \
 #     --join-secret <secret> --org-key <fingerprint> --allow-local-vaults
 #   (people may make vaults that are only on their computer; the console adds it when asked)
+#   sudo ./install-passbundle.sh --no-pin   # the extension isn't pinned to the toolbar
 #   sudo ./install-passbundle.sh --remove
 
 set -eu
@@ -109,6 +115,14 @@ EDGE_UPDATE_URL="https://edge.microsoft.com/extensionwebstorebase/v1/crx"
 # mode and the person's own action on this machine; the same is true of a
 # store ID. See DESIGN.md, "PassBundle's extension IDs".
 OWN_EXTENSION="cenoidjoogmoieibpcokkafjnaabhokg"
+# Our extension pinned to the toolbar: the field and value of each browser's
+# ExtensionSettings entry, Chrome's toolbar_pin and Edge's toolbar_state. Our
+# entry for an extension ID is this and nothing else, so it never installs,
+# allows, or blocks anything. See DESIGN.md, "Pinned to the toolbar".
+CHROME_PIN_FIELD="toolbar_pin"
+CHROME_PIN_VALUE="force_pinned"
+EDGE_PIN_FIELD="toolbar_state"
+EDGE_PIN_VALUE="force_shown"
 
 fail() {
   echo "$1" >&2
@@ -124,6 +138,7 @@ token=""
 join_secret=""
 org_key=""
 local_vaults=""
+pin=yes
 remove=""
 
 # True when $1 has no newline, carriage return, or other control character.
@@ -162,6 +177,7 @@ while [ $# -gt 0 ]; do
     --disable-address-autofill) address=yes ;;
     --keep-browser-password-manager) keep_password_manager=yes ;;
     --allow-local-vaults) local_vaults=on ;;
+    --no-pin) pin="" ;;
     --server-url)
       [ $# -ge 2 ] || fail "--server-url needs the server's address."
       # HTTPS only, and nothing that could break out of the policy's JSON.
@@ -328,8 +344,18 @@ extension_settings() { # store-extension
   printf '\n    }\n  }'
 }
 
-policy() { # extension update-url
+# Our extensions pinned to the toolbar: an ExtensionSettings entry for the
+# store's extension and for our own ID, with the pin and nothing else.
+pins() { # store-extension field value
+  printf ',\n  "ExtensionSettings": {'
+  printf '\n    "%s": { "%s": "%s" },' "$1" "$2" "$3"
+  printf '\n    "%s": { "%s": "%s" }' "$OWN_EXTENSION" "$2" "$3"
+  printf '\n  }'
+}
+
+policy() { # extension update-url [pin-field pin-value]
   printf '{\n  "ExtensionInstallForcelist": ["%s;%s"]' "$1" "$2"
+  [ -z "${4:-}" ] || pins "$1" "$3" "$4"
   # Native-messaging hosts from the machine only, not one a program running
   # as the person put in their own profile (enrollment hands it the user key).
   printf ',\n  "NativeMessagingUserLevelHosts": false'
@@ -590,6 +616,205 @@ warn_about_others() {
   done
 }
 
+# Our pins to the toolbar for one browser, as a list to add by hand.
+pin_entries() { # store-extension field value
+  printf '"%s": { "%s": "%s" }, ' "$1" "$2" "$3"
+  printf '"%s": { "%s": "%s" }' "$OWN_EXTENSION" "$2" "$3"
+}
+
+# Run by pins_elsewhere, with python3 -I: arguments are "add" or "remove", a
+# browser's managed policies folder, our file's name there, the pin's field
+# and value, and our extension IDs. The browser reads every file in that
+# folder, and takes a policy that more than one sets from the last of them by
+# name (Chromium, components/policy/core/common/config_dir_policy_loader.cc),
+# so ExtensionSettings in our own file would hide another vendor's, or theirs
+# ours. So:
+#   add: where no other file there sets ExtensionSettings, it prints nothing
+#     and changes nothing, and our pins go in our own file. Otherwise it
+#     prints "theirs", and our pins stay out of our own file: to the last such
+#     file, the one the browser reads, it adds an entry for each of our IDs
+#     it doesn't have, with the pin and nothing else. An entry it has already
+#     is theirs and stays as it is (with a warning, unless it's our pin). A
+#     file that sets it in a way this can't read or change (not JSON Python
+#     reads, not an object, a link) is left alone, with a warning saying
+#     what to add.
+#   remove: takes each entry under our IDs that is exactly our pin out of
+#     every other file there that sets ExtensionSettings.
+# It writes nothing else: the rest of each file keeps its values, in its
+# order, with its owner and mode. It prints "changed" when it wrote anything.
+pin_merge_program() {
+  cat << 'PINS'
+import json
+import os
+import sys
+import tempfile
+
+mode, folder, ours, field, value = sys.argv[1:6]
+ids = sys.argv[6:]
+pin = {field: value}
+entries = ", ".join(json.dumps({i: pin})[1:-1] for i in ids)
+
+
+def warn(message):
+    print("Warning: " + message, file=sys.stderr)
+
+
+def refuse_constant(name):
+    raise ValueError(name + " isn't JSON")
+
+
+def write(path, doc, info):
+    """Writes doc next to path, then moves it into place with path's owner
+    and mode. False, with a warning, when it can't be written as JSON."""
+    try:
+        text = json.dumps(doc, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    except ValueError:
+        warn(f"{path} has a number JSON can't write, so it's left alone. Add or take out {entries} in its ExtensionSettings by hand.")
+        return False
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".passbundle-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chown(tmp, info.st_uid, info.st_gid)
+        os.chmod(tmp, info.st_mode & 0o7777)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+    return True
+
+
+try:
+    names = sorted(os.listdir(folder), key=os.fsencode)
+except OSError:
+    names = []
+
+found = []
+unreadable = []
+for name in names:
+    path = os.path.join(folder, name)
+    if name == ours or name.startswith(".passbundle-") or os.path.isdir(path):
+        continue
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, ValueError):
+        continue
+    if '"ExtensionSettings"' not in text:
+        continue
+    try:
+        doc = json.loads(text, parse_constant=refuse_constant)
+    except (ValueError, RecursionError):
+        unreadable.append(path)
+        continue
+    if not isinstance(doc, dict) or "ExtensionSettings" not in doc:
+        continue
+    if os.path.islink(path) or not os.path.isfile(path) or not isinstance(doc["ExtensionSettings"], dict):
+        unreadable.append(path)
+        continue
+    found.append((path, doc, os.stat(path)))
+
+changed = False
+if mode == "add":
+    if found or unreadable:
+        print("theirs")
+    if unreadable:
+        warn(
+            f"{', '.join(unreadable)} set ExtensionSettings in a way this script can't read or change, so "
+            "it's left alone, and PassBundle isn't pinned to the toolbar. To pin it, add "
+            f"{entries} to the ExtensionSettings the browser reads (in the file last by name), or run this with --no-pin."
+        )
+    elif found:
+        path, doc, info = found[-1]
+        settings = doc["ExtensionSettings"]
+        added = False
+        for i in ids:
+            if i not in settings:
+                settings[i] = dict(pin)
+                added = True
+            elif settings[i] != pin:
+                warn(
+                    f"{path} has settings of its own for PassBundle's extension {i}, which stay as they are, "
+                    f'so it isn\'t pinned to the toolbar. Add "{field}": "{value}" to them to pin it.'
+                )
+        changed = added and write(path, doc, info)
+else:
+    for path, doc, info in found:
+        settings = doc["ExtensionSettings"]
+        mine = [i for i in ids if settings.get(i) == pin]
+        for i in mine:
+            del settings[i]
+        if mine and write(path, doc, info):
+            changed = True
+if changed:
+    print("changed")
+PINS
+}
+
+# The files in a browser's managed policies folder, other than ours, that
+# mention ExtensionSettings (and, given extension IDs, one of them), comma
+# separated: for messages where there's no python3. The browser reads every
+# file there, whatever its name.
+others_with_settings() { # folder [extension extension]
+  dir=$1
+  shift
+  listed=""
+  for other in "$dir"/* "$dir"/.[!.]*; do
+    if [ ! -f "$other" ] || [ "$other" = "$dir/$POLICY_FILE" ]; then
+      continue
+    fi
+    if ! grep -q '"ExtensionSettings"' "$other" 2> /dev/null; then
+      continue
+    fi
+    if [ $# -gt 0 ] && ! grep -q -e "$1" -e "$2" "$other" 2> /dev/null; then
+      continue
+    fi
+    listed="${listed:+$listed, }$other"
+  done
+  printf '%s' "$listed"
+}
+
+# Our pins where another vendor's file in a browser's managed policies folder
+# sets ExtensionSettings (pin_merge_program says how). "add" returns 0 when
+# our pins stay out of our own file, because another vendor's file sets
+# ExtensionSettings: they're added to it, or a warning says why not. Reading
+# and writing JSON takes a parser, which a POSIX shell doesn't have, so this
+# uses python3; without it, their files are left alone, with a warning.
+pins_elsewhere() { # add|remove folder field value store-extension
+  if ! command -v python3 > /dev/null 2>&1; then
+    if [ "$1" = add ]; then
+      others=$(others_with_settings "$2")
+      if [ -z "$others" ]; then
+        return 1
+      fi
+      echo "Warning: $others set ExtensionSettings, and adding to it takes python3, which this computer doesn't have, so it's left alone, and PassBundle isn't pinned to the toolbar. To pin it, add $(pin_entries "$5" "$3" "$4") to the ExtensionSettings the browser reads (in the file last by name), or run this with --no-pin." >&2
+      return 0
+    fi
+    others=$(others_with_settings "$2" "$5" "$OWN_EXTENSION")
+    if [ -n "$others" ]; then
+      echo "Warning: taking PassBundle's pins out of $others takes python3, which this computer doesn't have, so any there stay: $(pin_entries "$5" "$3" "$4")." >&2
+    fi
+    return 1
+  fi
+  if ! said=$(python3 -I -c "$(pin_merge_program)" "$1" "$2" "$POLICY_FILE" "$3" "$4" "$5" "$OWN_EXTENSION"); then
+    echo "Warning: couldn't finish changing ExtensionSettings in $2; python3 says why above." >&2
+    # Ours stay out of our own file wherever they could hide theirs.
+    if [ "$1" = add ] && [ -n "$(others_with_settings "$2")" ]; then
+      return 0
+    fi
+    return 1
+  fi
+  case "$said" in
+    *changed*) CHANGED=yes ;;
+  esac
+  case "$said" in
+    *theirs*) return 0 ;;
+  esac
+  return 1
+}
+
 # The app's own policy, whole: each value given, on a line of its own.
 app_policy() { # server-url org-key local-vaults
   printf '{'
@@ -643,16 +868,33 @@ install_policies() {
   for b in $browsers; do
     case "$b" in
       chrome)
-        policy "$CHROME_EXTENSION" "$CHROME_UPDATE_URL" > "$written"
-        put_file "$CHROME_POLICIES/$POLICY_FILE" < "$written"
-        warn_about_others "$CHROME_POLICIES"
+        folder=$CHROME_POLICIES
+        extension=$CHROME_EXTENSION
+        update=$CHROME_UPDATE_URL
+        pin_field=$CHROME_PIN_FIELD
+        pin_value=$CHROME_PIN_VALUE
         ;;
       edge)
-        policy "$EDGE_EXTENSION" "$EDGE_UPDATE_URL" > "$written"
-        put_file "$EDGE_POLICIES/$POLICY_FILE" < "$written"
-        warn_about_others "$EDGE_POLICIES"
+        folder=$EDGE_POLICIES
+        extension=$EDGE_EXTENSION
+        update=$EDGE_UPDATE_URL
+        pin_field=$EDGE_PIN_FIELD
+        pin_value=$EDGE_PIN_VALUE
         ;;
     esac
+    # Pinned to the toolbar: in our own file, unless another vendor's file
+    # sets ExtensionSettings, which then gets our pins instead. --no-pin
+    # takes ours back out of theirs too.
+    if [ -z "$pin" ]; then
+      pins_elsewhere remove "$folder" "$pin_field" "$pin_value" "$extension" || true
+      policy "$extension" "$update" > "$written"
+    elif pins_elsewhere add "$folder" "$pin_field" "$pin_value" "$extension"; then
+      policy "$extension" "$update" > "$written"
+    else
+      policy "$extension" "$update" "$pin_field" "$pin_value" > "$written"
+    fi
+    put_file "$folder/$POLICY_FILE" < "$written"
+    warn_about_others "$folder"
   done
   # Firefox: its password manager, and card and address autofill, as the
   # options say.
@@ -672,6 +914,9 @@ if [ -n "$remove" ]; then
     rm -f "$DESKTOP_ENTRY" "$ICON"
   fi
   rm -f "$CHROME_POLICIES/$POLICY_FILE" "$EDGE_POLICIES/$POLICY_FILE" "$APP_POLICY"
+  # Our pins, where they were added to another vendor's extension settings.
+  pins_elsewhere remove "$CHROME_POLICIES" "$CHROME_PIN_FIELD" "$CHROME_PIN_VALUE" "$CHROME_EXTENSION" || true
+  pins_elsewhere remove "$EDGE_POLICIES" "$EDGE_PIN_FIELD" "$EDGE_PIN_VALUE" "$EDGE_EXTENSION" || true
   remove_firefox_policy
   rmdir "$(dirname "$APP_POLICY")" 2> /dev/null || true
   if [ -n "$package_tool" ]; then
