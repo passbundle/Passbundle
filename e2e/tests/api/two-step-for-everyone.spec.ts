@@ -489,7 +489,7 @@ test("single sign-on meets it for its own organization's members, and lowering i
   expect(await nudged(api, { token: viaSso.body.access_token })).toBe(false);
 
   // Once the organization's single sign-on is off, the admin's session it
-  // started no longer meets the rule, and can't lower it.
+  // started is over (since December 2026, at once), and can't lower it.
   await tenant.next(adminPerson);
   const adminSso = (await ssoSignIn(request, origin, identifier)).token!;
   expectSignedIn(adminSso);
@@ -500,8 +500,7 @@ test("single sign-on meets it for its own organization's members, and lowering i
     required: true,
     everyone: false,
   });
-  expect(refused.status, JSON.stringify(refused.body)).toBe(400);
-  expect(refused.body.message).toMatch(/Set up two-step login for your own account before you turn this off/);
+  expect(refused.status, JSON.stringify(refused.body)).toBe(401);
   expect((await api.call(owner, "GET", orgSetting(orgId))).body.everyone).toBe(true);
 });
 

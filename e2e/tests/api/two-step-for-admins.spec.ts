@@ -569,8 +569,9 @@ test("single sign-on meets the rule for its own organization's admins, never for
   expect(removed.status, JSON.stringify(removed.body)).toBe(200);
 
   // Only someone who meets the rule turns it off: once the organization's
-  // single sign-on is off, the session it started no longer meets it; with
-  // it on again, it does.
+  // single sign-on is off, the session it started is over (since December
+  // 2026, at once, not only at its next refresh), so it can't; with it on
+  // again, a new one does.
   await tenant.next(person);
   const signedIn = await ssoSignIn(request, origin, identifier);
   expectSignedIn(signedIn.token!);
@@ -579,13 +580,15 @@ test("single sign-on meets the rule for its own organization's admins, never for
   const ssoOff = await api.call(owner, "PUT", ssoPath, withMasterPassword(owner, settings(tenant, identifier, false, false)));
   expect(ssoOff.status, JSON.stringify(ssoOff.body)).toBe(200);
   const refused = await api.call(session, "PUT", orgSetting(orgId), { required: false });
-  expect(refused.status, JSON.stringify(refused.body)).toBe(400);
-  expect(refused.body.message).toMatch(/Set up two-step login for your own account before you turn this off/);
+  expect(refused.status, JSON.stringify(refused.body)).toBe(401);
   expect((await api.call(owner, "GET", orgSetting(orgId))).body.required).toBe(true);
   const ssoOn = await api.call(owner, "PUT", ssoPath, withMasterPassword(owner, settings(tenant, identifier, true, false)));
   expect(ssoOn.status, JSON.stringify(ssoOn.body)).toBe(200);
+  await tenant.next(person);
+  const again = await ssoSignIn(request, origin, identifier);
+  expectSignedIn(again.token!);
   // (The web vault asks for the master password before the change.)
-  await requireIt(api, { ...session, password: admin.password }, orgId, false);
+  await requireIt(api, { token: again.token!.body.access_token as string, password: admin.password }, orgId, false);
 });
 
 test("a session ends at once when its person no longer meets the rule, and goes on when they still do", async ({

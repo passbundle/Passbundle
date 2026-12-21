@@ -271,6 +271,114 @@ test("anyone who can edit a granted item refreshes its copy for the item's curre
   expect((await request.get(`/api/keykeeper/script/items/${item}`, { headers: { Authorization: token.authorization } })).status()).toBe(404);
 });
 
+/** Gives a member an organization's folder, to edit its items or only to see them. */
+async function shareFolder(api: Api, owner: Account, orgId: string, folder: string, members: [Account, boolean][]) {
+  const listed = await api.members(owner, orgId);
+  const shared = await api.call(owner, "PUT", `/api/organizations/${orgId}/collections/${folder}`, {
+    name: encString("shared"),
+    groups: [],
+    users: members.map(([who, edits]) => ({
+      id: listed.find((m) => m.email === who.email)!.id,
+      readOnly: !edits,
+      hidePasswords: false,
+      manage: false,
+    })),
+  });
+  expect(shared.status, JSON.stringify(shared.body)).toBe(200);
+}
+
+test("a member who can edit an item refreshes its copy and nothing else: not which fields the token gets, and nothing about its other items", async ({
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const api = new Api(request);
+  const owner = await api.account("script-narrow-owner");
+  const orgId = await api.organization(owner, "Northwind Narrow");
+  const [shared, finance] = [await api.collection(owner, orgId), await api.collection(owner, orgId)];
+  const item = await api.orgItem(owner, orgId, shared);
+  const secret = await api.orgItem(owner, orgId, finance);
+  const [editor, viewer, outsider] = [
+    await api.account("script-narrow-editor"),
+    await api.account("script-narrow-viewer"),
+    await api.account("script-narrow-outsider"),
+  ];
+  await api.addMember(owner, orgId, editor, "user");
+  await api.addMember(owner, orgId, viewer, "user");
+  await shareFolder(api, owner, orgId, shared, [
+    [editor, true],
+    [viewer, false],
+  ]);
+  const token = await createToken(api, owner, orgId, [item, secret]);
+  expect(token.created.status, JSON.stringify(token.created.body)).toBe(200);
+
+  const put = async (who: Account | null, more: Record<string, unknown> = {}, tokenId = token.id, itemId = item) =>
+    api.call(who, "PUT", `/api/keykeeper/organizations/${orgId}/script-tokens/${tokenId}/grants/${itemId}`, {
+      copy: encString("refreshed"),
+      revision: await revisionOf(api, owner, itemId),
+      sealedSpec: encString(`spec-${itemId}`),
+      ...more,
+    });
+  const grantOf = async (itemId: string) =>
+    (await api.call(owner, "GET", `/api/keykeeper/organizations/${orgId}/script-tokens`)).body.data
+      .find((t: { id: string }) => t.id === token.id)
+      .grants.find((g: { itemId: string }) => g.itemId === itemId);
+  const copyOf = async (itemId: string) =>
+    (
+      await (
+        await request.get(`/api/keykeeper/script/items/${itemId}`, { headers: { Authorization: token.authorization } })
+      ).json()
+    ).copy;
+
+  // The editor changes the item, and their app refreshes its copy. The answer
+  // is about that copy alone: not the token, and not its other item.
+  await editItem(api, editor, item);
+  const refreshed = await put(editor);
+  expect(refreshed.status, JSON.stringify(refreshed.body)).toBe(200);
+  expect(refreshed.body).toEqual({ itemId: item, revision: await revisionOf(api, owner, item), upToDate: true });
+  expect(await copyOf(item)).toBe(encString("refreshed"));
+
+  // Not with other fields, with or without their own master password.
+  const wider = { copy: encString("wider"), sealedSpec: encString("spec-with-more-fields") };
+  for (const body of [wider, withMasterPassword(editor, wider)]) {
+    const refused = await put(editor, body);
+    expect(refused.status).toBe(400);
+    expect(refused.body.message).toMatch(/changed/);
+  }
+  expect((await grantOf(item)).sealedSpec).toBe(encString(`spec-${item}`));
+  expect(await copyOf(item)).toBe(encString("refreshed"));
+
+  // An admin narrows what the token gets: a refresh for the old fields is
+  // refused, the editor's and the admin's own app's alike.
+  const narrower = { copy: encString("narrower"), sealedSpec: encString("spec-with-fewer-fields") };
+  expect((await put(owner, withMasterPassword(owner, narrower))).status).toBe(200);
+  expect((await put(editor)).status).toBe(400);
+  expect((await put(owner)).status).toBe(400);
+  expect(await copyOf(item)).toBe(encString("narrower"));
+
+  // Nobody else learns whether there's such a token: someone who only sees
+  // the item, the editor for an item they can't open, or another account.
+  const ended = await createToken(api, owner, orgId, [item]);
+  expect(ended.created.status).toBe(200);
+  const revoked = await api.call(owner, "DELETE", `/api/keykeeper/organizations/${orgId}/script-tokens/${ended.id}`);
+  expect(revoked.status).toBe(200);
+  const none = await put(outsider, {}, randomUUID());
+  expect(none.status).toBe(404);
+  for (const [why, answer] of [
+    ["sees the item only", await put(viewer)],
+    ["an item they can't open", await put(editor, {}, token.id, secret)],
+    ["another account, a token that works", await put(outsider)],
+    ["another account, a token that ended", await put(outsider, {}, ended.id)],
+    ["a member, a token that ended", await put(viewer, {}, ended.id)],
+    ["an editor, a token that ended", await put(editor, {}, ended.id)],
+  ] as const) {
+    expect(answer.status, why).toBe(404);
+    expect(answer.body, why).toEqual(none.body);
+  }
+  expect((await put(null)).status).toBe(401);
+  // The owner is told.
+  expect((await put(owner, {}, ended.id)).body.message).toMatch(/revoked or expired/);
+});
+
 test("an MSP's admins make tokens for its clients; its technicians only with script access", async ({
   request,
 }) => {

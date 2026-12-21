@@ -408,7 +408,7 @@ test("an account with keys links only from its own signed-in session, then signs
   expect(message(taken.body)).toMatch(/That Microsoft account is already linked to another PassBundle account/);
 
   // The settings page lists the link. Unlinking signs her out everywhere: her
-  // single sign-on session no longer refreshes.
+  // single sign-on session stops at once and no longer refreshes.
   const view = await api.call(owner, "GET", `/api/keykeeper/organizations/${orgId}/sso`);
   expect(view.body.links).toEqual([expect.objectContaining({ email: member.email, memberId })]);
   const refreshable = await request.post("/identity/connect/token", {
@@ -418,6 +418,8 @@ test("an account with keys links only from its own signed-in session, then signs
   const unlinked = await api.call(owner, "DELETE", `/api/keykeeper/organizations/${orgId}/sso/links/${member.userId}`);
   expect(unlinked.status, JSON.stringify(unlinked.body)).toBe(200);
   expect(unlinked.body.links).toEqual([]);
+  const revision = (token: string) => api.call({ token }, "GET", "/api/accounts/revision-date");
+  expect((await revision(spoofed.token!.body.access_token)).status).toBe(401);
   const after = await request.post("/identity/connect/token", {
     form: { grant_type: "refresh_token", refresh_token: spoofed.token!.body.refresh_token, client_id: "web" },
   });
@@ -428,6 +430,7 @@ test("an account with keys links only from its own signed-in session, then signs
   expect((await linkFromSession(request, origin, { token: session.body.access_token, password: member.password }, identifier)).status).toBe(200);
   const self = await api.call({ token: session.body.access_token }, "DELETE", `/api/accounts/sso/${orgId}`);
   expect(self.status, JSON.stringify(self.body)).toBe(200);
+  expect((await revision(session.body.access_token)).status).toBe(401);
   expect((await api.call(owner, "GET", `/api/keykeeper/organizations/${orgId}/sso`)).body.links).toEqual([]);
 
   const log = await events(api, owner, orgId);
@@ -466,8 +469,10 @@ test("a link ticket works only in the browser it was issued to, and only the ses
   // A pending link waits for the session that asked: not another account's,
   // and not another session of Bo's own.
   const other = await api.account("bind-other", `other-${randomUUID().slice(0, 8)}@${domain}`);
-  const secondSession = await api.logIn(member.email, member.password);
-  for (const confirmAs of [other.token, secondSession]) {
+  for (const whose of ["another account's", "his own"]) {
+    // Unlinking, below, ended every session he had.
+    member.token = await api.logIn(member.email, member.password);
+    const confirmAs = whose === "his own" ? await api.logIn(member.email, member.password) : other.token;
     await tenant.next(bo);
     const refused = await linkFromSession(request, origin, member, identifier, { confirmAs });
     expect(refused.pending?.status).toBe(400);
@@ -483,6 +488,7 @@ test("a link ticket works only in the browser it was issued to, and only the ses
   }
 
   // A link's code is never redeemed as a sign-in.
+  member.token = await api.logIn(member.email, member.password);
   await tenant.next(bo);
   const held = await linkFromSession(request, origin, member, identifier, { confirm: false });
   const asSignIn = await redeem(request, held.code!, pkce().verifier, `${origin}/sso-connector.html`);

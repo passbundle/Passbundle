@@ -629,6 +629,17 @@ function bulkError(answer: Result, id: string): string {
   return row.error;
 }
 
+/** A script token's settings, with nothing granted yet: what refuses any new token refuses it. */
+const newScriptToken = () => ({
+  id: randomUUID(),
+  name: "Join domain",
+  expiresAt: fromNow(90 * DAY),
+  networks: [],
+  authHash: createHash("sha256").update(randomBytes(32)).digest("base64"),
+  sealedKey: encString("sealed-key"),
+  grants: [],
+});
+
 /** What an MSP's console reads once its pool has ended. */
 const POOL_ENDED = "This MSP's plan has ended, so nothing new can be added to its clients. Nothing in them is deleted.";
 
@@ -2157,6 +2168,10 @@ test.describe("where plans are enforced", () => {
         kind: "webhook",
         webhook: { url: "https://siem.example.test/events" },
       }),
+      ORGANIZATION_ENDED,
+    );
+    expectRefused(
+      await api.call(owner, "POST", `/api/keykeeper/organizations/${orgId}/script-tokens`, newScriptToken()),
       ORGANIZATION_ENDED,
     );
     // The item that stayed personal is still its owner's.
