@@ -10,7 +10,8 @@ import { expect, test } from "@playwright/test";
 
 import { deleteByEmailServerPort, mailHttpPort } from "../../paths.mjs";
 import { waitForMessage } from "../mail/mailbox";
-import { linkToken, type Person, RecoveryServer } from "../support/recovery-server";
+import { linkToken, type Person, RecoveryServer, said } from "../support/recovery-server";
+import { encrypt, masterKeys } from "../support/vault-crypto";
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -20,15 +21,21 @@ test.afterAll(() => server.end());
 
 const ask = (email: string) => server.api.call(null, "POST", "/api/accounts/delete-recover", { email });
 
-/** Follows the emailed link, as its page does. */
-async function follow(who: Person) {
+/** What the emailed link carries. */
+async function emailedLink(who: Person) {
   expect((await ask(who.email)).status).toBe(200);
   const message = await waitForMessage(who.email, /Delete Your Account/i);
   const link = new URLSearchParams(/verify-recover-delete\?(\S+)/.exec(message.text)?.[1] ?? "");
-  const followed = await server.api.call(null, "POST", "/api/accounts/delete-recover-token", {
-    userId: link.get("userId"),
-    token: link.get("token"),
-  });
+  return { userId: link.get("userId"), token: link.get("token") };
+}
+
+/** Follows it, as its page does. */
+const take = (link: Awaited<ReturnType<typeof emailedLink>>) =>
+  server.api.call(null, "POST", "/api/accounts/delete-recover-token", link);
+
+/** Asks for the link and follows it. */
+async function follow(who: Person) {
+  const followed = await take(await emailedLink(who));
   expect(followed.status, JSON.stringify(followed.body)).toBe(200);
   const [request] = (await server.waiting(who)).data;
   expect(request).toMatchObject({ kind: "delete", stage: "waiting", device: null });
@@ -79,6 +86,34 @@ test("Keep my account, from a device or the email, keeps it and changes nothing 
     expect(await exists(ben), how).toBe(true);
     expect((await server.api.call(ben, "GET", "/api/accounts/profile")).status, `${how}: signed in as before`).toBe(200);
   }
+});
+
+test("the link ends with the Cancel, and the mailbox alone gets no link that signs a device out", async () => {
+  const eve = await server.person("delete-eve");
+  const link = await emailedLink(eve);
+  expect((await take(link)).status).toBe(200);
+  const [request] = (await server.waiting(eve)).data;
+  const kept = await server.api.call(eve, "POST", `/api/keykeeper/recovery/requests/${request.id}/cancel`);
+  expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+  const told = await waitForMessage(eve.email, /won't be deleted/);
+  expect(told.text).toContain("It was canceled from ");
+  expect(told.text).not.toContain("recovery-sign-out");
+
+  const again = await take(link);
+  expect(again.status).toBe(400);
+  expect(said(again)).toBe("This link doesn't work any more. Ask for a new one from the sign-in page.");
+  expect((await server.waiting(eve)).data).toEqual([]);
+
+  // Nor one from before a new master password.
+  const before = await emailedLink(eve);
+  const next = masterKeys(eve.email, "a whole new sentence of mine");
+  const changed = await server.api.call(eve, "POST", "/api/accounts/password", {
+    masterPasswordHash: eve.password,
+    newMasterPasswordHash: next.passwordHash,
+    key: encrypt(next.stretched, eve.userKey),
+  });
+  expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+  expect((await take(before)).status).toBe(400);
 });
 
 test("an organization's only owner isn't deleted, and is told why", async () => {

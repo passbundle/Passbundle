@@ -369,6 +369,38 @@ test("a new code in Settings, and turning it off, take the master password, and 
   expect(await server.read("SELECT count(*) FROM keykeeper_recovery_codes WHERE user_uuid = ?", ivy.userId)).toBe(0);
 });
 
+test("a new code, or turning it off, ends a request made with the old one, even one that was released", async () => {
+  for (const how of ["replaced", "turned off"]) {
+    const kim = await server.person(`kim-${how.replace(" ", "-")}`);
+    const device = newDevice();
+    const { ids, id } = await begin(kim, device);
+    await server.age(id, 73);
+    const released = await comeBack(kim, device, ids);
+    expect(released.status, JSON.stringify(released.body)).toBe(200);
+
+    const next = newRecoveryCode(kim.userKey);
+    const changed =
+      how === "replaced"
+        ? await server.api.call(kim, "POST", "/api/keykeeper/recovery/code", {
+            masterPasswordHash: kim.password,
+            recoveryCodeProofHash: next.proofHash,
+            recoveryCodeWrap: next.wrap,
+          })
+        : await server.api.call(kim, "DELETE", "/api/keykeeper/recovery/code", { masterPasswordHash: kim.password });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    const told = await waitForMessage(kim.email, /was canceled/);
+    expect(told.text).toContain("It was canceled because the recovery code it used was replaced or turned off.");
+    expect(told.text).toContain("It was canceled after that device received your vault's key.");
+    expect(told.text, "nobody is offered to sign this device out for it").not.toContain("recovery-sign-out");
+    await waitForMessage(kim.email, how === "replaced" ? /You have a new recovery code/ : /was turned off/);
+
+    const { challenge } = released.body.KeykeeperRecovery;
+    const late = await finish(kim, id, released.body.KeykeeperRecoverySession, challenge);
+    expect(late.answer.status, JSON.stringify(late.answer.body)).toBe(401);
+    expect((await server.passwordGrant(newDevice(), kim)).status, "her password still works").toBe(200);
+  }
+});
+
 test("a key change saves the new code and signing key with it, and without them the old ones go; either way every request is canceled", async () => {
   const jo = await server.person("jo");
   const { id } = await begin(jo, newDevice());

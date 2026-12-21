@@ -808,12 +808,21 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
       expect((await stripe.callsSince(before)).filter((c) => c.method === "DELETE")).toEqual([]);
       expect((await api.call(person, "GET", "/api/accounts/profile")).status).toBe(200);
       const db = await database(server!);
-      const ended = db.write(
-        `UPDATE keykeeper_recovery_requests SET ends_at = strftime('%Y-%m-%d %H:%M:%f', ends_at, '-7 days')
-          WHERE user_uuid = ? AND kind = 'delete' AND state = 'waiting'`,
-        person.userId,
-      );
-      expect(ended).toBe(1);
+      // As if days had passed since it started.
+      const back = (column: string) => `${column} = strftime('%Y-%m-%d %H:%M:%f', ${column}, ?)`;
+      const passes = (days: number) =>
+        db.write(
+          `UPDATE keykeeper_recovery_requests SET ${back("created_at")}, ${back("started_at")}, ${back("ends_at")}
+            WHERE user_uuid = ? AND kind = 'delete' AND state = 'waiting'`,
+          `-${days} days`,
+          `-${days} days`,
+          `-${days} days`,
+          person.userId,
+        );
+      // Its reminder goes a day before, and nothing is deleted without one.
+      expect(passes(6)).toBe(1);
+      await waitForMessage(person.email, /will be deleted tomorrow/);
+      expect(passes(1)).toBe(1);
       await expect
         .poll(() => db.count("SELECT count(*) FROM users WHERE uuid = ?", person.userId), { timeout: 15_000 })
         .toBe(0);
