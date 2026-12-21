@@ -59,7 +59,14 @@ const GRACE = 7 * DAY;
  * PLAN_TRIAL_DAYS as the server ships it: the trial tests below check the
  * server's trials are this long.
  */
-const TRIAL = Number(JSON.parse(fs.readFileSync(path.join(e2eDir, "../site/site.json"), "utf8")).prices.trialDays) * DAY;
+const SITE_PRICES = JSON.parse(fs.readFileSync(path.join(e2eDir, "../site/site.json"), "utf8")).prices;
+const TRIAL = Number(SITE_PRICES.trialDays) * DAY;
+/**
+ * The least an organization's plan gives for attachments, as the Pricing page
+ * says it (`site/site.json`), which has to be PLAN_ORG_STORAGE_MIN_GB as the
+ * server ships it: a new organization of one or two people has that much.
+ */
+const ORG_STORAGE_MIN_GB = Number(SITE_PRICES.orgStorageMinGb);
 
 /** A moment this far from now, to the second, as the operator's route takes dates. */
 const fromNow = (ms: number) => new Date(Math.floor((Date.now() + ms) / 1000) * 1000).toISOString();
@@ -1074,13 +1081,13 @@ test.describe("where plans are enforced", () => {
       expect(profile.premiumFromOrganization).toBe(true);
       const org = profile.organizations.find((o: { id: string }) => o.id === orgId);
       expect(org.usersGetPremium).toBe(true);
-      expect(org.maxStorageGb).toBe(5);
+      expect(org.maxStorageGb).toBe(ORG_STORAGE_MIN_GB);
       expect(org.seats).toBeNull();
       expect(org.productTierType).toBe(3);
       expect(org.enabled).toBe(true);
       expect(org.usePolicies).toBe(true);
       expect(org.useSso).toBe(true);
-      expect(org.keykeeperPlan).toMatchObject({ plan: "business", state: "trial", storageGb: 5, canManage: who === owner });
+      expect(org.keykeeperPlan).toMatchObject({ plan: "business", state: "trial", storageGb: ORG_STORAGE_MIN_GB, canManage: who === owner });
     }
     // Its owner is told the dates, and when it ends: when its free time does.
     const plan = (await orgOf(api, owner, orgId)).keykeeperPlan;
