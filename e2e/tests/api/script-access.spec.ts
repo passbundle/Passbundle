@@ -271,8 +271,14 @@ test("anyone who can edit a granted item refreshes its copy for the item's curre
   expect((await request.get(`/api/keykeeper/script/items/${item}`, { headers: { Authorization: token.authorization } })).status()).toBe(404);
 });
 
-/** Gives a member an organization's folder, to edit its items or only to see them. */
-async function shareFolder(api: Api, owner: Account, orgId: string, folder: string, members: [Account, boolean][]) {
+/** Gives a member an organization's folder: to edit its items, only to see them, or to edit them without seeing passwords. */
+async function shareFolder(
+  api: Api,
+  owner: Account,
+  orgId: string,
+  folder: string,
+  members: [Account, boolean | "edit, except passwords"][],
+) {
   const listed = await api.members(owner, orgId);
   const shared = await api.call(owner, "PUT", `/api/organizations/${orgId}/collections/${folder}`, {
     name: encString("shared"),
@@ -280,7 +286,7 @@ async function shareFolder(api: Api, owner: Account, orgId: string, folder: stri
     users: members.map(([who, edits]) => ({
       id: listed.find((m) => m.email === who.email)!.id,
       readOnly: !edits,
-      hidePasswords: false,
+      hidePasswords: edits === "edit, except passwords",
       manage: false,
     })),
   });
@@ -297,16 +303,19 @@ test("a member who can edit an item refreshes its copy and nothing else: not whi
   const [shared, finance] = [await api.collection(owner, orgId), await api.collection(owner, orgId)];
   const item = await api.orgItem(owner, orgId, shared);
   const secret = await api.orgItem(owner, orgId, finance);
-  const [editor, viewer, outsider] = [
+  const [editor, viewer, blind, outsider] = [
     await api.account("script-narrow-editor"),
     await api.account("script-narrow-viewer"),
+    await api.account("script-narrow-blind"),
     await api.account("script-narrow-outsider"),
   ];
   await api.addMember(owner, orgId, editor, "user");
   await api.addMember(owner, orgId, viewer, "user");
+  await api.addMember(owner, orgId, blind, "user");
   await shareFolder(api, owner, orgId, shared, [
     [editor, true],
     [viewer, false],
+    [blind, "edit, except passwords"],
   ]);
   const token = await createToken(api, owner, orgId, [item, secret]);
   expect(token.created.status, JSON.stringify(token.created.body)).toBe(200);
@@ -332,6 +341,11 @@ test("a member who can edit an item refreshes its copy and nothing else: not whi
   // The editor changes the item, and their app refreshes its copy. The answer
   // is about that copy alone: not the token, and not its other item.
   await editItem(api, editor, item);
+  // Someone who may edit it but not see its passwords isn't asked to, and
+  // can't: the apps never remake a copy for them.
+  expect((await api.call(blind, "GET", "/api/keykeeper/script-grants/stale")).body.data).toEqual([]);
+  expect((await api.call(editor, "GET", "/api/keykeeper/script-grants/stale")).body.data).toHaveLength(1);
+  expect((await put(blind)).status).toBe(404);
   const refreshed = await put(editor);
   expect(refreshed.status, JSON.stringify(refreshed.body)).toBe(200);
   expect(refreshed.body).toEqual({ itemId: item, revision: await revisionOf(api, owner, item), upToDate: true });
@@ -377,6 +391,20 @@ test("a member who can edit an item refreshes its copy and nothing else: not whi
   expect((await put(null)).status).toBe(401);
   // The owner is told.
   expect((await put(owner, {}, ended.id)).body.message).toMatch(/revoked or expired/);
+
+  // A token whose maker no longer manages the organization: the editor still
+  // has a grant on it to refresh, and hears what they would for no token;
+  // the owner is told why.
+  const maker = await api.account("script-narrow-maker");
+  const makerId = await api.addMember(owner, orgId, maker, "admin");
+  const theirs = await createToken(api, maker, orgId, [item]);
+  expect(theirs.created.status, JSON.stringify(theirs.created.body)).toBe(200);
+  const demoted = await api.call(owner, "PUT", `/api/organizations/${orgId}/users/${makerId}/revoke`);
+  expect(demoted.status, JSON.stringify(demoted.body)).toBe(200);
+  const stopped = await put(editor, {}, theirs.id);
+  expect(stopped.status).toBe(404);
+  expect(stopped.body).toEqual(none.body);
+  expect((await put(owner, {}, theirs.id)).body.message).toMatch(/no longer manages this organization/);
 });
 
 test("an MSP's admins make tokens for its clients; its technicians only with script access", async ({
