@@ -44,10 +44,18 @@ start() {
 
 api() { curl -fsS "http://127.0.0.1:$port$1" "${@:2}"; }
 
-# An account, made and signed in to the way the apps do, with stand-in keys:
-# the server stores them as opaque strings.
+# An account, made and signed in to the way the apps do, with stand-in keys.
+# The server can't open any of them. Most it stores as they come; the
+# quantum-safe pair it checks for its form (src/keykeeper_hybrid.rs in
+# passbundle-server), so that one is random bytes in the right form.
 b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
 enc() { echo "2.$(b64 "$1-iv")|$(b64 "$1-ct")|$(b64 "$1-mac")"; }
+random64() { head -c "$1" /dev/urandom | base64 | tr -d '\n'; }
+# A quantum-safe public key: format 1, MLKEM1024-P384 (00 51), then its 1,665 bytes.
+kem_public() { { printf '\001\000\121'; head -c 1665 /dev/urandom; } | base64 | tr -d '\n'; }
+# Its private half, locked with the account's key: a type 2 string (a 16-byte
+# IV, 48 bytes, a 32-byte MAC).
+kem_private() { echo "2.$(random64 16)|$(random64 48)|$(random64 32)"; }
 email="smoke-$RANDOM@example.test"
 hash=$(b64 "hash-$email")
 
@@ -59,6 +67,7 @@ make_account() {
     \"email\":\"$email\",\"emailVerificationToken\":\"$token\",\"masterPasswordHash\":\"$hash\",
     \"masterPasswordHint\":null,\"userSymmetricKey\":\"$(enc user-key)\",
     \"userAsymmetricKeys\":{\"publicKey\":\"$(b64 public-key)\",\"encryptedPrivateKey\":\"$(enc private-key)\"},
+    \"keykeeperKemPublicKey\":\"$(kem_public)\",\"keykeeperKemPrivateKey\":\"$(kem_private)\",
     \"kdf\":0,\"kdfIterations\":600000}" > /dev/null || fail "couldn't make an account"
 }
 

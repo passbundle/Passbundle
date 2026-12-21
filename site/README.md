@@ -109,7 +109,22 @@ What search engines and link previews read, on every page (`build.mjs` writes it
 - the title and the description from the top of the page file: a title gets " · PassBundle" unless it names PassBundle already, and a description is at most 160 characters, which is about what a search result shows. No two pages share either.
 - the canonical address on `https://passbundle.com`, and the same address as Open Graph's `og:url`.
 - Open Graph tags (title, description, site name, and the picture with its size and words for people who can't see it) and a Twitter card (`summary_large_image`), which X, LinkedIn, Slack, iMessage, and the rest read for a link's preview. The picture is `social.png`, 1200 by 630: the logo's tile in the middle of the site's light ground, drawn by `card.mjs` from the logo itself as `styles.css` draws it, with nothing from anyone else. The build writes it, and `logo.png` (the tile alone, 512 by 512), into `dist`; one put in `static/` stops the build.
-- on the home page only, structured data in two JSON-LD blocks: the Organization (PassBundle, with `site.json`'s `legalName` and `logo.png`) and the SoftwareApplication (PassBundle, its systems, its licenses, and the Free plan at $0). They're inline because search engines read structured data only from the page itself. The CSP (`script-src 'self'` and the theme script's hash) doesn't apply to them: a `<script type="application/ld+json">` is data the browser never runs, so it isn't blocked and needs no hash. `check.mjs` allows such a block only if it's JSON, and only on the home page. The app has no ratings or reviews, so Google won't show it as a rich result, which needs them; nothing here makes any up.
+- on the home page, structured data in two JSON-LD blocks (a blog post has one of its own, "Blog"): the Organization (PassBundle, with `site.json`'s `legalName` and `logo.png`) and the SoftwareApplication (PassBundle, its systems, its licenses, and the Free plan at $0). They're inline because search engines read structured data only from the page itself. The CSP (`script-src 'self'` and the theme script's hash) doesn't apply to them: a `<script type="application/ld+json">` is data the browser never runs, so it isn't blocked and needs no hash. `check.mjs` allows such a block only if it's JSON, and only on the home page and the blog's posts. The app has no ratings or reviews, so Google won't show it as a rich result, which needs them; nothing here makes any up.
+
+## Blog
+
+`/blog/` lists the posts, newest first, and `/blog/feed.xml` is the same posts as RSS. Each file in `blog/` is a post. To write one:
+
+1. Copy `blog/what-passbundle-is.html` to a new file in `blog/`. Its name is the post's address: `blog/iphone-app.html` is `/blog/iphone-app/`.
+2. At the top, fill in `title`, `description` (at most 160 characters), and `date` (the day it goes out, like 2026-12-18), then write the text under it as HTML, as in `pages/`. The build adds the title, the date, and the links around it. Links start with `/`, and one to `/invite/` goes inside `<x-if link="invites">`, because that page goes away when the hosted server opens.
+3. Take the `draft: yes` line out, run `node site/build.mjs && node site/check.mjs` (a date in the future fails), and look at it: `python3 -m http.server -d site/dist`, then http://localhost:8000/blog/.
+4. Open a pull request. The post is on passbundle.com after the next deploy.
+
+While a post has `draft: yes`, nothing of it is built, and the build lists it as a draft. While no post is published, there's no `/blog/`, no feed, and no link to either.
+
+**Once a post is published, never rename its file.** Its name is its address and its `guid`, which is how a feed reader knows it has the post already: under a new name, every reader shows it again as new, and links to the old address break. The title, the description, and the text can change. When they change in a way readers should know about, add `updated: 2027-01-05` under `date`.
+
+How it works: `blog.mjs` makes the list, the posts, and the feed, and `build.mjs` puts them in the site's layout. The feed has each whole post, with every address in it whole, and no date comes from the build's clock, so building again gives the same file. Every page names the feed for readers to find, and `/feed`, `/rss`, and `/rss.xml` lead to it (`static/_redirects`). It's served as `text/xml` (`static/_headers`), which readers take and browsers show, styled by `static/feed.css`; as `application/rss+xml`, Firefox would download it. A post's author is PassBundle, never a person. `blog-check.mjs` is `check.mjs`'s part for all this, and `node --test site/blog.test.mjs` tries both on made-up posts, breaking each thing the checks look for. CI runs it too.
 
 ## Before launch
 
