@@ -15,7 +15,8 @@
 //   organization without them: "That's part of the Business plan." where one
 //   would be added or turned on, and an empty list where upstream's server
 //   lists nothing without the feature. Turning one off and removing what's
-//   there go on.
+//   there go on. What a family's members' apps send for its log is kept
+//   nowhere, so moving it to Business later shows nothing from before.
 // - Where plans aren't enforced, a family's plan changes nothing, and every
 //   answer is what it is for an organization with no plan at all.
 //
@@ -373,6 +374,52 @@ test.describe("where plans are enforced", () => {
     await operator.set(orgId, business());
     expect(await seatsTaken(api, owner, orgId)).toBe(0);
     expectOk(await invite(api, owner, orgId, [seventh.email]));
+  });
+
+  test("a family's members' apps add nothing to its event log, even once it's on Business", async ({ request }) => {
+    const api = new Api(request);
+    const owner = await api.account("families-log-owner");
+    const ben = await api.account("families-log-ben");
+    const orgId = await api.organization(owner, "Ito Family");
+    const benId = await api.addMember(owner, orgId, ben, "user");
+    const collection = await api.collection(owner, orgId);
+    expectOk(
+      await api.call(owner, "PUT", `/api/organizations/${orgId}/collections/${collection}`, {
+        name: encString("Shared"),
+        groups: [],
+        users: [{ id: benId, readOnly: false, hidePasswords: false, manage: false }],
+      }),
+    );
+    const portal = await api.orgItem(owner, orgId, collection);
+    await operator.set(orgId, families());
+
+    // A fill of a shared login and an export, as an app that still thinks
+    // the family keeps a log sends them.
+    const used = (who: Account) =>
+      api.call(who, "POST", "/events/collect", [
+        { type: 1114, cipherId: portal, date: new Date().toISOString(), organizationId: null },
+        { type: 1602, date: new Date().toISOString(), organizationId: orgId },
+      ]);
+    // The same answer as with the event log off, and nothing kept.
+    expectOk(await used(ben));
+
+    // On Business, nothing from before shows; what's sent from then on does.
+    await operator.set(orgId, business());
+    const lastUsed = () => api.call(owner, "GET", `/api/keykeeper/organizations/${orgId}/last-used`);
+    const before = await lastUsed();
+    expectOk(before);
+    expect(before.body.on).toBe(true);
+    expect(before.body.data).toEqual([]);
+    const sentByApps = async () =>
+      ((await eventLog(api, owner, orgId)) as { type: number }[]).filter((e) => [1114, 1602].includes(e.type));
+    expect(await sentByApps()).toEqual([]);
+
+    expectOk(await used(ben));
+    const after = await lastUsed();
+    expect(after.body.data.map((row: { cipherId: string; actingUserId: string }) => [row.cipherId, row.actingUserId])).toEqual([
+      [portal, ben.userId],
+    ]);
+    expect((await sentByApps()).map((e) => e.type).sort()).toEqual([1114, 1602]);
   });
 
   test("invitations and restores at once for the last places: as many go through as there are places", async ({ request }) => {

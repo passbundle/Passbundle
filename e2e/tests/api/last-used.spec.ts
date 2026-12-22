@@ -4,7 +4,9 @@
 // account, shows it to nobody else, changes no item and makes no device sync
 // when it's saved, and forgets it when the account's key changes. An
 // organization's owners and admins see each of its items' latest use in its
-// event log, and whose, with where the log starts; nobody else does.
+// event log, and whose, with where the log starts; nobody else does. An app's
+// date for an event is kept only within the last week and not ahead of the
+// server's clock, and where the log starts is never an app's date.
 import { expect, test } from "@playwright/test";
 
 import { type MatrixRow, permissionMatrix } from "./matrix";
@@ -121,6 +123,7 @@ test("an organization's event log gives each item's latest use and whose, and wh
   request,
 }) => {
   const api = new Api(request);
+  const before = new Date();
   const [owner, admin, ben] = await Promise.all([api.account("Owner"), api.account("Admin"), api.account("Ben")]);
   const orgId = await api.organization(owner, "Contoso");
   await api.addMember(owner, orgId, admin, "admin");
@@ -134,15 +137,16 @@ test("an organization's event log gives each item's latest use and whose, and wh
     users: [{ id: benId, readOnly: false, hidePasswords: false, manage: false }],
   });
   expect(shared.status, JSON.stringify(shared.body)).toBe(200);
-  const [bank, wifi, unused] = [
+  const [bank, wifi, ahead, unused] = [
+    await api.orgItem(owner, orgId, collection),
     await api.orgItem(owner, orgId, collection),
     await api.orgItem(owner, orgId, collection),
     await api.orgItem(owner, orgId, collection),
   ];
   const own = await api.personalItem(owner);
 
-  // What the apps report, months back and lately, as they send it: the
-  // date is the app's own.
+  // What the apps report, as they send it: the date is the app's own, kept
+  // only within the last week and no later than the server's clock.
   const collect = async (who: Account, events: { type: number; cipherId: string; date: Date }[]) => {
     const sent = await api.call(
       who,
@@ -152,37 +156,52 @@ test("an organization's event log gives each item's latest use and whose, and wh
     );
     expect(sent.status, JSON.stringify(sent.body)).toBe(200);
   };
-  const [filled, copied, viewed] = [daysAgo(210), daysAgo(2), daysAgo(200)];
-  // The bank login: filled by the owner seven months ago, its password
-  // copied by Ben two days ago.
+  const [filled, copied] = [daysAgo(3), daysAgo(2)];
+  const firstSent = new Date();
   await collect(owner, [
+    // The bank login: filled by the owner three days ago.
     { type: 1114, cipherId: bank, date: filled },
-    // The Wi-Fi login: only viewed, seven months ago.
-    { type: 1107, cipherId: wifi, date: viewed },
+    // The Wi-Fi login: viewed, by an app that says seven months ago: too far
+    // back to keep, so it's dated when it arrived.
+    { type: 1107, cipherId: wifi, date: daysAgo(200) },
     // The owner's own login: an organization's log never holds it.
     { type: 1111, cipherId: own, date: daysAgo(1) },
   ]);
-  await collect(ben, [{ type: 1111, cipherId: bank, date: copied }]);
+  const firstArrived = new Date();
+  // Ben copied the bank login's password two days ago; his app's clock says
+  // 2099 for a fill of another: dated when it arrived.
+  await collect(ben, [
+    { type: 1111, cipherId: bank, date: copied },
+    { type: 1114, cipherId: ahead, date: new Date("2099-12-31T23:59:59Z") },
+  ]);
+  const secondArrived = new Date();
   // Trashing and restoring the Wi-Fi login are its saves, not uses.
   expect((await api.call(owner, "PUT", `/api/ciphers/${wifi}/delete`)).status).toBe(200);
   expect((await api.call(owner, "PUT", `/api/ciphers/${wifi}/restore`)).status).toBe(200);
 
+  /** Whether a time the server gave is between two of this test's, to the second. */
+  const between = (iso: string, from: Date, to: Date) =>
+    Date.parse(iso) >= from.getTime() - 1000 && Date.parse(iso) <= to.getTime() + 1000;
   for (const reader of [owner, admin]) {
     const seen = await orgLastUsed(api, reader, orgId);
     expect(seen.status, JSON.stringify(seen.body)).toBe(200);
     expect(seen.body).toMatchObject({ object: "keykeeperOrgLastUsed", on: true });
-    // The log starts with the oldest thing in it: the fill seven months ago.
-    expect(near(seen.body.since, filled), seen.body.since).toBe(true);
+    // The log starts with the oldest thing the server dated itself: making
+    // the organization's members and items, today. No app's date moves it.
+    expect(between(seen.body.since, before, firstSent), seen.body.since).toBe(true);
     // The test server keeps events for as long as it runs.
     expect(seen.body.keptDays).toBeNull();
     const byItem = new Map(seen.body.data.map((row: { cipherId: string }) => [row.cipherId, row]));
-    expect([...byItem.keys()].sort()).toEqual([bank, wifi].sort());
+    expect([...byItem.keys()].sort()).toEqual([bank, wifi, ahead].sort());
     const bankUse = byItem.get(bank) as { date: string; actingUserId: string };
     expect(bankUse.actingUserId).toBe(ben.userId);
     expect(near(bankUse.date, copied), bankUse.date).toBe(true);
     const wifiUse = byItem.get(wifi) as { date: string; actingUserId: string };
     expect(wifiUse.actingUserId).toBe(owner.userId);
-    expect(near(wifiUse.date, viewed), wifiUse.date).toBe(true);
+    expect(between(wifiUse.date, firstSent, firstArrived), wifiUse.date).toBe(true);
+    const aheadUse = byItem.get(ahead) as { date: string; actingUserId: string };
+    expect(aheadUse.actingUserId).toBe(ben.userId);
+    expect(between(aheadUse.date, firstArrived, secondArrived), aheadUse.date).toBe(true);
     expect(byItem.has(unused)).toBe(false);
     expect(byItem.has(own)).toBe(false);
     // An item's id, a time, and an account's id: nothing about what's in it.
@@ -192,9 +211,9 @@ test("an organization's event log gives each item's latest use and whose, and wh
   }
 
   // A personal map saved meanwhile adds nothing to the organization's log.
-  const before = (await orgLastUsed(api, owner, orgId)).body;
+  const logged = (await orgLastUsed(api, owner, orgId)).body;
   expect((await put(api, owner, encString("last-used-owner"))).status).toBe(200);
-  expect((await orgLastUsed(api, owner, orgId)).body).toEqual(before);
+  expect((await orgLastUsed(api, owner, orgId)).body).toEqual(logged);
 });
 
 test("an organization nobody has used an item of yet lists none", async ({ request }) => {
