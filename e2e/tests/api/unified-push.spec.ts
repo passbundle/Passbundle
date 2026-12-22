@@ -15,7 +15,6 @@ import {
   createDecipheriv,
   createECDH,
   createPublicKey,
-  generateKeyPairSync,
   hkdfSync,
   randomBytes,
   randomUUID,
@@ -31,6 +30,8 @@ import { fileURLToPath } from "node:url";
 import { type APIRequestContext, expect, request as apiRequest, test } from "@playwright/test";
 
 import { unifiedPushServerPort } from "../../paths.mjs";
+
+import { hybridKeyPair } from "../support/vault-crypto";
 
 import { type Cert, throwawayCert } from "./siem";
 import { Api, encString, publicKey, standInKemKeys } from "./support";
@@ -289,7 +290,8 @@ async function laptopApprovedBy(
 
 /** "Sign in with a device" from a device the account knows. */
 async function askToSignIn(who: { email: string }, d: Device) {
-  const { publicKey: key } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  // A quantum-safe request key, the only kind the server takes (DESIGN.md, "Quantum-safe requests").
+  const key = hybridKeyPair().publicKey;
   const code = randomBytes(32).toString("base64").replace(/[^A-Za-z0-9]/g, "").slice(0, 25);
   const started = Date.now();
   const response = await http.post("/api/auth-requests", {
@@ -297,7 +299,7 @@ async function askToSignIn(who: { email: string }, d: Device) {
     data: {
       email: who.email,
       deviceIdentifier: d.id,
-      publicKey: key.export({ type: "spki", format: "der" }).toString("base64"),
+      publicKey: key.toString("base64"),
       accessCode: code,
       type: 0,
     },

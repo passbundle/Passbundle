@@ -9,9 +9,12 @@
 // What's scanned: the organization keys members hold
 // (users_organizations.akey), and the hybrid keys' private forms of accounts
 // and organizations (users.keykeeper_kem_private_key,
-// organizations.keykeeper_kem_private_key), which are type 2. Other wrap
-// columns (account recovery, legacy contacts, sign-in approvals) move off RSA
-// in later pieces, and are scanned from then.
+// organizations.keykeeper_kem_private_key), which are type 2. Since piece 4,
+// sign-in requests too: an approval's key (auth_requests.enc_key), and the
+// request's own public key (auth_requests.public_key), which must be a hybrid
+// key (its base64 starts AQBR: format 1, MLKEM1024-P384), never an RSA one.
+// Other wrap columns (account recovery, legacy contacts) move off RSA in
+// their pieces, and are scanned from then.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -24,6 +27,8 @@ const QUERY = [
   `SELECT 'users_organizations.akey' AS place, uuid FROM users_organizations WHERE substr(akey, 1, 2) IN ${RSA}`,
   `SELECT 'users.keykeeper_kem_private_key' AS place, uuid FROM users WHERE substr(keykeeper_kem_private_key, 1, 2) IN ${RSA}`,
   `SELECT 'organizations.keykeeper_kem_private_key' AS place, uuid FROM organizations WHERE substr(keykeeper_kem_private_key, 1, 2) IN ${RSA}`,
+  `SELECT 'auth_requests.enc_key' AS place, uuid FROM auth_requests WHERE substr(enc_key, 1, 2) IN ${RSA}`,
+  `SELECT 'auth_requests.public_key' AS place, uuid FROM auth_requests WHERE substr(public_key, 1, 4) <> 'AQBR'`,
 ].join(" UNION ALL ");
 
 /**
