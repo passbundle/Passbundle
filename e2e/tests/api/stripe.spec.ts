@@ -453,9 +453,13 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
         version: VERSION,
         contentType: "application/x-www-form-urlencoded",
         query: {},
-        idempotencyKey: null,
       });
     }
+    // One attempt's key on both, so an answer lost on the way back gets the
+    // same customer and the same page when it's asked again.
+    const attempt = /^passbundle-customer-(.+)$/.exec(calls[0].idempotencyKey ?? "")?.[1];
+    expect(attempt).toBeTruthy();
+    expect(calls[1].idempotencyKey).toBe(`passbundle-checkout-${attempt}`);
     const whose = `user_${person.userId}`;
     expect(calls[0].form).toEqual({ "metadata[whose]": whose });
     const customer = await stripe.customerOf(whose);
@@ -815,14 +819,18 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
       await canceledAtOnce(before, subscription);
     }
 
-    // Someone who opened Stripe's page and never paid: Stripe is asked, and has nothing to cancel.
+    // Someone who opened Stripe's page and never paid: the page is expired, so
+    // nothing can be paid on it, and Stripe is asked, and has nothing to cancel.
     const browsed = await api.account("stripe-delete-browsed");
-    expect((await api.call(browsed, "POST", "/api/keykeeper/plan/pay", { plan: "premium" })).status).toBe(200);
+    const opened = await api.call(browsed, "POST", "/api/keykeeper/plan/pay", { plan: "premium" });
+    expect(opened.status).toBe(200);
     const browsedCustomer = await stripe.customerOf(`user_${browsed.userId}`);
+    const browsedSession = /\/c\/pay\/(cs_test_[0-9a-f]+)/.exec(opened.body.url)![1];
     let before = (await stripe.calls()).length;
     expect((await api.call(browsed, "DELETE", "/api/accounts", { masterPasswordHash: browsed.password })).status).toBe(200);
     const asked = await stripe.callsSince(before);
     expect(asked.map((c) => `${c.method} ${c.path} ${c.query.customer ?? ""}`)).toEqual([
+      `POST /v1/checkout/sessions/${browsedSession}/expire `,
       `GET /v1/subscriptions ${browsedCustomer}`,
     ]);
     // Someone Stripe never heard of: Stripe isn't asked at all.

@@ -236,6 +236,31 @@ test("a plan set to renew whose payment is due: its owners hear 3 days before it
   expect(await messagesTo(canceled.email, /PassBundle (plan|trial)|plan has ended|unless it.s paid/)).toEqual([]);
 });
 
+test("a plan set to renew whose payment failed: its owners hear at once, once each", async ({ request }) => {
+  test.setTimeout(120_000);
+  const api = new Api(request);
+  const owner = await api.account("plans-mail-failed-owner");
+  const orgId = await api.organization(owner, "Plans Failed Org");
+  const other = await api.account("plans-mail-failed-other");
+  const otherId = await api.organization(other, "Plans Failed Other");
+
+  // Due an hour ago: all of its grace left.
+  const until = fromNow(-HOUR);
+  const graceEnds = daysAfter(until, GRACE_DAYS);
+  await setPlan(orgId, { plan: "business", standing: "until", until, renews: true });
+  const failed = await waitForMessage(owner.email, /didn't go through$/);
+  expect(failed.subject).toBe("The payment for Plans Failed Org's PassBundle plan didn't go through");
+  expect(flat(failed)).toContain(
+    `The payment for Plans Failed Org's PassBundle plan didn't go through. It was paid through ${inWords(until)}. Everything keeps working until ${inWords(graceEnds)}, and the plan ends then unless it's paid.`,
+  );
+  expect(flat(failed)).toContain("Nothing is deleted.");
+
+  // Once: the clock runs again, and it doesn't go twice.
+  await setPlan(otherId, { plan: "business", standing: "until", until: fromNow(-HOUR), renews: true });
+  await waitForMessage(other.email, /didn't go through$/);
+  expect(await messagesTo(owner.email, /didn't go through$/)).toHaveLength(1);
+});
+
 test("Premium's and Families' reminders say two-step codes don't show without Premium, and the keys stay", async ({
   request,
 }) => {

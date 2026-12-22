@@ -375,6 +375,58 @@ test.describe("where plans are enforced", () => {
     expectOk(await invite(api, owner, orgId, [seventh.email]));
   });
 
+  test("a family made with New organization starts on Families' trial, with a family's limits and Families to pay for", async ({
+    request,
+  }) => {
+    const api = new Api(request);
+    const owner = await api.account("families-made-owner");
+    const made = await api.call(owner, "POST", "/api/keykeeper/organizations", {
+      name: "Made Family",
+      collectionName: encString("collection-made-family"),
+      preset: "family",
+      ...(await api.orgCreation(owner, "Made Family")),
+    });
+    expectOk(made);
+    const orgId = made.body.id as string;
+    const plan = await api.call(owner, "GET", `/api/keykeeper/plan?organization=${orgId}`);
+    expectOk(plan);
+    expect(plan.body).toMatchObject({ plan: "families", state: "trial", freeWhy: "trial" });
+    // A family's limits from its first day: no company features, and six people.
+    const synced = await orgOf(api, owner, orgId);
+    for (const feature of companyFeatures) {
+      expect(synced[feature], feature).toBe(false);
+    }
+    for (let n = 1; n <= 5; n++) {
+      expectOk(await invite(api, owner, orgId, [nobody(`families-made-${n}`)]));
+    }
+    expectRefused(await invite(api, owner, orgId, [nobody("families-made-7")]), full(6));
+
+    // An organization made the upstream way, or as a business, starts on Business's.
+    const other = await api.organization(owner, "Made Upstream");
+    const otherPlan = await api.call(owner, "GET", `/api/keykeeper/plan?organization=${other}`);
+    expect(otherPlan.body).toMatchObject({ plan: "business", state: "trial" });
+  });
+
+  test("an invitation list with one address twice, or none, is refused before anything is saved or sent", async ({ request }) => {
+    const api = new Api(request);
+    const owner = await api.account("families-list-owner");
+    const orgId = await api.organization(owner, "Families List");
+    await operator.set(orgId, families());
+    const twice = nobody("families-twice");
+    for (const emails of [[twice, twice], [twice, ` ${twice.toUpperCase()} `], []]) {
+      const refused = await invite(api, owner, orgId, emails);
+      expect(refused.status, JSON.stringify(emails)).toBe(400);
+    }
+    expect(await seatsTaken(api, owner, orgId)).toBe(1);
+    // Once each, it goes through: one place.
+    expectOk(await invite(api, owner, orgId, [twice]));
+    expect(await seatsTaken(api, owner, orgId)).toBe(2);
+    // Again, alongside someone new: refused whole, and nobody new is added.
+    const fresh = nobody("families-fresh");
+    expect((await invite(api, owner, orgId, [fresh, twice])).status).toBe(400);
+    expect(await seatsTaken(api, owner, orgId)).toBe(2);
+  });
+
   test("invitations and restores at once for the last places: as many go through as there are places", async ({ request }) => {
     test.setTimeout(180_000);
     const api = new Api(request);

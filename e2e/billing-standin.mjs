@@ -8,7 +8,9 @@
 // or key is involved, and it listens on 127.0.0.1 only. No dependencies.
 //
 // The server's calls, each with `Authorization: Bearer <KK_BILLING_API_KEY>`:
-//   POST /pay {whose, plan, customer, back}  -> {url, customer}, a page to pay
+//   POST /pay {whose, plan, customer, back, attempt} -> {url, customer, session,
+//        expiresAt}, a page to pay; the same page again for the same attempt
+//   POST /expire {session}                   -> {}, the page takes no payment after
 //   POST /manage {customer, back}            -> {url}, a page to manage
 //   POST /invoices {customer, month, lines, key} -> {id}, once for each key
 //   GET  /customers/<id>                     -> the customer's standing, or
@@ -25,7 +27,8 @@
 // A test's controls (/control/...): reset, refuse every call, hold the
 // answers about one customer's standing for a while (each as it stood when
 // asked), read the customers and the calls made, set a customer's standing,
-// and send a webhook.
+// send a webhook, and lose the webhooks its pages send (as a provider's that
+// never arrive).
 import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -88,8 +91,12 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
   const pages = `https://127.0.0.1:${pagesPort}`;
   /** id -> { whose, plan, standing } */
   const customers = new Map();
-  /** Pages to pay: id -> { customer, back } */
+  /** Pages to pay: id -> { customer, back, expired, paid } */
   const checkouts = new Map();
+  /** attempt -> the page made for it */
+  const attempts = new Map();
+  /** Whether the webhooks the pages send are lost on the way. */
+  let quiet = false;
   /** key -> invoice id */
   const invoices = new Map();
   /** Every call the server made: { method, path, customer }. */
@@ -140,10 +147,20 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
     if (path === "/control/reset" && req.method === "POST") {
       customers.clear();
       invoices.clear();
+      checkouts.clear();
+      attempts.clear();
+      quiet = false;
       calls.length = 0;
       refuse = false;
       holds.clear();
       return json(res, 200, {});
+    }
+    if (path === "/control/quiet" && req.method === "POST") {
+      quiet = !!(await readJson(req)).quiet;
+      return json(res, 200, { quiet });
+    }
+    if (path === "/control/checkouts" && req.method === "GET") {
+      return json(res, 200, [...checkouts].map(([id, checkout]) => ({ id, ...checkout })));
     }
     if (path === "/control/refuse" && req.method === "POST") {
       refuse = !!(await readJson(req)).refuse;
@@ -188,6 +205,9 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       return json(res, 503, { error: "refusing every call" });
     }
     if (path === "/pay" && req.method === "POST") {
+      if (body.attempt && attempts.has(body.attempt)) {
+        return json(res, 200, attempts.get(body.attempt));
+      }
       let customer = body.customer;
       if (customer === null || customer === undefined) {
         customer = id("cus");
@@ -197,8 +217,23 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       }
       customers.get(customer).plan = body.plan;
       const checkout = id("cs");
-      checkouts.set(checkout, { customer, back: body.back });
-      return json(res, 200, { url: `${pages}/checkout/${checkout}`, customer });
+      checkouts.set(checkout, { customer, back: body.back, expired: false, paid: false });
+      const page = {
+        url: `${pages}/checkout/${checkout}`,
+        customer,
+        session: checkout,
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      };
+      if (body.attempt) attempts.set(body.attempt, page);
+      return json(res, 200, page);
+    }
+    if (path === "/expire" && req.method === "POST") {
+      const checkout = checkouts.get(body.session);
+      if (!checkout) {
+        return json(res, 404, { error: "no such page" });
+      }
+      if (!checkout.paid) checkout.expired = true;
+      return json(res, 200, {});
     }
     if (path === "/manage" && req.method === "POST") {
       if (!customers.has(body.customer)) {
@@ -249,7 +284,9 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
   };
   /** Goes back to the server, after telling it with a webhook that something changed. */
   async function backAfter(res, customer, back) {
-    await send(`${new URL(back).origin}/api/keykeeper/billing/events/standin`, { customer });
+    if (!quiet) {
+      await send(`${new URL(back).origin}/api/keykeeper/billing/events/standin`, { customer });
+    }
     res.writeHead(303, { Location: back });
     res.end();
   }
@@ -258,9 +295,13 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
   async function provider(req, res, url) {
     const [, kind, which, action] = url.pathname.split("/");
     if (kind === "checkout" && checkouts.has(which)) {
-      const { customer, back } = checkouts.get(which);
-      const plan = customers.get(customer).plan;
+      const { customer, back, expired } = checkouts.get(which);
+      const plan = customers.get(customer)?.plan;
+      if (expired) {
+        return page(res, "This page has expired", "<p>Nothing can be paid here any more.</p>");
+      }
       if (action === "pay" && req.method === "POST") {
+        checkouts.get(which).paid = true;
         customers.get(customer).standing = paidStanding(plan);
         return backAfter(res, customer, back);
       }

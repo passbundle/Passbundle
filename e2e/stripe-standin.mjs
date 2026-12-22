@@ -12,6 +12,7 @@
 //   POST   /v1/customers                -> a customer
 //   GET    /v1/customers/<id>           -> the customer, with its default card for invoices
 //   POST   /v1/customers/<id>           -> the customer, with a card of its made its default
+//   POST   /v1/checkout/sessions/<id>/expire -> the session, expired: its page takes no payment
 //   POST   /v1/checkout/sessions        -> a Checkout Session, with its page's url
 //                                         (subscription mode, or setup mode for a card)
 //   GET    /v1/checkout/sessions        -> a page of a customer's Checkout Sessions,
@@ -897,6 +898,19 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
       return json(res, 200, invoiceLines(invoice));
     }
 
+    const expire = /^\/v1\/checkout\/sessions\/([A-Za-z0-9_-]+)\/expire$/.exec(path);
+    if (expire && req.method === "POST") {
+      const session = sessions.get(expire[1]);
+      if (!session) {
+        return missing(res, "checkout.session", expire[1]);
+      }
+      if (session.status !== "open") {
+        return error(res, 400, "invalid_request_error", "Only Checkout Sessions with a status of open can be expired.");
+      }
+      session.status = "expired";
+      return json(res, 200, publicSession(session));
+    }
+
     const cancel = /^\/v1\/subscriptions\/([A-Za-z0-9_]+)$/.exec(path);
     if (cancel && req.method === "DELETE") {
       const subscription = subscriptions.get(cancel[1]);
@@ -934,6 +948,9 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
     const checkout = /^\/c\/pay\/(cs_test_[0-9a-f]+)(\/pay)?$/.exec(url.pathname);
     if (checkout && sessions.has(checkout[1])) {
       const session = sessions.get(checkout[1]);
+      if (session.status === "expired") {
+        return page(res, "This page has expired", "<p>Nothing can be paid here any more.</p>");
+      }
       if (session.mode === "setup") {
         if (checkout[2] && req.method === "POST") {
           if (session.status === "open") {
