@@ -8,7 +8,10 @@
 // vault session, a helper key without the master password, a reveal that
 // doesn't match its commitment, confirming before the pin, a wrap to another
 // key, a list at the wrong counter, a fourth helping device, a sixth helper,
-// Strict, MSP staff, and a server without the seal key or email.
+// Strict, MSP staff, and a server without the seal key or email. Then asking
+// a helper from a new device and getting back in with their approval; a
+// family's owner as a member's helper until they're no longer an owner; and
+// Strict turning on removing every entry, both ways.
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -26,7 +29,7 @@ import {
 import { emailedCode, newDevice, type Person, RecoveryServer, said, stage } from "../support/recovery-server";
 import { decrypt, encrypt, hybridKeyPair, masterKeys, openHybridPrivateForm } from "../support/vault-crypto";
 
-import { type Result } from "./support";
+import { encString, type Result } from "./support";
 
 const server = new RecoveryServer(recoveryHelpersServerPort);
 const helping = "/api/keykeeper/helping";
@@ -198,29 +201,37 @@ test("a helper accepts, reads six digits, pins the person and opens only the hel
   }
 });
 
-// Each side keeps the comparison it checked, including the helper public key.
-async function confirmHelper(ana: Person, name: string, existing: Comparison[] = []) {
+type Helper = Person & { device: string; pair: ReturnType<typeof hybridKeyPair>; publicKey: string };
+
+/** A helper on an extension, with a helper key for that device, added with the master password. */
+async function helperWithKey(name: string): Promise<Helper> {
   const helper = await extension(await server.person(name));
   const pair = hybridKeyPair();
   const publicKey = pair.publicKey.toString("base64");
+  ok(await server.api.call(helper, "PUT", helping + "/keys/" + helper.device, { publicKey, masterPasswordHash: helper.password }));
+  return { ...helper, pair, publicKey };
+}
+
+const row = async (who: Person, route: string, id: string): Promise<Comparison> =>
+  ok(await server.api.call(who, "GET", route)).entries.find((c: Comparison) => c.id === id);
+
+// Each side keeps the comparison it checked, including the helper public key.
+async function compareAndConfirm(ana: Person, helper: Helper, id: string, existing: Comparison[] = []) {
+  const { pair, publicKey } = helper;
   const api = server.api;
-  ok(await api.call(helper, "PUT", helping + "/keys/" + helper.device, { publicKey, masterPasswordHash: helper.password }));
-  ok(await api.call(ana, "POST", helpers, { email: helper.email }));
-  const { id } = await entry(helper, helping);
   const side = helping + "/" + id;
   const own = helpers + "/" + id;
-  ok(await api.call(helper, "POST", side + "/accept"));
   const round = 1;
   const secret = randomBytes(32);
   const first = { round, publicKey, commitment: commitment(id, round, pair.publicKey, secret) };
   ok(await api.call(helper, "POST", side + "/compare", first));
-  const kept: Comparison = ok(await api.call(ana, "GET", helpers)).entries.find((c: Comparison) => c.id === id);
+  const kept = await row(ana, helpers, id);
   const personNonce = randomBytes(32).toString("base64");
   ok(await api.call(ana, "POST", own + "/compare", { round, personNonce }));
-  const onPhone = await entry(helper, helping);
+  const onPhone = await row(helper, helping, id);
   const helperNonce = secret.toString("base64");
   ok(await api.call(helper, "POST", side + "/compare", { round, helperNonce }));
-  const reveal: Comparison = ok(await api.call(ana, "GET", helpers)).entries.find((c: Comparison) => c.id === id);
+  const reveal = await row(ana, helpers, id);
   const checked = { ...kept, personNonce, helperNonce: reveal.helperNonce, personKey: ana.kem.publicKey.toString("base64") };
   expect(numberOnScreen(checked)).toBe(numberOnScreen({ ...onPhone, helperNonce, comparisonKey: publicKey }));
   const saved = pin(onPhone, pair);
@@ -229,10 +240,18 @@ async function confirmHelper(ana: Person, name: string, existing: Comparison[] =
   ok(await api.call(ana, "POST", own + "/confirm", {
     round, masterPasswordHash: ana.password, ...list(ana, existing.length + 1, [...existing, checked]), ...split.send,
   }));
-  const record = ok(await api.call(helper, "GET", helping)).entries[0];
-  expect(record.pin).toBe(saved);
-  const half = openHalf(checked, pair, record.helperHalfWrap);
+  const record = await row(helper, helping, id);
+  expect(record).toMatchObject({ pin: saved, status: "confirmed" });
+  const half = openHalf(checked, pair, (record as Comparison & { helperHalfWrap: string }).helperHalfWrap);
   return { helper, pair, checked, half, ...proof(checked, half) };
+}
+
+async function confirmHelper(ana: Person, name: string, existing: Comparison[] = []) {
+  const helper = await helperWithKey(name);
+  ok(await server.api.call(ana, "POST", helpers, { email: helper.email }));
+  const { id } = await entry(helper, helping);
+  ok(await server.api.call(helper, "POST", helping + "/" + id + "/accept"));
+  return compareAndConfirm(ana, helper, id, existing);
 }
 
 async function begin(ana: Person) {
@@ -408,4 +427,66 @@ test("five named helpers, Strict, MSP staff and servers without a seal or email"
   await server.stop();
   await server.start({ KK_RECOVERY_SEAL_KEY_FILE: file, KK_MAIL: "0" });
   refused(await invite(ana, strict.email), "can't send email");
+});
+
+/** Waits until the newest notice about someone's helpers says `words`. */
+async function told(to: string, words: string) {
+  await expect(async () => expect((await waitForMessage(to, /helpers/)).text).toContain(words)).toPass({
+    timeout: 15_000,
+  });
+}
+
+/** A family made with New organization, as the web vault makes it. */
+async function newFamily(owner: Person, name: string): Promise<string> {
+  const made = await server.api.call(owner, "POST", "/api/keykeeper/organizations", {
+    name,
+    collectionName: encString(`collection-${name}`),
+    preset: "family",
+    ...(await server.api.orgCreation(owner, name)),
+  });
+  expect(made.status, JSON.stringify(made.body)).toBe(200);
+  return made.body.id as string;
+}
+
+test("a family's owner helps its member once they check each other, and stops when no longer an owner", async () => {
+  const ana = await helperWithKey("Ana");
+  const ben = await extension(await server.person("Ben"));
+  const orgId = await newFamily(ana, "Rivera family");
+  await server.api.addMember(ana, orgId, ben, "user");
+  const offered = ok(await server.api.call(ben, "GET", `/api/keykeeper/organizations/${orgId}/owner-helpers`));
+  expect(offered.optedOut).toBe(false);
+  expect(offered.owners).toEqual([expect.objectContaining({ id: ana.userId, email: ana.email })]);
+  expect(offered.owners[0].keys).toEqual([expect.objectContaining({ deviceId: ana.device, publicKey: ana.publicKey })]);
+  const family = `${helpers}/family/${orgId}`;
+  refused(await server.api.call(ben, "POST", family, { helperId: ben.userId, deviceId: ben.device }), "your own helper");
+  const { id } = ok(await server.api.call(ben, "POST", family, { helperId: ana.userId, deviceId: ana.device }));
+  expect(await row(ben, helpers, id)).toMatchObject({ kind: "family", organizationId: orgId, status: "accepted" });
+  await compareAndConfirm(ben, ana, id);
+  expect(ok(await server.api.call(ben, "GET", `/api/keykeeper/organizations/${orgId}/owner-helpers`)).owners).toEqual([]);
+
+  // Ana made an admin instead: she's no longer Ben's family helper.
+  const membership = (await server.api.members(ana, orgId)).find((m) => m.email === ana.email)!;
+  const second = await extension(await server.person("Cleo"));
+  await server.api.addMember(ana, orgId, second, "owner");
+  ok(await server.api.call(second, "PUT", `/api/organizations/${orgId}/users/${membership.id}`, {
+    type: 1, collections: [], groups: [], permissions: {},
+  }));
+  expect(ok(await server.api.call(ben, "GET", helpers)).entries).toEqual([]);
+  await told(ben.email, "no longer an owner of Rivera family");
+});
+
+test("turning Strict on removes every helper entry, both ways", async () => {
+  const ana = await helperWithKey("Ana");
+  const ben = await confirmHelper(ana, "Ben");
+  const cleo = await extension(await server.person("Cleo"));
+  ok(await server.api.call(cleo, "POST", helpers, { email: ana.email }));
+  const { id } = await entry(ana, helping);
+  ok(await server.api.call(ana, "POST", `${helping}/${id}/accept`));
+  await compareAndConfirm(cleo, ana, id);
+  ok(await server.api.call(ana, "PUT", "/api/keykeeper/recovery/strict", { masterPasswordHash: ana.password }));
+  expect(ok(await server.api.call(ana, "GET", helpers)).entries).toEqual([]);
+  expect(ok(await server.api.call(ana, "GET", helping)).entries).toEqual([]);
+  expect(ok(await server.api.call(cleo, "GET", helpers)).entries).toEqual([]);
+  await told(ben.helper.email, "turned on Strict");
+  await told(cleo.email, "turned on Strict");
 });

@@ -108,7 +108,10 @@ export function list(person: Person, counter: number, entries: Comparison[]) {
   const count = Buffer.alloc(8);
   count.writeBigUInt64BE(BigInt(counter));
   const items = [...entries].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map((c) =>
-    Buffer.concat([fields(c.id, c.helperId, c.helperEmail, "named"), sha(Buffer.from(c.comparisonKey, "base64"))]));
+    Buffer.concat([
+      fields(c.id, c.helperId, c.helperEmail, (c as { kind?: string }).kind ?? "named"),
+      sha(Buffer.from(c.comparisonKey, "base64")),
+    ]));
   const plain = Buffer.concat([fields("passbundle helper list v1", person.userId), count, ...items]);
   return { helperList: encrypt(person.userKey, plain), helperListCounter: counter };
 }

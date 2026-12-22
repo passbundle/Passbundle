@@ -108,6 +108,7 @@ The settings are the server's environment variables, as in Vaultwarden. The ones
 | `ORG_ITEM_HISTORY_LIMIT` | The most an organization's item history may take, in KB (1048576, 1 GB, by default). Past it, an edit keeps a version only if it's 64 KB or less, as real items are. |
 | `INVITE_JOINS_WITHOUT_EMAIL` | On a server that sends no email, whether an invitation still lets the person in without approval. Off by default: without email, nothing proves who owns the address, so whoever signs up with it first would get in. Only for a server nobody else can reach. |
 | `NEW_DEVICE_CHECK` | On by default: an account without two-step login that signs in on a device it has never used waits until the person types the new device's number on one of their signed-in devices, or uses a code by email (DESIGN.md, "New-device check"). Turn it off only for a test server. |
+| `RECOVERY_SEAL_KEY_FILE` | Path to the helpers' seal key file, outside `/data` (see "The helpers' seal key"). Without it, recovery helpers are off on this server. Set only in the environment. |
 | `IP_LOCATION_DATABASE` | An IP-to-location database (MaxMind DB format) for showing roughly where a sign-in comes from; `/data/ip-location.mmdb` by default. It isn't in the image: put DB-IP's free IP to City Lite there with passbundle-server's `tools/update-ip-location.sh` (on the host, against the folder mounted as `/data`), monthly. Without it, no location is shown. The server never asks another service. `IP_LOCATION_ATTRIBUTION` and `IP_LOCATION_ATTRIBUTION_URL` credit it (DB-IP's credit by default, as its CC BY 4.0 license asks); set them if you use another database. |
 | `PLANS_ENFORCED` | Off by default, and a self-hosted server leaves it off: every account and organization gets everything, as before. On, what each gets follows the plan recorded for it, the apps are told in the sync, and Free can't attach or send files, or get the data breach report where the server has a key for it (see "Plans"). Set only in the environment. Its figures: `PLAN_TRIAL_DAYS` (30), `PLAN_GRACE_DAYS` (7), `PLAN_OWNERS_ONLY_DAYS` (30), `PLAN_PREMIUM_STORAGE_GB` (5), `PLAN_FAMILIES_PEOPLE` (6), `PLAN_ORG_STORAGE_GB_PER_PERSON` (1), and `PLAN_ORG_STORAGE_MIN_GB` (5); and for an MSP's own company, `MSP_OWN_COMPANY_SEATS` (50; 0 turns it off) and `MSP_OWN_COMPANY_RATIO` (5), under "A payment provider". The plans' clock runs on `PLAN_REMINDERS_SCHEDULE` (`0 20 * * * *`, hourly, 20 minutes past the hour; blank turns it off). |
 | `BILLING_PROVIDER` | Empty by default, and it does nothing unless `PLANS_ENFORCED` is on: plans are then set only by hand. Set, the server learns who has paid from that payment provider (see "Plans"). Set only in the environment, with its secrets. |
@@ -123,6 +124,22 @@ On its first start the server makes `server_secret.key`, 32 random bytes as one 
 - **Losing or replacing it** signs everyone out, and admins then enter their event destinations' secrets and single sign-on client secrets again and make their install commands again.
 
 **Upgrading from a release before it** (December 15, 2026), the same happens once, because those keys came from the RSA key: everyone signs in again; each organization's admins enter their event destinations' secrets again (a destination whose secrets can't be read turns itself off, and its owners and admins get an email) and their single sign-on client secret (sign-ins with it are refused until then); and admins make install commands again (one made before still joins people, but its command can't be shown). There are no users to move: nothing is converted.
+
+### The helpers' seal key
+
+Recovery helpers split each helper's recovery key in two: one half wrapped to the helper's helping device, and the server's half (with the entry's approval key) sealed in the database under a key derived from `RECOVERY_SEAL_KEY_FILE` (DESIGN.md, "The helpers' seal key"). Without `RECOVERY_SEAL_KEY_FILE` set (or without email), recovery helpers are off on that server.
+
+Make the file once, 32 random bytes as one line of standard base64:
+
+```sh
+umask 077
+openssl rand -base64 32 > /etc/passbundle/recovery-seal.key
+chown 10001:10001 /etc/passbundle/recovery-seal.key
+```
+
+- **Outside `/data` and its backups:** the server refuses to start when `RECOVERY_SEAL_KEY_FILE` is inside `DATA_FOLDER` (`/data` in the container) or matches `server_secret.key`. Mount it read-only from outside the data volume as a Docker or Compose secret, a systemd credential (`LoadCredential=`), or a host file readable only by the server's user (uid 10001 in the image), and leave it out of `/data`'s and the database's backups.
+- **Keep one copy offline, apart from the data's backups.** A backup or copy that holds both the database (or `/data`) and the seal key lets a half taken from any helper's helping device open a vault (M8). Keeping the seal key apart means a copy of `/data` and the database has neither the server's halves nor the approval keys. Servers that share a database share this file too.
+- **If it's lost:** the server marks entries whose sealed values no longer open as needing new halves and clears those sealed values. Nobody can recover through a helper until their PassBundle app or extension makes new halves at its next unlock.
 
 ## The admin page
 
