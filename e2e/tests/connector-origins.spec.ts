@@ -49,10 +49,16 @@ const rules = hostResolverRules.replace(
 );
 const otherSite = "https://phish.example.test";
 const otherPage = `${otherSite}/frames-security-key.html`;
-const ourExtension = `chrome-extension://${brand.extension.chromiumId}`;
+// PassBundle's own ID, and the store copies' too once the stores assign them
+// (brand.json's edgeStoreId and chromeStoreId, and the server's default
+// EXTENSION_IDS, in that order): DESIGN.md, "The extension in the stores".
+const ourExtensions = [brand.extension.chromiumId, brand.extension.edgeStoreId, brand.extension.chromeStoreId]
+  .filter((id): id is string => typeof id === "string" && id !== "")
+  .map((id) => `chrome-extension://${id}`)
+  .join(" ");
 const connectorPolicy =
   "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; " +
-  `frame-ancestors 'self' ${ourExtension}`;
+  `frame-ancestors 'self' ${ourExtensions}`;
 
 let server: ChildProcess;
 let dataDir: string;
@@ -293,7 +299,7 @@ test("connector pages may be framed only by the vault and PassBundle's extension
   }
   // The vault's other pages: the same, and no other extension.
   const main = (await http.get("/")).headers()["content-security-policy"];
-  expect(main).toMatch(new RegExp(`frame-ancestors 'self' ${ourExtension} ?;`));
+  expect(main).toMatch(new RegExp(`frame-ancestors 'self' ${ourExtensions} ?;`));
   expect(main).not.toContain("moz-extension");
   // Upstream's mobile page and its deep links are gone.
   expect((await http.get("/webauthn-mobile-connector.html")).status()).toBe(404);
