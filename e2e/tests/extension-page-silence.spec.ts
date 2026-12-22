@@ -42,6 +42,9 @@ type Seen = {
   closed: boolean;
   focusAdded: number;
   focusFrames: number;
+  laterFocusAdded: number;
+  laterFocusFrames: number;
+  webauthnHeard: number;
   credentialsWrapped: boolean;
   passkeys: Record<"emptyUserId" | "otherAlgorithms" | "otherSite" | "conditional", Outcome>;
   conditionalAvailable: boolean;
@@ -58,6 +61,7 @@ type Silent = {
     post(message: Record<string, unknown>): void;
     replies(): string[];
     added(): number;
+    webauthn(): number;
     reset(): void;
     positioning(): number;
   };
@@ -177,6 +181,19 @@ async function observe(context: BrowserContext, state: number): Promise<Seen> {
   const focusAdded = await page.evaluate(() => (window as unknown as Silent).silence.added());
   const focusFrames = await page.evaluate(() => window.length);
 
+  // A real click on something else, then, once the browser's user activation has run out (five
+  // seconds in Chromium), a focus from the page's own timer.
+  await page.evaluate(() => (document.getElementById("username") as HTMLInputElement).blur());
+  await page.locator("#elsewhere").click();
+  await page.waitForTimeout(6000);
+  await page.evaluate(() => {
+    (window as unknown as Silent).silence.reset();
+    (document.getElementById("username") as HTMLInputElement).focus();
+  });
+  await page.waitForTimeout(1500);
+  const laterFocusAdded = await page.evaluate(() => (window as unknown as Silent).silence.added());
+  const laterFocusFrames = await page.evaluate(() => window.length);
+
   // Passkey requests the extension doesn't take, each stopped by the page.
   const credentials = await page.evaluate(async () => {
     const challenge = crypto.getRandomValues(new Uint8Array(32));
@@ -261,6 +278,8 @@ async function observe(context: BrowserContext, state: number): Promise<Seen> {
       credentialsWrapped: !String(navigator.credentials.create).includes("[native code]"),
     };
   });
+  // PassBundle's passkey messages go over a private channel, never the page's window.
+  const webauthnHeard = await page.evaluate(() => (window as unknown as Silent).silence.webauthn());
 
   // A form filled in and submitted by script: no typing, nothing clicked.
   const loaded = page.waitForEvent("load");
@@ -305,6 +324,9 @@ async function observe(context: BrowserContext, state: number): Promise<Seen> {
     closed,
     focusAdded,
     focusFrames,
+    laterFocusAdded,
+    laterFocusFrames,
+    webauthnHeard,
     credentialsWrapped: credentials.credentialsWrapped,
     passkeys: credentials.passkeys,
     conditionalAvailable: credentials.conditionalAvailable,
@@ -358,6 +380,13 @@ test("a plain site learns nothing from the extension, signed in, locked, or sign
     expect.soft(seen.closed, `${state}: the tab closed`).toBe(false);
     expect.soft(seen.focusAdded, `${state}: nodes added after a scripted focus`).toBe(0);
     expect.soft(seen.focusFrames, `${state}: frames after a scripted focus`).toBe(0);
+    expect
+      .soft(seen.laterFocusAdded, `${state}: nodes added after a timer's focus, a click earlier`)
+      .toBe(0);
+    expect
+      .soft(seen.laterFocusFrames, `${state}: frames after a timer's focus, a click earlier`)
+      .toBe(0);
+    expect.soft(seen.webauthnHeard, `${state}: passkey messages the page heard`).toBe(0);
     expect.soft(seen.submitBar, `${state}: a save prompt after a scripted submit`).toBe(false);
     expect.soft(seen.submitAdded, `${state}: nodes added after a scripted submit`).toBe(0);
     expect.soft(seen.submitFrames, `${state}: frames after a scripted submit`).toBe(0);

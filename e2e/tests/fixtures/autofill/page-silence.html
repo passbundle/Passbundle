@@ -15,15 +15,21 @@
       <input id="password" name="password" type="password" autocomplete="current-password" />
       <button type="submit">Sign in</button>
     </form>
+    <button id="elsewhere" type="button">Something else</button>
     <script>
       // What the page hears, and every node added to it since the last reset.
       const heard = [];
       const posted = new Set();
       let added = 0;
+      // Every passkey message the page hears from anything but its own posts, from the start.
+      let webauthn = 0;
       window.addEventListener("message", (event) => {
         const data = event.data;
         if (data && typeof data === "object" && typeof data.command === "string") {
           heard.push(data.command);
+        }
+        if (data && typeof data === "object" && data.SENDER === "bitwarden-webauthn") {
+          webauthn++;
         }
       });
       new MutationObserver((records) => {
@@ -37,6 +43,7 @@
         // Messages with a command the page didn't post itself: an answer.
         replies: () => heard.filter((command) => !posted.has(command)),
         added: () => added,
+        webauthn: () => webauthn,
         reset() {
           heard.length = 0;
           added = 0;
