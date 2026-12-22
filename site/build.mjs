@@ -47,6 +47,15 @@
 // while links.invites counts (above). Otherwise its address redirects to
 // Download's Web card, so a link to it from before still lands somewhere.
 //
+// Pages in a folder get its address: pages/test/index.html is /test/, and
+// pages/test/sign-in.html is /test/sign-in/. "layout: frame" is a page made
+// to go inside an <iframe>: no header or footer, and its address may be
+// framed by this site and by testPages.otherSite in site.json. An <iframe>
+// on a page loads this site's own page or testPages.otherSite's, and the
+// build lets that page's address frame them. Both are for the test pages
+// (site/README.md, "Test pages"): every other page stays unframeable and
+// frames nothing.
+//
 // Every page gets its title and description for search engines and link
 // previews (Open Graph and Twitter cards, with social.png from card.mjs),
 // and its canonical address on https://passbundle.com. The homepage also
@@ -192,6 +201,15 @@ if (typeof site.links.invites !== "string") throw new Error("site.json: links.in
 if (site.links.invites !== "" && !/^(mailto:[^@?\s]+@[^?\s]+|https:\/\/\S+)$/.test(site.links.invites.split("?")[0])) {
   throw new Error("site.json: links.invites has to be a mailto: address or an https:// link");
 }
+// The test pages' other site: a look-alike of a framed sign-in comes from
+// there, to show the extension doesn't fill this site's login into another
+// site's frame. Our own address on Cloudflare (a different site from
+// passbundle.com, since pages.dev is a public suffix), never anyone else's.
+const otherSite = site.testPages?.otherSite;
+if (typeof otherSite !== "string" || !/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(otherSite)) {
+  throw new Error('site.json: testPages.otherSite has to be an https:// origin, like "https://passbundle.pages.dev"');
+}
+if (otherSite === ORIGIN) throw new Error("site.json: testPages.otherSite has to be another site than passbundle.com");
 const invites = site.links.vault === "" && site.links.invites !== "";
 const values = { ...site, links: { ...site.links, invites: invites ? site.links.invites : "" } };
 // The date the first year ends, for the price lock, written out as the
@@ -310,7 +328,8 @@ const hasBlog = blog.posts.length > 0;
 function layout({ meta, body, file, head = "" }, route) {
   // route is null for the 404 page, which has no address of its own.
   const title = route === "/" || meta.title.includes("PassBundle") ? meta.title : `${meta.title} · PassBundle`;
-  const kind = meta.layout === "wide" ? "wide" : "doc";
+  if (meta.layout && !["wide", "frame"].includes(meta.layout)) throw new Error(`${file}: layout can only be "wide" or "frame"`);
+  const kind = meta.layout ?? "doc";
   const current = (href) => (route?.startsWith(href) ? ' aria-current="page"' : "");
   const links = NAV.map(([href, label]) => `<a href="${href}"${current(href)}>${label}</a>`).join("\n        ");
   // "Sign in" goes to the hosted web vault (links.vault). Until that's
@@ -335,34 +354,8 @@ function layout({ meta, body, file, head = "" }, route) {
     (hasBlog ? FEED_LINK : "") +
     head;
   const structured = route === "/" ? jsonLd(organization) + jsonLd(application(meta.description)) : "";
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<script>${THEME_SCRIPT}</script>
-<title>${escape(title)}</title>
-<meta name="description" content="${escape(meta.description)}">${unlisted}
-<meta name="theme-color" content="#FAFAF8" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0B0D0E" media="(prefers-color-scheme: dark)">
-<meta name="color-scheme" content="light dark">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/fonts/google-sans-flex-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/styles.css">${address}
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="PassBundle">
-<meta property="og:locale" content="en_US">
-<meta property="og:title" content="${escape(meta.title)}">
-<meta property="og:description" content="${escape(meta.description)}">
-<meta property="og:image" content="${ORIGIN}/${SOCIAL.file}">
-<meta property="og:image:width" content="${SOCIAL.width}">
-<meta property="og:image:height" content="${SOCIAL.height}">
-<meta property="og:image:alt" content="${escape(SOCIAL_ALT)}">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image:alt" content="${escape(SOCIAL_ALT)}">${structured}${script}
-</head>
-<body>
-<a class="skip" href="#main">Skip to content</a>
+  // A page made to go in a frame has no header or footer of its own.
+  const header = `<a class="skip" href="#main">Skip to content</a>
 <header class="site-header">
   <div class="bar">
     <a class="brand" href="/" aria-label="PassBundle home">${brandMark}
@@ -386,10 +379,8 @@ function layout({ meta, body, file, head = "" }, route) {
     </details>
   </div>
 </header>
-<main id="main" class="${kind}">
-${kind === "doc" ? `<div class="paper">\n${expand(body.trim(), file)}\n</div>` : expand(body.trim(), file)}
-</main>
-<footer class="site-footer">
+`;
+  const footer = `<footer class="site-footer">
   <div class="bar footer-grid">
     <div class="footer-brand">
       <a class="brand" href="/" aria-label="PassBundle home">${brandMark}
@@ -427,16 +418,53 @@ ${kind === "doc" ? `<div class="paper">\n${expand(body.trim(), file)}\n</div>` :
     <p>© ${YEAR} ${escape(site.legalName)}, doing business as PassBundle. Built on the open-source Bitwarden clients and Vaultwarden. PassBundle isn't affiliated with Bitwarden, Inc. Bitwarden is a trademark of Bitwarden, Inc.</p>
   </div>
 </footer>
-</body>
+`;
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>${THEME_SCRIPT}</script>
+<title>${escape(title)}</title>
+<meta name="description" content="${escape(meta.description)}">${unlisted}
+<meta name="theme-color" content="#FAFAF8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0B0D0E" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/google-sans-flex-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.css">${address}
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PassBundle">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="${escape(meta.title)}">
+<meta property="og:description" content="${escape(meta.description)}">
+<meta property="og:image" content="${ORIGIN}/${SOCIAL.file}">
+<meta property="og:image:width" content="${SOCIAL.width}">
+<meta property="og:image:height" content="${SOCIAL.height}">
+<meta property="og:image:alt" content="${escape(SOCIAL_ALT)}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image:alt" content="${escape(SOCIAL_ALT)}">${structured}${script}
+</head>
+<body>
+${kind === "frame" ? "" : header}<main id="main" class="${kind}">
+${kind === "wide" ? expand(body.trim(), file) : `<div class="paper">\n${expand(body.trim(), file)}\n</div>`}
+</main>
+${kind === "frame" ? "" : footer}</body>
 </html>
 `;
 }
 
-/** pages/index.html is "/", pages/help.html is "/help/", pages/404.html stays 404.html. */
+/**
+ * pages/index.html is "/", pages/help.html is "/help/", pages/404.html stays
+ * 404.html. In a folder: pages/test/index.html is "/test/", and
+ * pages/test/sign-in.html is "/test/sign-in/".
+ */
 function routeOf(rel) {
   const name = rel.replace(/\.html$/, "");
+  if (!/^([a-z0-9-]+\/)*[a-z0-9-]+$/.test(name)) throw new Error(`pages/${rel}: a page's file and folder names are lower case, digits, and hyphens`);
   if (name === "index") return "/";
   if (name === "404") return null;
+  if (name.endsWith("/index")) return `/${name.slice(0, -"index".length)}`;
   return `/${name}/`;
 }
 
@@ -470,7 +498,12 @@ if (!site.indexed) {
   if (headers.split("\n/*\n").length !== 2) throw new Error("_headers: expected one /* block, for every path");
   headers = headers.replace("\n/*\n", "\n/*\n  X-Robots-Tag: noindex\n");
 }
-fs.writeFileSync(headersFile, headers);
+// The CSP for every path, which pages with frames and pages made to go in
+// them (below) start from.
+const baseCsp = headers.match(/^\/\*\n(?:[ \t]+.*\n)*?[ \t]+Content-Security-Policy: (.+)$/m)?.[1];
+if (!baseCsp || !baseCsp.endsWith("frame-ancestors 'none'") || baseCsp.includes("frame-src")) {
+  throw new Error("_headers: expected the /* block's CSP to end with frame-ancestors 'none', and to have no frame-src");
+}
 for (const made of ["robots.txt", "sitemap.xml", SOCIAL.file, LOGO.file]) {
   if (fs.existsSync(path.join(dist, made))) throw new Error(`static/${made}: the build writes this file`);
 }
@@ -480,7 +513,17 @@ fs.writeFileSync(path.join(dist, LOGO.file), logo(MARK));
 const routes = [];
 const redirects = [];
 let pages = 0;
-for (const rel of fs.readdirSync(pagesDir).filter((f) => f.endsWith(".html"))) {
+// What each page frames (its route, and the sources its <iframe>s load
+// from), the pages made to go in a frame, and the pages the <iframe>s load.
+const framing = new Map();
+const frameRoutes = new Set();
+const framed = new Map();
+const pageFiles = fs
+  .readdirSync(pagesDir, { recursive: true })
+  .map((f) => String(f).split(path.sep).join("/"))
+  .filter((f) => f.endsWith(".html"))
+  .sort();
+for (const rel of pageFiles) {
   const route = routeOf(rel);
   const page = parse(path.join(pagesDir, rel));
   // "only: invites": built only while links.invites counts. Otherwise its
@@ -492,12 +535,48 @@ for (const rel of fs.readdirSync(pagesDir).filter((f) => f.endsWith(".html"))) {
     continue;
   }
   const html = layout(page, route);
+  if (page.meta.layout === "frame") frameRoutes.add(route);
+  // An <iframe> loads one of this site's pages made to go in a frame, from
+  // this site or from testPages.otherSite, which serves the same files.
+  const sources = new Set();
+  for (const [, src] of html.matchAll(/<iframe\b[^>]*\ssrc="([^"]*)"/g)) {
+    const from = src.startsWith("/") ? "'self'" : src.startsWith(`${otherSite}/`) ? otherSite : null;
+    if (!from || route == null) throw new Error(`${page.file}: an <iframe> can only load this site's pages, or testPages.otherSite's: ${src}`);
+    sources.add(from);
+    framed.set(from === "'self'" ? src : src.slice(otherSite.length), page.file);
+  }
+  if (html.split("<iframe").length - 1 !== [...html.matchAll(/<iframe\b[^>]*\ssrc="/g)].length) throw new Error(`${page.file}: every <iframe> needs a src`);
+  if (sources.size > 0) framing.set(route, sources);
   const out = route == null ? path.join(dist, "404.html") : path.join(dist, route, "index.html");
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, html);
   if (route != null && page.meta.index !== "no") routes.push(route);
   pages++;
 }
+// Pages with frames may load them, and pages made to go in a frame may be
+// framed by this site and by testPages.otherSite (and its other addresses,
+// such as the preview's). Each gets the CSP for every path with that one
+// directive changed, detached and set again: Cloudflare joins two of one
+// header with a comma, and a browser then enforces both. Every other page
+// keeps frame-ancestors 'none' and loads no frames (default-src 'none').
+for (const [src, file] of framed) {
+  if (!frameRoutes.has(src.split(/[?#]/)[0])) throw new Error(`${file}: an <iframe> loads ${src}, which isn't a page with "layout: frame"`);
+}
+const frameBlocks = [
+  ...[...framing].map(([route, sources]) => [route, `${baseCsp}; frame-src ${[...sources].join(" ")}`, false]),
+  ...[...frameRoutes].map((route) => [
+    route,
+    baseCsp.replace(/frame-ancestors 'none'$/, `frame-ancestors 'self' ${ORIGIN} ${otherSite} https://*.${new URL(otherSite).host}`),
+    true,
+  ]),
+];
+if (frameBlocks.length > 0) {
+  headers += `\n# Pages with frames, and pages made to go in one (build.mjs, "layout: frame").\n`;
+  for (const [route, csp, inFrame] of frameBlocks) {
+    headers += `${route}\n  ! Content-Security-Policy\n${inFrame ? "  ! X-Frame-Options\n" : ""}  Content-Security-Policy: ${csp}\n\n`;
+  }
+}
+fs.writeFileSync(headersFile, headers);
 if (redirects.length > 0) {
   const redirectsFile = path.join(dist, "_redirects");
   const note = "# Pages that are built only before the hosted server exists (build.mjs, \"only: invites\").";
