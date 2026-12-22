@@ -39,11 +39,42 @@ function ManagedIds([string] $Root) {
   if (-not (Test-Path $path)) { return @() }
   @(Get-ChildItem $path | ForEach-Object { $_.PSChildName })
 }
+# The ExtensionSettings policy's JSON string (DESIGN.md, "Pinned to the
+# toolbar"), read as JSON, or $null where there's none.
+function SettingsString([string] $Root) {
+  $value = RegValue $Root "ExtensionSettings"
+  if ($null -eq $value) { return $null }
+  ConvertFrom-Json -InputObject ([string] $value)
+}
+# One extension's entry in that string, as compact JSON, or $null.
+function SettingsEntry([string] $Root, [string] $Id) {
+  $settings = SettingsString $Root
+  if ($null -eq $settings -or -not $settings.PSObject.Properties[$Id]) { return $null }
+  ConvertTo-Json -InputObject $settings.PSObject.Properties[$Id].Value -Compress -Depth 10
+}
+# The IDs that string has entries for.
+function SettingsIds([string] $Root) {
+  $settings = SettingsString $Root
+  if ($null -eq $settings) { return @() }
+  @($settings.PSObject.Properties | ForEach-Object { $_.Name })
+}
+function SameSet($A, $B) { -not (Compare-Object @($A) @($B)) }
+# What a run says, its warnings included, as text.
+function Said([scriptblock] $Run) {
+  @(& $Run 3>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.WarningRecord]) { $_.Message } else { "$_" } })
+}
+# Our pins: Chrome's toolbar_pin and Edge's toolbar_state, and nothing else in the entry.
+$chromePin = '{"toolbar_pin":"force_pinned"}'
+$edgePin = '{"toolbar_state":"force_shown"}'
 
 # Another vendor already force-installs an extension. We must not touch it.
 $foreign = "cccccccccccccccccccccccccccccccc;https://clients2.google.com/service/update2/crx"
 New-Item -Path "$chromeRoot\ExtensionInstallForcelist" -Force | Out-Null
 New-ItemProperty -Path "$chromeRoot\ExtensionInstallForcelist" -Name "1" -Value $foreign -PropertyType String -Force | Out-Null
+# And has extension settings of its own, as group policy writes them: a JSON
+# string. Our pins are added to it, and nothing of theirs changes.
+$foreignSettings = '{"*":{"blocked_permissions":["usb"]},"cccccccccccccccccccccccccccccccc":{"installation_mode":"blocked"}}'
+New-ItemProperty -Path $chromeRoot -Name "ExtensionSettings" -Value $foreignSettings -PropertyType String -Force | Out-Null
 
 # What was there before us, so the checks below see only what we add.
 $chromeHad = @(ManagedIds $chromeRoot)
@@ -81,6 +112,94 @@ Check "It records Firefox's password policies it set" {
   (Dword $ownPolicies "Firefox.PasswordManagerEnabled") -eq 1 -and (Dword $ownPolicies "Firefox.OfferToSaveLogins") -eq 1
 }
 Check "Firefox gets no extension" { -not (Test-Path "$firefoxRoot\Extensions") -and -not (Test-Path "$firefoxRoot\ExtensionSettings") }
+
+# Pinned to the toolbar (DESIGN.md, "Pinned to the toolbar"): an entry of
+# ours, the pin and nothing else, for the store ID and our own ID, added to
+# the other vendor's extension settings in Chrome, and Edge's own string
+# where there was none. The second run above changed nothing.
+Check "Chrome pins our extension to the toolbar" { (SettingsEntry $chromeRoot "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") -eq $chromePin }
+Check "Chrome pins a build loaded by hand too" { (SettingsEntry $chromeRoot $ownId) -eq $chromePin }
+Check "Edge shows our extension on the toolbar" { (SettingsEntry $edgeRoot "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") -eq $edgePin }
+Check "Edge shows a build loaded by hand too" { (SettingsEntry $edgeRoot $ownId) -eq $edgePin }
+Check "Chrome keeps the other vendor's extension settings as they were" {
+  (SettingsEntry $chromeRoot "*") -eq '{"blocked_permissions":["usb"]}' -and
+  (SettingsEntry $chromeRoot "cccccccccccccccccccccccccccccccc") -eq '{"installation_mode":"blocked"}'
+}
+Check "Chrome's extension settings have no other entry of ours" {
+  SameSet (SettingsIds $chromeRoot) @("*", "cccccccccccccccccccccccccccccccc", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", $ownId)
+}
+Check "Edge's are ours alone, as a JSON string" {
+  (Get-Item $edgeRoot).GetValueKind("ExtensionSettings") -eq [Microsoft.Win32.RegistryValueKind]::String -and
+  (SameSet (SettingsIds $edgeRoot) @("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", $ownId))
+}
+Check "No extension settings key, which would hide another vendor's string" {
+  -not (Test-Path "$chromeRoot\ExtensionSettings") -and -not (Test-Path "$edgeRoot\ExtensionSettings")
+}
+
+# -NoPin takes back our pins, and only ours, and still force-installs.
+& $script -NoPin -DisableCardAutofill -ServerUrl "$serverUrl/" -EnrollmentToken $token -JoinSecret $joinSecret -OrgKey $orgKey | Out-Null
+Check "-NoPin takes our pins out of Chrome's extension settings, and leaves the other vendor's as they were" {
+  (SameSet (SettingsIds $chromeRoot) @("*", "cccccccccccccccccccccccccccccccc")) -and
+  (SettingsEntry $chromeRoot "*") -eq '{"blocked_permissions":["usb"]}'
+}
+Check "-NoPin leaves Edge no extension settings, where only ours were" { $null -eq (RegValue $edgeRoot "ExtensionSettings") }
+Check "-NoPin still forces our extension" { @(Forcelist $chromeRoot | Where-Object { $_ -like "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;*" }).Count -eq 1 }
+& $script -DisableCardAutofill -ServerUrl "$serverUrl/" -EnrollmentToken $token -JoinSecret $joinSecret -OrgKey $orgKey | Out-Null
+Check "Without -NoPin again, the pins are back" {
+  (SettingsEntry $chromeRoot "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") -eq $chromePin -and (SettingsEntry $edgeRoot "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") -eq $edgePin
+}
+
+# Settings someone else set for our extension are theirs: left as they are,
+# with a warning, and -NoPin leaves them too.
+$theirsForOurs = '{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"runtime_blocked_hosts":["*://*.example.test"]}}'
+New-ItemProperty -Path $chromeRoot -Name "ExtensionSettings" -Value $theirsForOurs -PropertyType String -Force | Out-Null
+$said = Said { & $script -DisableCardAutofill -ServerUrl "$serverUrl/" -EnrollmentToken $token }
+Check "Someone else's settings for our extension stay as they were" {
+  (SettingsEntry $chromeRoot "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") -eq '{"runtime_blocked_hosts":["*://*.example.test"]}'
+}
+Check "with a warning that it isn't pinned" { @($said -like "*isn't pinned to Chrome's toolbar*").Count -eq 1 }
+Check "and the build loaded by hand is pinned beside them" { (SettingsEntry $chromeRoot $ownId) -eq $chromePin }
+& $script -NoPin -DisableCardAutofill -ServerUrl "$serverUrl/" -EnrollmentToken $token | Out-Null
+Check "-NoPin leaves them, and takes back only our pin" {
+  (SameSet (SettingsIds $chromeRoot) @("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")) -and
+  (SettingsEntry $chromeRoot "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") -eq '{"runtime_blocked_hosts":["*://*.example.test"]}'
+}
+
+# A string that isn't JSON is left alone, with a warning saying what to add.
+New-ItemProperty -Path $chromeRoot -Name "ExtensionSettings" -Value "{not json" -PropertyType String -Force | Out-Null
+$said = Said { & $script -DisableCardAutofill -ServerUrl "$serverUrl/" -EnrollmentToken $token }
+Check "Extension settings that aren't JSON stay as they were" { (RegValue $chromeRoot "ExtensionSettings") -ceq "{not json" }
+Check "with a warning naming what to add" { @($said -like "*can't read as JSON*aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa*toolbar_pin*force_pinned*").Count -eq 1 }
+& $script -NoPin -DisableCardAutofill -ServerUrl "$serverUrl/" -EnrollmentToken $token | Out-Null
+Check "and -NoPin leaves them alone too" { (RegValue $chromeRoot "ExtensionSettings") -ceq "{not json" }
+
+# The key form, which the browser reads over the string: another vendor's
+# keys get ours beside them, and no string is written.
+if ($null -ne (RegValue $edgeRoot "ExtensionSettings")) { Remove-ItemProperty -Path $edgeRoot -Name "ExtensionSettings" }
+$edgeKey = "$edgeRoot\ExtensionSettings"
+New-Item -Path "$edgeKey\cccccccccccccccccccccccccccccccc" -Force | Out-Null
+New-ItemProperty -Path "$edgeKey\cccccccccccccccccccccccccccccccc" -Name "installation_mode" -Value "blocked" -PropertyType String -Force | Out-Null
+New-Item -Path "$edgeKey\$ownId" -Force | Out-Null
+New-ItemProperty -Path "$edgeKey\$ownId" -Name "toolbar_state" -Value "default_hidden" -PropertyType String -Force | Out-Null
+$said = Said { & $script -DisableCardAutofill -ServerUrl "$serverUrl/" -EnrollmentToken $token }
+Check "Edge's key form gets our store extension's pin as a key of its own" {
+  (RegValue "$edgeKey\bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "toolbar_state") -ceq "force_shown" -and
+  @((Get-Item "$edgeKey\bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").GetValueNames()).Count -eq 1
+}
+Check "and no string, which the key would hide" { $null -eq (RegValue $edgeRoot "ExtensionSettings") }
+Check "The other vendor's key stays as it was" { (RegValue "$edgeKey\cccccccccccccccccccccccccccccccc" "installation_mode") -eq "blocked" }
+Check "Their setting for a build loaded by hand stays theirs, with a warning" {
+  (RegValue "$edgeKey\$ownId" "toolbar_state") -eq "default_hidden" -and @($said -like "*isn't pinned to Edge's toolbar*").Count -eq 1
+}
+& $script -NoPin -DisableCardAutofill -ServerUrl "$serverUrl/" -EnrollmentToken $token | Out-Null
+Check "-NoPin takes our key back and leaves theirs" {
+  -not (Test-Path "$edgeKey\bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") -and (Test-Path "$edgeKey\cccccccccccccccccccccccccccccccc") -and
+  (RegValue "$edgeKey\$ownId" "toolbar_state") -eq "default_hidden"
+}
+
+# Back to the other vendor's string in Chrome, and nothing of anyone's in Edge.
+Remove-Item -Path $edgeKey -Recurse -Force
+New-ItemProperty -Path $chromeRoot -Name "ExtensionSettings" -Value $foreignSettings -PropertyType String -Force | Out-Null
 
 # The organization's setting goes back to leave as is, so the install command
 # loses its options: a run without them takes back only the card and address
@@ -166,7 +285,7 @@ Check "Malformed organization key fingerprints are refused" { $refusedOrgKey }
 
 # The script has no way to force-install anything but our IDs: its parameters
 # are exactly these, so a new one needs a review of this check.
-$allowed = "Browsers", "DisableCardAutofill", "DisableAddressAutofill", "KeepBrowserPasswordManager", "ServerUrl", "EnrollmentToken", "JoinSecret", "OrgKey", "AllowLocalVaults", "DisableAgentUpdates", "Remove"
+$allowed = "Browsers", "DisableCardAutofill", "DisableAddressAutofill", "KeepBrowserPasswordManager", "NoPin", "ServerUrl", "EnrollmentToken", "JoinSecret", "OrgKey", "AllowLocalVaults", "DisableAgentUpdates", "Remove"
 $own = (Get-Command $script).Parameters.Keys | Where-Object { [System.Management.Automation.PSCmdlet]::CommonParameters -notcontains $_ -and [System.Management.Automation.PSCmdlet]::OptionalCommonParameters -notcontains $_ }
 Check "Parameters are exactly the reviewed set" { -not (Compare-Object @($own | Sort-Object) @($allowed | Sort-Object)) }
 
@@ -349,6 +468,11 @@ if ($env:KK_SKIP_REMOVE -ne "1") {
   Check "Remove keeps the other vendor's extension" { (Forcelist $chromeRoot) -contains $foreign }
   Check "Remove drops our Chrome extension" { -not ((Forcelist $chromeRoot) -like "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;*") }
   Check "Remove drops our Edge extension" { -not ((Forcelist $edgeRoot) -like "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;*") }
+  Check "Remove takes our pins out of Chrome's extension settings, and keeps the other vendor's as they were" {
+    (SameSet (SettingsIds $chromeRoot) @("*", "cccccccccccccccccccccccccccccccc")) -and
+    (SettingsEntry $chromeRoot "cccccccccccccccccccccccccccccccc") -eq '{"installation_mode":"blocked"}'
+  }
+  Check "Remove leaves Edge no extension settings" { $null -eq (RegValue $edgeRoot "ExtensionSettings") -and -not (Test-Path "$edgeRoot\ExtensionSettings") }
   Check "Remove restores the password manager setting" { $null -eq (Dword $chromeRoot "PasswordManagerEnabled") }
   Check "Remove restores user-level native-messaging hosts" { $null -eq (Dword $edgeRoot "NativeMessagingUserLevelHosts") }
   Check "Remove drops the extension's settings" { -not (Test-Path "$chromeRoot\3rdparty\extensions\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") }

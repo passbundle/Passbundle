@@ -287,6 +287,47 @@ const corpus: Fixture[] = [
     steps: [{ field: "#username" }],
     want: { "#username": "username", "#password": "password" },
   },
+  // The menu on a one-time code box (DESIGN.md, "One-time codes never become
+  // passwords"). The corpus login has no authenticator key, so picking it
+  // there, where it's offered at all, fills nothing: never the password,
+  // never the username. autofill.spec.ts picks a login with a key on the
+  // same pages, and from the keyboard shortcut and the right-click menu too.
+  {
+    file: "otp-tagged.html",
+    what: "a code box the page tags as one: picking the login there fills nothing",
+    steps: [{ field: "#code", optional: true }],
+    want: { "#code": "empty" },
+  },
+  {
+    file: "otp-masked.html",
+    what: "a code box masked like a password: picking the login there fills nothing",
+    steps: [{ field: "#otp", optional: true }],
+    want: { "#otp": "empty" },
+  },
+  {
+    file: "otp-bare.html",
+    what: "a masked code box known only by its label: picking the login there fills nothing",
+    steps: [{ field: "#f1", optional: true }],
+    want: { "#f1": "empty" },
+  },
+  {
+    file: "password-and-code.html",
+    what: "a code box beside a typed password: picking the login there leaves what was typed",
+    steps: [{ field: "#code", optional: true }],
+    want: { "#username": "unchanged", "#password": "unchanged", "#code": "empty" },
+  },
+  {
+    file: "password-and-masked-code.html",
+    what: "a masked box called Verification beside the password: never the password",
+    steps: [{ field: "#username" }],
+    want: { "#username": "username", "#password": "password", "#verification": "empty" },
+  },
+  {
+    file: "password-and-masked-code.html",
+    what: "a masked box called Verification beside the password: picking the login there fills nothing",
+    steps: [{ field: "#verification", optional: true }],
+    want: { "#username": "empty", "#password": "empty", "#verification": "empty" },
+  },
 ];
 
 const value = (want: Want) => (want === "username" ? USERNAME : want === "password" ? PASSWORD : "");
