@@ -353,6 +353,14 @@ const child = spawn(paths.serverBin, [], {
     ...(keptData && process.env.KK_MSP_OWN_COMPANY_SEATS
       ? { MSP_OWN_COMPANY_SEATS: process.env.KK_MSP_OWN_COMPANY_SEATS }
       : {}),
+    // KK_PLAN_OWNERS_ONLY_DAYS: how long after a plan ends only an
+    // organization's own owners can open its shared items (PLAN_OWNERS_ONLY_DAYS),
+    // for a side server a test starts itself (tests/api/family-release.spec.ts
+    // sets 1, so a day's cutoff can be crossed by the dates a provider gives).
+    // Every other server keeps the default, 30.
+    ...(keptData && process.env.KK_PLAN_OWNERS_ONLY_DAYS
+      ? { PLAN_OWNERS_ONLY_DAYS: process.env.KK_PLAN_OWNERS_ONLY_DAYS }
+      : {}),
     // KK_PLAN_REMINDERS_SCHEDULE: when the plans' clock runs (trials for
     // whatever has no plan, sync notices, and the reminder emails), for a side
     // server whose test needs it to run now and again (tests/mail/plans.spec.ts),

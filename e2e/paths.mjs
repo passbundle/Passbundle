@@ -194,6 +194,13 @@ export const familyWeekStandinPort = process.env.KK_FAMILY_WEEK_STANDIN_PORT ?? 
 export const familyWeekStandinPagesPort = process.env.KK_FAMILY_WEEK_STANDIN_PAGES_PORT ?? "8273";
 // And one with the new-device check on (KK_NEW_DEVICE), for the API tests.
 export const familyWeekNewDeviceServerPort = process.env.KK_FAMILY_WEEK_NEW_DEVICE_SERVER_PORT ?? "8274";
+// A family's year, from its trial through paying, a failed renewal, grace, the
+// end, a refund, and deletion (tests/api/family-release.spec.ts): a server that
+// sends email to the mail catcher and enforces plans with the billing stand-in
+// as its provider, and the stand-in's API and pages.
+export const familyReleaseServerPort = process.env.KK_FAMILY_RELEASE_SERVER_PORT ?? "8278";
+export const familyReleaseStandinPort = process.env.KK_FAMILY_RELEASE_STANDIN_PORT ?? "8279";
+export const familyReleaseStandinPagesPort = process.env.KK_FAMILY_RELEASE_STANDIN_PAGES_PORT ?? "8280";
 // Tier 2 in Google Chrome (chrome/, playwright.chrome.config.ts): the site
 // with passkeys whose checks we didn't write (chrome/relying-party.mjs),
 // which Chrome reaches as www.harbor-books.test over HTTPS.
