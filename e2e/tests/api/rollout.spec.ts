@@ -5,10 +5,16 @@
 // and the organization's own event log. Owners, admins, and custom roles with
 // Access reports see it, and a reports-only role opens no item; everyone else
 // gets 404. An MSP's staff see the clients they reach, never the MSP's own
-// people, and nobody else gets anything from the MSP's route.
+// people, and nobody else gets anything from the MSP's route. A row says
+// nothing about an account until its person is let in.
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 import { expect, test } from "@playwright/test";
+
+import { port } from "../../paths.mjs";
 
 import { type Account, Api, encString } from "./support";
 
@@ -20,9 +26,9 @@ type Person = {
   joinedAt: string | null;
   lastActiveAt: string | null;
   lastAction: { type: number; at: string } | null;
-  devices: { type: number; kind: string; lastSeenAt: string }[];
-  twoStep: boolean;
-  wayBack: { organization: boolean; code: boolean; strict: boolean };
+  devices: { type: number; kind: string; lastSeenAt: string }[] | null;
+  twoStep: boolean | null;
+  wayBack: { organization: boolean; code: boolean; strict: boolean } | null;
 };
 
 const page = (api: Api, who: Account | null, orgId: string) =>
@@ -76,6 +82,30 @@ async function signInOn(api: Api, who: Account, deviceType: number) {
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
 
+/**
+ * Moves the events `where` picks this many days back in the test server's
+ * SQLite database, as if they'd happened then: its clock can't be moved.
+ * Answers how many moved, or null on PostgreSQL (KK_DATABASE_URL), where
+ * tests leave this out.
+ */
+async function moveBack(where: string, id: string, days: number): Promise<number | null> {
+  if (process.env.KK_DATABASE_URL) {
+    return null;
+  }
+  const data = fs.readFileSync(path.join(os.tmpdir(), `keykeeper-e2e-data-${port}`), "utf8");
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(path.join(data, "db.sqlite3"));
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    const moved = db
+      .prepare(`UPDATE event SET event_date = strftime('%Y-%m-%d %H:%M:%f', event_date, ?) WHERE ${where}`)
+      .run(`-${days} days`, id);
+    return Number(moved.changes);
+  } finally {
+    db.close();
+  }
+}
+
 test("an organization's page counts its people, their devices, and who's using it, stopped, or never started", async ({
   request,
 }) => {
@@ -91,6 +121,10 @@ test("an organization's page counts its people, their devices, and who's using i
   await signInOn(api, ben, 0);
   await signInOn(api, cy, 7);
   await api.giveAuthenticator(cy);
+  // Eve's account has the extension and two-step login too, but she isn't let
+  // in: her row says nothing of it.
+  await signInOn(api, eve, 2);
+  await api.giveAuthenticator(eve);
 
   const orgId = await api.organization(owner, `Acme Dental ${randomUUID().slice(0, 6)}`);
   const anaId = await api.addMember(owner, orgId, ana, "user");
@@ -121,30 +155,68 @@ test("an organization's page counts its people, their devices, and who's using i
   await used(api, ana, 1114, login, orgId, new Date());
   await used(api, ben, 1111, login, orgId, daysAgo(20));
   await api.logIn(fay.email, fay.password);
+  // Only Ben's current membership counts, and he joined just now: his copy
+  // counts once his joining is moved back too, as if he'd joined 30 days ago.
+  const moved = await moveBack("event_type = 1501 AND org_user_uuid = ?", benId, 30);
+  const aged = moved !== null;
+  if (aged) {
+    expect(moved).toBe(1);
+  }
+  // An app's fill dated 30 days ahead is kept with when the server received it.
+  const sent = Date.now();
+  await used(api, ana, 1114, login, orgId, new Date(sent + 30 * 86_400_000));
+  const log = await api.call(
+    owner,
+    "GET",
+    `/api/organizations/${orgId}/events?start=${daysAgo(1).toISOString()}&end=${new Date(sent + 40 * 86_400_000).toISOString()}`,
+  );
+  expect(log.status, JSON.stringify(log.body)).toBe(200);
+  const fills = (log.body.data as { type: number; actingUserId: string; date: string }[]).filter(
+    (e) => e.type === 1114 && e.actingUserId === ana.userId,
+  );
+  expect(fills.length).toBe(2);
+  for (const fill of fills) {
+    expect(Date.parse(fill.date)).toBeLessThanOrEqual(Date.now());
+  }
 
   const seen = await page(api, owner, orgId);
   expect(seen.status, JSON.stringify(seen.body)).toBe(200);
   const body = seen.body;
   expect(body.organizationId).toBe(orgId);
   expect(body.eventLog).toBe(true);
+  expect(body.history).toEqual({ eventLog: true, keptDays: null, since: null });
   expect(body.people).toEqual({ invited: 1, waiting: 1, joined: 5 });
   expect(body.setUp).toEqual({ extension: 1, desktop: 1, phone: 1 });
   expect(body.movedIn).toEqual({ sharedLogins: 2 });
   // The owner saved items just now, so they're using it too.
-  expect(body.using).toEqual({ activeWeek: 3, using: 3, stopped: 1, neverStarted: 1, waiting: 2 });
+  expect(body.using).toEqual({
+    activeWeek: 3,
+    using: 3,
+    stopped: aged ? 1 : 0,
+    neverStarted: aged ? 1 : 2,
+    noRecord: 0,
+    waiting: 2,
+  });
   expect(body.safer).toEqual({ twoStep: 1, wayBack: 0 });
   // An owner sees Members' own passwords' numbers, off here.
   expect(body.health).toEqual({ on: false, reported: 0, weak: 0, reused: 0 });
 
   const people = new Map((body.members as Person[]).map((p) => [p.email, p]));
   expect(people.get(ana.email)).toMatchObject({ memberId: anaId, status: "using", lastAction: { type: 1114 } });
-  expect(people.get(ana.email)!.devices.map((d) => d.kind).sort()).toEqual(["extension", "web"]);
+  expect(people.get(ana.email)!.devices!.map((d) => d.kind).sort()).toEqual(["extension", "web"]);
   expect(people.get(ana.email)!.joinedAt).toEqual(expect.any(String));
+  // Her fill dated ahead counts as when it was received, never later.
+  expect(Date.parse(people.get(ana.email)!.lastActiveAt!)).toBeLessThanOrEqual(Date.parse(body.asOf));
   const bens = people.get(ben.email)!;
-  expect(bens).toMatchObject({ memberId: benId, status: "stopped", lastAction: { type: 1111 } });
-  const quiet = Date.now() - Date.parse(bens.lastActiveAt!);
-  expect(quiet).toBeGreaterThan(19 * 86_400_000);
-  expect(bens.devices.map((d) => d.kind).sort()).toEqual(["phone", "web"]);
+  if (aged) {
+    expect(bens).toMatchObject({ memberId: benId, status: "stopped", lastAction: { type: 1111 } });
+    const quiet = Date.now() - Date.parse(bens.lastActiveAt!);
+    expect(quiet).toBeGreaterThan(19 * 86_400_000);
+  } else {
+    // His copy is from before he joined, as far as this server's log says.
+    expect(bens).toMatchObject({ memberId: benId, status: "neverStarted", lastAction: null });
+  }
+  expect(bens.devices!.map((d) => d.kind).sort()).toEqual(["phone", "web"]);
   expect(people.get(cy.email)).toMatchObject({
     memberId: cyId,
     status: "neverStarted",
@@ -152,10 +224,22 @@ test("an organization's page counts its people, their devices, and who's using i
     lastAction: null,
     twoStep: true,
   });
-  expect(people.get(cy.email)!.devices.map((d) => d.type).sort()).toEqual([10, 7].sort());
+  expect(people.get(cy.email)!.devices!.map((d) => d.type).sort()).toEqual([10, 7].sort());
   expect(people.get(fay.email)).toMatchObject({ status: "using", lastAction: { type: 1000 } });
+  // Waiting and invited: their address and status, nothing about their accounts.
+  for (const email of [eve.email, invitedEmail]) {
+    expect(people.get(email)).toMatchObject({
+      name: null,
+      joinedAt: null,
+      lastActiveAt: null,
+      lastAction: null,
+      devices: null,
+      twoStep: null,
+      wayBack: null,
+    });
+  }
   expect(people.get(eve.email)!.status).toBe("waiting");
-  expect(people.get(invitedEmail)).toMatchObject({ status: "invited", name: null });
+  expect(people.get(invitedEmail)!.status).toBe("invited");
   expect(people.get(owner.email)!.status).toBe("using");
   // Counts and dates: nothing names an item, a folder, or a device.
   const text = JSON.stringify(body);

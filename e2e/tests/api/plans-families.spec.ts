@@ -558,6 +558,24 @@ test.describe("where plans are enforced", () => {
     expectOk(await api.call(owner, "GET", `/api/keykeeper/organizations/${orgId}/enrollment`));
     expectOk(await invite(api, owner, orgId, [helper.email], 4, { manageUsers: true }));
   });
+
+  test("the Rollout page is a company feature: a family's owner gets not found, and a business's owner the page", async ({
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const api = new Api(request);
+    const owner = await api.account("families-rollout-owner");
+    const orgId = await api.organization(owner, "Rollout Family");
+    const rollout = () => api.call(owner, "GET", `/api/keykeeper/organizations/${orgId}/rollout`);
+    await operator.set(orgId, business());
+    expectOk(await rollout());
+    await operator.set(orgId, families());
+    const refused = await rollout();
+    expect(refused.status, JSON.stringify(refused.body)).toBe(404);
+    expect(JSON.stringify(refused.body)).not.toContain(owner.email);
+    await operator.set(orgId, business());
+    expectOk(await rollout());
+  });
 });
 
 test.describe("where plans aren't enforced", () => {
@@ -584,6 +602,8 @@ test.describe("where plans aren't enforced", () => {
     const familyId = await api.organization(owner, "Off Family");
     const plainId = await api.organization(owner, "Off Plain");
     await operator.set(familyId, families());
+    // The Rollout page too: a family's owner gets it, as any organization's.
+    expectOk(await api.call(owner, "GET", `/api/keykeeper/organizations/${familyId}/rollout`));
 
     // Two members in each.
     for (let n = 0; n < 2; n++) {

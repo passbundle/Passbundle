@@ -34,10 +34,11 @@ function tokenOf(page: Page) {
 
 /**
  * Moves someone's events in the test server's SQLite database this many days
- * back, as if they'd happened then: the server's clock can't be moved. Tests
- * in the browser run on SQLite only.
+ * back, as if they'd happened then: the server's clock can't be moved. With
+ * them, when they were let in (only the current membership's activity
+ * counts). Tests in the browser run on SQLite only.
  */
-async function ageEvents(userId: string, days: number) {
+async function ageEvents(userId: string, membershipId: string, days: number) {
   const data = fs.readFileSync(path.join(os.tmpdir(), `keykeeper-e2e-data-${port}`), "utf8");
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(path.join(data, "db.sqlite3"));
@@ -46,9 +47,9 @@ async function ageEvents(userId: string, days: number) {
     const changed = db
       .prepare(
         `UPDATE event SET event_date = strftime('%Y-%m-%d %H:%M:%f', event_date, ?)
-          WHERE act_user_uuid = ?`,
+          WHERE act_user_uuid = ? OR (event_type = 1501 AND org_user_uuid = ?)`,
       )
-      .run(`-${days} days`, userId);
+      .run(`-${days} days`, userId, membershipId);
     expect(Number(changed.changes)).toBeGreaterThan(0);
   } finally {
     db.close();
@@ -118,8 +119,9 @@ test("an MSP admin sees a client's rollout, and whom to help first, in the conso
   const [ana, ben, cy] = await Promise.all(
     ["rollout-ui-ana", "rollout-ui-ben", "rollout-ui-cy"].map((name) => api.account(name)),
   );
+  const memberships = new Map<Account, string>();
   for (const who of [ana, ben, cy]) {
-    await api.addMember(admin, dental, who, "user");
+    memberships.set(who, await api.addMember(admin, dental, who, "user"));
   }
   const invited = await api.call(admin, "POST", `/api/organizations/${dental}/users/invite`, {
     emails: [`rollout-ui-dee-${randomUUID().slice(0, 8)}@api.example.test`],
@@ -134,7 +136,7 @@ test("an MSP admin sees a client's rollout, and whom to help first, in the conso
   const signedIn = await api.signIn(ana.email, ana.password, { deviceType: "2" });
   expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
   await api.logIn(ben.email, ben.password);
-  await ageEvents(ben.userId, 21);
+  await ageEvents(ben.userId, memberships.get(ben)!, 21);
 
   // The console links its Rollout page.
   await page.goto("/#/msp");
