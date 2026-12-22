@@ -196,6 +196,18 @@ export const billingChoiceStandinPort = process.env.KK_BILLING_CHOICE_STANDIN_PO
 export const billingChoiceUiServerPort = process.env.KK_BILLING_CHOICE_UI_SERVER_PORT ?? "8233";
 export const billingChoiceUiStandinPort = process.env.KK_BILLING_CHOICE_UI_STANDIN_PORT ?? "8234";
 export const billingChoiceUiStandinPagesPort = process.env.KK_BILLING_CHOICE_UI_STANDIN_PAGES_PORT ?? "8235";
+// A family's first week (tests/family-week.spec.ts, tests/api/family-week.spec.ts):
+// a server of their own set up as the first family's is, invite-only (no
+// sign-ups), sending email, with plans enforced and the admin page on, which
+// they start themselves and start again over the same data.
+export const familyWeekServerPort = process.env.KK_FAMILY_WEEK_SERVER_PORT ?? "8270";
+// And a server that enforces plans with the billing stand-in as its provider,
+// with the stand-in's API and pages, for a family paying for Families.
+export const familyWeekPlansServerPort = process.env.KK_FAMILY_WEEK_PLANS_SERVER_PORT ?? "8271";
+export const familyWeekStandinPort = process.env.KK_FAMILY_WEEK_STANDIN_PORT ?? "8272";
+export const familyWeekStandinPagesPort = process.env.KK_FAMILY_WEEK_STANDIN_PAGES_PORT ?? "8273";
+// And one with the new-device check on (KK_NEW_DEVICE), for the API tests.
+export const familyWeekNewDeviceServerPort = process.env.KK_FAMILY_WEEK_NEW_DEVICE_SERVER_PORT ?? "8274";
 // Tier 2 in Google Chrome (chrome/, playwright.chrome.config.ts): the site
 // with passkeys whose checks we didn't write (chrome/relying-party.mjs),
 // which Chrome reaches as www.harbor-books.test over HTTPS.

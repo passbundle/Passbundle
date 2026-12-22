@@ -499,9 +499,12 @@ test("an admin two-step login is required of gets no code by email", async () =>
   );
   expect(on.status, JSON.stringify(on.body)).toBe(200);
 
-  // Turning it on ended their sessions, since they don't meet it yet, so no
-  // device of theirs is signed in to approve; and email codes don't count:
-  // a new device can't get in at all.
+  // Turning it on signed them out everywhere ("Two-step login for admins":
+  // they set up a method at their next sign-in, on a device they've used
+  // before), so none of their devices is signed in to approve, and a new
+  // device can't get in at all: no number to approve, and no code by email.
+  // A device approves only while it's signed in, so no setting back of when
+  // their sessions ended makes one approve.
   const refused = await signIn(who, device(BERLIN));
   expect(refused.status).toBe(400);
   expect(refused.body.KeykeeperNewDeviceCheck).toBeUndefined();
