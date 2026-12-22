@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sign in</title>
+  </head>
+  <body>
+    <!-- A plain sign-in. It posts to the stand-in's /save/sign-in, which
+         checks the site's password: a wrong one comes back to this page with
+         the username kept and an error in the alert box. ?next= names the
+         page after a sign-in that works (a code step, say). -->
+    <form id="sign-in" method="post">
+      <h1>Sign in</h1>
+      <p id="error" role="alert">{{error}}</p>
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username" value="{{username}}" />
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" />
+      <button type="submit">Sign in</button>
+    </form>
+    <script>
+      document.getElementById("sign-in").action = "/save/sign-in" + location.search;
+    </script>
+  </body>
+</html>

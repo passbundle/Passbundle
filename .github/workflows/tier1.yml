@@ -1364,13 +1364,15 @@ jobs:
   # autofill-scoreboard artifact (DESIGN.md, "How it keeps getting better").
   # Ours fails the build when a page that filled stops filling; upstream's
   # misses are only reported. Without an upstream build (its job failed), ours
-  # still runs and the scoreboard has our column only.
+  # still runs and the scoreboard has our column only. The save corpus runs
+  # after it the same way (DESIGN.md, "Saving"), its scores in the same
+  # artifact's save-scoreboard.json.
   scoreboard:
     name: Autofill scoreboard
     needs: [refs, server, clients, chrome-extension, upstream-extension]
     if: ${{ !cancelled() && !inputs.skip-tests && needs.server.result == 'success' && needs.clients.result == 'success' && needs.chrome-extension.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1409,7 +1411,7 @@ jobs:
       - name: Install test dependencies
         working-directory: e2e
         run: sudo apt-get install -y --no-install-recommends libpq5 && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
-      - name: Fill the corpus with both extensions
+      - name: Fill the corpus and save on the save corpus with both extensions
         working-directory: e2e
         env:
           KK_SERVER_BIN: ${{ github.workspace }}/build/server/vaultwarden
@@ -1422,7 +1424,9 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: autofill-scoreboard
-          path: e2e/test-results/autofill-scoreboard.json
+          path: |
+            e2e/test-results/autofill-scoreboard.json
+            e2e/test-results/save-scoreboard.json
           if-no-files-found: warn
           retention-days: 30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

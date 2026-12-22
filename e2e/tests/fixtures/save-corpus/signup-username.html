@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Join the forum</title>
+  </head>
+  <body>
+    <!-- A sign-up that asks for a username to sign in with, and an email
+         address typed twice. The username is the one to save; the email
+         fields, the confirmation last, are typed after it. -->
+    <form action="/save/welcome.html" method="post">
+      <h1>Join the forum</h1>
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username" />
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="email" />
+      <label for="confirm-email">Confirm email</label>
+      <input id="confirm-email" name="confirm-email" type="email" />
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="new-password" />
+      <label for="confirm-password">Confirm password</label>
+      <input id="confirm-password" name="confirm-password" type="password" autocomplete="new-password" />
+      <button type="submit">Join</button>
+    </form>
+  </body>
+</html>

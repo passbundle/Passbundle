@@ -2,6 +2,8 @@
 // network traffic (its submit detection watches requests). Browsers in the
 // tests resolve *.example.test (and *.elsewhere.test, another site) to this server. Any path serves the fixture
 // file of the same name, for GET and POST: /otp-masked.html, and so on.
+// The save corpus's sites (save-corpus-site.mjs) answer /save/... on any
+// host; its browsers send every *.test host here.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import https from "node:https";
@@ -11,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import { handleChangePassword } from "./change-password-site.mjs";
 import { fixturePort } from "./paths.mjs";
+import { handleSaveCorpus } from "./save-corpus-site.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "tests", "fixtures", "autofill");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "keykeeper-fixtures-"));
@@ -25,6 +28,8 @@ execFileSync("openssl", [
 const server = https.createServer({ cert: fs.readFileSync(cert), key: fs.readFileSync(key) }, async (req, res) => {
   // Change-password test sites (change-password-site.mjs), by their hosts.
   if (await handleChangePassword(req, res)) return;
+  // The save corpus's stand-in sites (save-corpus-site.mjs), by path.
+  if (await handleSaveCorpus(req, res)) return;
   const name = path.basename(new URL(req.url, "https://x").pathname);
   const file = path.join(root, name === "" ? "index.html" : name);
   if (name === "alive") return res.writeHead(200).end("ok");
