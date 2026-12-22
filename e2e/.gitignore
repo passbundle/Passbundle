@@ -2,3 +2,4 @@ node_modules/
 test-results/
 playwright-report/
 server-log/
+store-shots/out/
