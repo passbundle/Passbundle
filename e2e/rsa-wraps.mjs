@@ -7,11 +7,12 @@
 // notes, and fails the run if any server kept one.
 //
 // What's scanned: the organization keys members hold
-// (users_organizations.akey), and the hybrid keys' private forms of accounts
-// and organizations (users.keykeeper_kem_private_key,
+// (users_organizations.akey), legacy contacts' keys
+// (emergency_access.key_encrypted, piece 5), and the hybrid keys' private
+// forms of accounts and organizations (users.keykeeper_kem_private_key,
 // organizations.keykeeper_kem_private_key), which are type 2. Other wrap
-// columns (account recovery, legacy contacts, sign-in approvals) move off RSA
-// in later pieces, and are scanned from then.
+// columns (account recovery, sign-in approvals) move off RSA in later pieces,
+// and are scanned from then.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -22,6 +23,7 @@ export const REPORT = `${os.tmpdir()}/keykeeper-e2e-rsa-wraps.log`;
 const RSA = "('3.', '4.', '5.', '6.')";
 const QUERY = [
   `SELECT 'users_organizations.akey' AS place, uuid FROM users_organizations WHERE substr(akey, 1, 2) IN ${RSA}`,
+  `SELECT 'emergency_access.key_encrypted' AS place, uuid FROM emergency_access WHERE substr(key_encrypted, 1, 2) IN ${RSA}`,
   `SELECT 'users.keykeeper_kem_private_key' AS place, uuid FROM users WHERE substr(keykeeper_kem_private_key, 1, 2) IN ${RSA}`,
   `SELECT 'organizations.keykeeper_kem_private_key' AS place, uuid FROM organizations WHERE substr(keykeeper_kem_private_key, 1, 2) IN ${RSA}`,
 ].join(" UNION ALL ");

@@ -220,6 +220,23 @@ jobs:
           fi
           cmp meta/docs/vectors/hybrid-wrap-v1.json src/keykeeper_hybrid/vectors/hybrid-wrap-v1.json
           cmp meta/docs/vectors/join-proofs-v2.json src/db/models/vectors/join-proofs-v2.json
+      # Legacy contacts (DESIGN.md, "Legacy contacts", "On the hybrid wrap"):
+      # what the server takes as a contact's key (src/keykeeper_hybrid.rs). A
+      # meta branch from before the vectors, or a server branch from before
+      # its copy, has nothing to compare.
+      - name: The server's legacy contact test vectors are the meta repo's
+        run: |
+          vectors=meta/docs/vectors/legacy-contacts-v1.json
+          copy=src/keykeeper_hybrid/vectors/legacy-contacts-v1.json
+          if [ ! -e "$vectors" ]; then
+            echo "No legacy contact vectors on this meta branch yet."
+            exit 0
+          fi
+          if [ ! -e "$copy" ]; then
+            echo "No copy of them on this server branch yet."
+            exit 0
+          fi
+          cmp "$vectors" "$copy"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       # One binary for both supported databases (SQLite and PostgreSQL); the
       # database URL picks which one at startup.
@@ -476,6 +493,17 @@ jobs:
           fi
           node docs/vectors/make-hybrid-wrap-v1.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - docs/vectors/hybrid-wrap-v1.json
           node docs/vectors/make-join-proofs-v2.mjs | cmp - docs/vectors/join-proofs-v2.json
+      # Legacy contacts on the hybrid wrap (DESIGN.md, "Legacy contacts", "On
+      # the hybrid wrap"): the vectors as their generator makes them. The Go
+      # checker (next) checks every value in them, and makes the second
+      # encapsulation in legacy-contacts-kem-v1.json again from its randomness.
+      - name: Legacy contacts' vectors as their generator makes them
+        run: |
+          if [ ! -e docs/vectors/legacy-contacts-v1.json ]; then
+            echo "No legacy contact vectors on this meta branch yet."
+            exit 0
+          fi
+          node docs/vectors/make-legacy-contacts-v1.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - docs/vectors/legacy-contacts-v1.json
       - name: Every value, and the official vectors, checked with Go's crypto/hpke
         run: |
           if [ ! -e docs/vectors/hybrid-wrap-v1.json ]; then
@@ -751,6 +779,17 @@ jobs:
           cmp "$vectors/hybrid-wrap-v1.json" "$core/hybrid-wrap-v1.json"
           cmp "$vectors/official/hpke-pq-05-a6.json" "$core/official/hpke-pq-05-a6.json"
           cmp "$vectors/official/concrete-hybrid-kems-04-b3.json" "$core/official/concrete-hybrid-kems-04-b3.json"
+      # Legacy contacts (DESIGN.md, "Legacy contacts", "On the hybrid wrap"):
+      # the web clients' copy, which legacy-contact-key.spec.ts (run below)
+      # reads. A meta branch from before them has nothing to compare.
+      - name: Legacy contacts' test vectors, the web clients' copy
+        run: |
+          vectors=meta/docs/vectors/legacy-contacts-v1.json
+          if [ ! -e "$vectors" ]; then
+            echo "No legacy contact vectors on this meta branch yet."
+            exit 0
+          fi
+          cmp "$vectors" libs/key-management/src/keykeeper/hybrid/legacy-contacts-v1.vectors.json
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.hybrid.outputs.made == 'true'
         with:
