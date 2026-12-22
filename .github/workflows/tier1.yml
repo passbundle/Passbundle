@@ -1103,7 +1103,8 @@ jobs:
     # The Mac and Linux install scripts: shellcheck, and the Mac configuration
     # profile, which only an MDM installs, so this reads it back. Also the
     # Linux script's merge of Firefox's policies into another vendor's file,
-    # on files in a temporary folder. Tier 2 (macOS, Linux) installs for real.
+    # and of its toolbar pins into another vendor's extension settings, on
+    # files in a temporary folder. Tier 2 (macOS, Linux) installs for real.
     name: Mac and Linux install scripts
     needs: refs
     runs-on: ubuntu-24.04
@@ -1120,6 +1121,8 @@ jobs:
         run: python3 -I installer/macos/tests/test_profile.py
       - name: Firefox's policies in another vendor's file (Linux)
         run: python3 -I installer/linux/tests/test_firefox_policies.py
+      - name: Pinned to the toolbar, in our own file or another vendor's (Linux)
+        run: python3 -I installer/linux/tests/test_toolbar_pins.py
 
   agent-test-build:
     # The desktop agent (passbundle-apps, agent/), built with the stand-in for
