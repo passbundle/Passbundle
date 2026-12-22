@@ -463,7 +463,13 @@ const expected = [
     username: "ana@example.test",
     password: 'p"a\\ss \u00e9\u{1f511}',
     totp: "JBSWY3DPEHPK3PXP",
-    uris: ["https://harbor-books.test/sign-in", "https://shop.harbor-books.test", "androidapp://test.harborbooks.app"],
+    // A passkey's site is always among its login's websites.
+    uris: [
+      "https://harbor-books.test/sign-in",
+      "https://shop.harbor-books.test",
+      "androidapp://test.harborbooks.app",
+      "https://harbor-books.test",
+    ],
     passkeys: [stored(rfc6979, ana)],
     notes: "The shop on the pier.\nAsk for Sam.\nTags: Shops/Online - web, reading, shops",
     fields: [
@@ -483,9 +489,18 @@ const expected = [
     password: "one",
     totp: "otpauth://totp/Two%20%26%20Co:first%20person?secret=GEZDGNBVGY3TQOJQ&issuer=Two%20%26%20Co&algorithm=SHA512&digits=8&period=60",
     uris: ["https://two.example.test"],
-    passkeys: [stored(other, bea)],
   },
   { type: 1, name: "Two people", folder: "Shops/Online - web", username: "second", password: "two", uris: ["https://two.example.test"] },
+  // A passkey joins a login only for the same account and site: bea's and
+  // cid's are logins of their own, on harbor-books.test.
+  {
+    type: 1,
+    name: "Two people",
+    folder: "Shops/Online - web",
+    username: "bea",
+    uris: ["https://harbor-books.test"],
+    passkeys: [stored(other, bea)],
+  },
   {
     type: 1,
     name: "Two people",
