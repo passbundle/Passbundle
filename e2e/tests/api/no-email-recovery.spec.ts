@@ -3,7 +3,7 @@
 // the second step that counts and the wait; a lost second step, and "I lost
 // my second step too", are refused with why; the admin page says so at the top
 // of every page; and a server that stops sending email cancels what needed
-// it and says so to the account on every device.
+// it, and says so on every device of each account with a request going.
 import { randomBytes } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
@@ -70,9 +70,10 @@ test("a server that stops sending email cancels what needs it, and the recovery 
   }
   expect(said(await server.passwordGrant(newDevice(), ana, { ...lostDevice }))).toBe("This request has ended. Start again.");
 
-  // His recovery code's request goes on.
+  // His recovery code's request goes on, and he hears that email stopped too.
   expect((await server.waiting(ben)).data).toEqual([expect.objectContaining({ id: first.id })]);
-  expect((await server.waiting(ben)).notice).toBeNull();
+  expect((await server.waiting(ben)).notice).toBe(stopped);
+  expect((await server.api.call(ben, "GET", "/api/accounts/profile")).body.keykeeperEmailStopped).toBe(true);
   await server.age(first.id, 73);
   const released = await server.codeGrant(device, ben.email, ben.code.proof, ids);
   expect(released.status, JSON.stringify(released.body)).toBe(200);

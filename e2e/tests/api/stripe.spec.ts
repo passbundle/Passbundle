@@ -810,13 +810,12 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
       const db = await database(server!);
       // As if days had passed since it started.
       const back = (column: string) => `${column} = strftime('%Y-%m-%d %H:%M:%f', ${column}, ?)`;
+      const columns = ["created_at", "started_at", "ends_at", "reminder_reserved_at", "reminder_sent_at"];
       const passes = (days: number) =>
         db.write(
-          `UPDATE keykeeper_recovery_requests SET ${back("created_at")}, ${back("started_at")}, ${back("ends_at")}
+          `UPDATE keykeeper_recovery_requests SET ${columns.map(back).join(", ")}
             WHERE user_uuid = ? AND kind = 'delete' AND state = 'waiting'`,
-          `-${days} days`,
-          `-${days} days`,
-          `-${days} days`,
+          ...columns.map(() => `-${days} days`),
           person.userId,
         );
       // Its reminder goes a day before, and nothing is deleted without one.
