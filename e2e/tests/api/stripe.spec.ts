@@ -41,9 +41,9 @@ import {
   stripeStandinPort,
 } from "../../paths.mjs";
 import { stripeSignature } from "../../stripe-standin.mjs";
-import { waitForMessage } from "../mail/mailbox";
+import { joinByEmail, waitForMessage } from "../mail/mailbox";
 
-import { type Account, Api, type Result } from "./support";
+import { type Account, Api, type Result, encString } from "./support";
 
 const e2eDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -312,8 +312,19 @@ async function database(server: StripeServer) {
         db.close();
       }
     },
+    row(sql: string, ...params: string[]): Record<string, unknown> | undefined {
+      const db = new DatabaseSync(file, { readOnly: true });
+      try {
+        const found = db.prepare(sql).get(...params);
+        return found === undefined ? undefined : { ...found };
+      } finally {
+        db.close();
+      }
+    },
   };
 }
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The caller's own plan, an organization's, or an MSP's, as `GET /api/keykeeper/plan` answers it. */
 async function planOf(api: Api, as: Account, query = ""): Promise<any> {
@@ -800,6 +811,158 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
       }
       expect(await failureMail(owner.email)).toBe(0);
     }
+  });
+
+  test("Families over 60 days ago, then Business with a card on file, its card removed today: Business by the day, ended today, read twice, and a member still opens the shared login and its file until 30 days on, when only the owner does", async ({
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const api = new Api(request);
+    const db = await database(server!);
+    const owner = await api.account("stripe-reverse-owner");
+    const member = await api.account("stripe-reverse-member");
+    const orgId = await api.organization(owner, "Stripe Reverse Order");
+    // This server sends email: the member joins from the invitation's.
+    const memberId = await joinByEmail(api, owner, orgId, "Stripe Reverse Order", member, { type: 2 });
+    const collectionId = await api.collection(owner, orgId);
+    const shared = await api.call(owner, "PUT", `/api/organizations/${orgId}/collections/${collectionId}`, {
+      name: encString("shared-logins"),
+      users: [{ id: memberId, readOnly: false, hidePasswords: false, manage: false }],
+      groups: [],
+    });
+    expect(shared.status, JSON.stringify(shared.body)).toBe(200);
+    const itemId = await api.orgItem(owner, orgId, collectionId);
+    const file = randomBytes(1024);
+    const asked = await api.call(owner, "POST", `/api/ciphers/${itemId}/attachment/v2`, {
+      key: encString("file-key"),
+      fileName: encString("lease.pdf"),
+      fileSize: file.length,
+    });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+    const fileId = asked.body.attachmentId as string;
+    const sent = await request.fetch(`/api/ciphers/${itemId}/attachment/${fileId}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${owner.token}` },
+      multipart: { data: { name: "lease.pdf", mimeType: "application/octet-stream", buffer: file } },
+    });
+    expect(sent.status(), await sent.text()).toBe(200);
+    /** The member reads the login and downloads its file whole, or is told no to both. */
+    const memberOpens = async () => {
+      const read = await api.call(member, "GET", `/api/ciphers/${itemId}`);
+      const link = await api.call(member, "GET", `/api/ciphers/${itemId}/attachment/${fileId}`);
+      if (read.status === 200) {
+        expect(link.status, JSON.stringify(link.body)).toBe(200);
+        const download = await request.get(link.body.url);
+        expect(Buffer.compare(await download.body(), file)).toBe(0);
+        return true;
+      }
+      expect([read.status, read.body.message]).toEqual([400, "Cipher is not owned by user"]);
+      expect([link.status, link.body.message]).toEqual([400, "Cipher is not accessible"]);
+      return false;
+    };
+    const plan = async () => planOf(api, owner, `?organization=${orgId}`);
+
+    // Families, paid for a year and over 60 days ago.
+    const page = await api.call(owner, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "families" });
+    expect(page.status, JSON.stringify(page.body)).toBe(200);
+    const customer = await stripe.customerOf(`organization_${orgId}`);
+    const yearEnded = secondsFromNow(-60 * DAY);
+    const { subscription } = await stripe.make({
+      customer,
+      subscription: { price: FAMILIES, start: yearEnded - 365 * 86_400, end: yearEnded, metadata: { plan: "families" } },
+    });
+    await stripe.change(subscription!.id, { status: "canceled", canceled_at: yearEnded, ended_at: yearEnded });
+    expect((await stripe.send({ type: "customer.subscription.deleted", subscription: subscription!.id })).status).toBe(200);
+    await expect.poll(async () => (await plan()).plan).toBe("families");
+    // Then Business, with a card on file.
+    const card = await stripe.setupCard(customer, 30 * 86_400);
+    expect((await stripe.send({ type: "customer.updated", customer })).status).toBe(200);
+    await expect.poll(async () => (await plan()).plan).toBe("business");
+    expect((await plan()).state).toBe("active");
+    // Its card removed today, read twice.
+    const removedAt = Date.now();
+    await stripe.detach(card);
+    await expect.poll(async () => (await plan()).state).toBe("ended");
+    expect((await stripe.send({ type: "customer.updated", customer })).status).toBe(200);
+    await wait(1500);
+    const ended = await plan();
+    expect(ended.plan).toBe("business");
+    expect(Math.abs(moment(ended.endsAt)! - removedAt)).toBeLessThan(60 * SECOND);
+    expect(moment(ended.ownersOnlyFrom)).toBe(moment(ended.endsAt)! + 30 * DAY);
+    const row = db.row("SELECT plan, billed, provider_subscription FROM plans WHERE org_uuid = ?", orgId);
+    expect(row).toEqual({ plan: "business", billed: "by_the_day", provider_subscription: null });
+    // The member still opens the login and its file; 30 days on, only the
+    // owner, who can still export it.
+    expect(await memberOpens()).toBe(true);
+    const cutoff = Math.floor((Date.now() + 8 * SECOND) / SECOND) * SECOND;
+    const aged = db.write(
+      "UPDATE plans SET until = ? WHERE org_uuid = ?",
+      new Date(cutoff - 30 * DAY).toISOString().replace("T", " ").replace("Z", ""),
+      orgId,
+    );
+    expect(aged).toBe(1);
+    expect(Date.now()).toBeLessThan(cutoff - 1000);
+    expect(await memberOpens()).toBe(true);
+    await wait(Math.max(0, cutoff - Date.now()) + 1500);
+    expect(await memberOpens()).toBe(false);
+    const exported = await api.call(owner, "GET", `/api/organizations/${orgId}/export`);
+    expect(exported.status, JSON.stringify(exported.body)).toBe(200);
+    expect(JSON.stringify(exported.body)).toContain(itemId);
+  });
+
+  test("with a Business card removed before, Families whose renewal failed and was canceled after grace stays Families, prepaid, ended with its grace, read twice, and its end is noted for the email", async ({
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    const api = new Api(request);
+    const db = await database(server!);
+    const owner = await api.account("stripe-lapsed-owner");
+    const orgId = await api.organization(owner, "Stripe Lapsed");
+    const plan = async () => planOf(api, owner, `?organization=${orgId}`);
+    const page = await api.call(owner, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "families" });
+    expect(page.status, JSON.stringify(page.body)).toBe(200);
+    const customer = await stripe.customerOf(`organization_${orgId}`);
+    await stripe.detach(await stripe.setupCard(customer, 400 * 86_400));
+    // A year of Families whose renewal was due 8 days ago, past due since.
+    const renewal = secondsFromNow(-8 * DAY);
+    const { subscription } = await stripe.make({
+      customer,
+      subscription: { price: FAMILIES, start: renewal - 365 * 86_400, end: renewal, metadata: { plan: "families" } },
+    });
+    await stripe.change(subscription!.id, {
+      status: "past_due",
+      current_period_start: renewal,
+      current_period_end: renewal + 365 * 86_400,
+      latest_invoice_status: "open",
+      latest_invoice_amount_paid: 0,
+      latest_invoice_billing_reason: "subscription_cycle",
+    });
+    expect((await stripe.send({ type: "customer.subscription.updated", subscription: subscription!.id })).status).toBe(200);
+    await expect.poll(async () => (await plan()).plan).toBe("families");
+    // Canceled after its grace, its renewal's invoice void.
+    await stripe.change(subscription!.id, {
+      status: "canceled",
+      ended_at: secondsFromNow(0),
+      latest_invoice_status: "void",
+    });
+    for (let read = 0; read < 2; read++) {
+      expect((await stripe.send({ type: "customer.subscription.deleted", subscription: subscription!.id })).status).toBe(200);
+      await expect.poll(async () => (await plan()).state).toBe("ended");
+      await wait(1000);
+      const ended = await plan();
+      expect(ended.plan).toBe("families");
+      expect(moment(ended.endsAt)).toBe((renewal + 7 * 86_400) * SECOND);
+      expect(db.row("SELECT billed, provider_subscription FROM plans WHERE org_uuid = ?", orgId)).toEqual({
+        billed: "prepaid",
+        provider_subscription: subscription!.id,
+      });
+    }
+    expect(
+      db.count(
+        "SELECT COUNT(*) FROM plan_notices n JOIN plans p ON p.uuid = n.plan_uuid WHERE p.org_uuid = ? AND n.notice = 'ended_unpaid'",
+        orgId,
+      ),
+    ).toBe(1);
   });
 
   test("each of a subscription's statuses, read by the design's table, and one the server doesn't know leaves the plan as it was", async ({

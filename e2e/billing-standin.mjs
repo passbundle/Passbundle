@@ -12,16 +12,18 @@
 //        expiresAt}, a page to pay; the same page again for the same attempt
 //   POST /expire {session}                   -> {}, the page takes no payment after;
 //        a 400 for one that was paid, as Stripe answers
-//   POST /page {session}                     -> {state, subscription}: open, complete
-//        (paid once, and never again, with what it bought), or expired (asked
-//        to, or past its date)
+//   POST /page {session}                     -> {state, subscription, mode}: open,
+//        complete (paid once, and never again, with what it bought; a pool's
+//        page, mode setup, puts a card on file and names nothing), or expired
+//        (asked to, or past its date)
 //   POST /manage {customer, back}            -> {url}, a page to manage
 //   POST /invoices {customer, month, lines, key} -> {id}, once for each key
 //   GET  /customers/<id>                     -> the customer's standing, or
 //        {plan: null} for nothing, or 404 for a customer it never made; a
 //        standing a test sets may also say whether anything can still charge
-//        them (collectible), that a renewal's payment failed (failed), and,
-//        with nothing paid now, when a plan paid for ended (ended)
+//        them (collectible), that a renewal's payment failed (failed), with
+//        nothing paid now, when a plan paid for ended (ended), and what it
+//        holds that's over for good without ever having been paid (neverPaid)
 //   POST /cancel {customer}                  -> {canceled}, how many it ended,
 //        when whoever the customer pays for is deleted
 //
@@ -38,8 +40,10 @@
 // never arrive), read each payment taken (one of the plan, the period it's
 // paid through, and whether it was refunded), refund the latest payment,
 // canceling what it bought, turn down the next pages asked for (a 400, as
-// a provider that made nothing answers), and lose the answers to the next
-// pages asked for (made, and a 503 sent instead).
+// a provider that made nothing answers), lose the answers to the next
+// pages asked for (made, and a 503 sent instead), fail the next pages asked
+// for before anything is made (a 503), and fail the next reads of a
+// customer's standing (a 503).
 import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -118,6 +122,9 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
   /** How many of the next pages asked for are turned down, and how many made with their answers lost. */
   let refusePages = 0;
   let losePages = 0;
+  /** How many of the next pages asked for, and reads of a standing, fail with nothing done. */
+  let failPages = 0;
+  let failReads = 0;
   /** customer -> how long an answer about their standing waits, in milliseconds */
   const holds = new Map();
   let next = 0;
@@ -171,6 +178,8 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       refuse = false;
       refusePages = 0;
       losePages = 0;
+      failPages = 0;
+      failReads = 0;
       holds.clear();
       return json(res, 200, {});
     }
@@ -188,6 +197,14 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
     if (path === "/control/refuse-pages" && req.method === "POST") {
       refusePages = Math.max(0, Number((await readJson(req)).times) || 0);
       return json(res, 200, { refusePages });
+    }
+    if (path === "/control/fail-pages" && req.method === "POST") {
+      failPages = Math.max(0, Number((await readJson(req)).times) || 0);
+      return json(res, 200, { failPages });
+    }
+    if (path === "/control/fail-reads" && req.method === "POST") {
+      failReads = Math.max(0, Number((await readJson(req)).times) || 0);
+      return json(res, 200, { failReads });
     }
     if (path === "/control/lose-pages" && req.method === "POST") {
       losePages = Math.max(0, Number((await readJson(req)).times) || 0);
@@ -259,6 +276,10 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
         refusePages -= 1;
         return json(res, 400, { error: "this page can't be made" });
       }
+      if (failPages > 0) {
+        failPages -= 1;
+        return json(res, 503, { error: "the page wasn't made" });
+      }
       if (body.attempt && attempts.has(body.attempt)) {
         return json(res, 200, attempts.get(body.attempt));
       }
@@ -272,7 +293,7 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       customers.get(customer).plan = body.plan;
       const checkout = id("cs");
       const expiresAt = Date.now() + 86_400_000;
-      checkouts.set(checkout, { customer, back: body.back, expired: false, paid: false, expiresAt });
+      checkouts.set(checkout, { customer, plan: body.plan, back: body.back, expired: false, paid: false, expiresAt });
       const page = {
         url: `${pages}/checkout/${checkout}`,
         customer,
@@ -303,7 +324,12 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
         return json(res, 404, { error: "no such page" });
       }
       const state = checkout.paid ? "complete" : checkout.expired || Date.now() > checkout.expiresAt ? "expired" : "open";
-      return json(res, 200, { state, subscription: checkout.paid ? checkout.subscription : null });
+      const setup = checkout.plan === "msp" || checkout.plan === "business";
+      return json(res, 200, {
+        state,
+        subscription: checkout.paid && !setup ? checkout.subscription : null,
+        mode: setup ? "setup" : "subscription",
+      });
     }
     if (path === "/manage" && req.method === "POST") {
       if (!customers.has(body.customer)) {
@@ -335,6 +361,10 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       const customer = customers.get(customerInPath);
       if (!customer) {
         return json(res, 404, { error: "no such customer" });
+      }
+      if (failReads > 0) {
+        failReads -= 1;
+        return json(res, 503, { error: "the standing couldn't be read" });
       }
       // The answer as it stands now, sent once any hold is over: a change
       // meanwhile isn't in it, as with a provider that's slow to answer.

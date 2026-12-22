@@ -355,6 +355,7 @@ test("a family with two parents and a child: its trial, both parents paying at o
   expect(paid).toHaveLength(1);
   expect(paid[0]).toMatchObject({ plan: "families", quantity: 1, refunded: false });
   expect(Math.abs(moment(paid[0].until)! - (Date.now() + 365 * DAY))).toBeLessThan(5 * 60 * SECOND);
+  await expect.poll(async () => (await plan()).familiesPending).toBe(false);
   expect(await plan()).toMatchObject({ plan: "families", freeUntil: null, freeWhy: null, familiesPending: false });
   expect(await whoOpens(api, request, everyone, family)).toEqual(all);
   // Asking again, either parent: the page to manage it, and nothing new is asked of the provider.

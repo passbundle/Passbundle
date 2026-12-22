@@ -211,7 +211,12 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
     subscriptions.set(subscriptionId, subscription);
     // Its latest invoice: paid for a subscription that's paid, and open for a
     // first payment that never finished. A test changes it with `change`.
-    latestInvoices.set(subscriptionId, status === "incomplete" ? { status: "open", amount_paid: 0 } : { status: "paid", amount_paid: 1000 });
+    latestInvoices.set(
+      subscriptionId,
+      status === "incomplete"
+        ? { status: "open", amount_paid: 0, billing_reason: "subscription_create" }
+        : { status: "paid", amount_paid: 1000, billing_reason: "subscription_create" },
+    );
     return subscription;
   }
 
@@ -304,10 +309,11 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
     if ("current_period_start" in changes) item.current_period_start = changes.current_period_start;
     if ("current_period_end" in changes) item.current_period_end = changes.current_period_end;
     if ("price" in changes) item.price.id = changes.price;
-    if ("latest_invoice_status" in changes || "latest_invoice_amount_paid" in changes) {
+    if ("latest_invoice_status" in changes || "latest_invoice_amount_paid" in changes || "latest_invoice_billing_reason" in changes) {
       const invoice = latestInvoices.get(subscription.id) ?? { status: "paid", amount_paid: 1000 };
       if ("latest_invoice_status" in changes) invoice.status = changes.latest_invoice_status;
       if ("latest_invoice_amount_paid" in changes) invoice.amount_paid = changes.latest_invoice_amount_paid;
+      if ("latest_invoice_billing_reason" in changes) invoice.billing_reason = changes.latest_invoice_billing_reason;
       latestInvoices.set(subscription.id, invoice);
     }
     return subscription;
