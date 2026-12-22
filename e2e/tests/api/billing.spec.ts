@@ -160,6 +160,11 @@ class Standin {
     await this.control("POST", "lose-pages", { times });
   }
 
+  /** Answers the next page asked for only after `ms` (made at once). */
+  async delayPage(ms: number) {
+    await this.control("POST", "delay-page", { ms });
+  }
+
   /** Fails the next `times` pages asked for, with nothing made. */
   async failPages(times: number) {
     await this.control("POST", "fail-pages", { times });
@@ -855,7 +860,8 @@ test.describe("where plans are enforced and the stand-in is the payment provider
       const customer = await standin.customerOf(`organization:${orgId}`);
 
       // Asked again while the provider is slow to answer, and no longer an
-      // owner by the time it does.
+      // owner by the time it does: not found. The page they asked for before
+      // is the family's, and stays, for the owner who still is.
       await standin.hold(customer, 3000);
       const asking = pay(leaving);
       await wait(500);
@@ -869,11 +875,33 @@ test.describe("where plans are enforced and the stand-in is the payment provider
       expect(demoted.status, JSON.stringify(demoted.body)).toBe(200);
       expect((await asking).status).toBe(404);
       await standin.hold(customer, 0);
-      expect(await pressPay(browser, first.body.url)).toBe(false);
-      // The owner who still is gets a page of their own.
       const theirs = await pay(owner);
       expect(theirs.status, JSON.stringify(theirs.body)).toBe(200);
-      expect(theirs.body.url).not.toBe(first.body.url);
+      expect(theirs.body.url).toBe(first.body.url);
+
+      // A page made for someone who's no longer an owner by the time the
+      // provider answers is closed before anyone else is served, with its
+      // hold: not found, and nothing can be paid there.
+      const owner3 = await api.account("billing-payer-change-owner3");
+      const leaving3 = await api.account("billing-payer-change-leaving3");
+      const orgId3 = await api.organization(owner3, "Billing Payer Change Three");
+      const leaving3Id = await api.addMember(owner3, orgId3, leaving3, "owner");
+      await standin.delayPage(3000);
+      const made = api.call(leaving3, "POST", "/api/keykeeper/plan/pay", { organization: orgId3, plan: "families" });
+      await wait(500);
+      const demoted3 = await api.call(owner3, "PUT", `/api/organizations/${orgId3}/users/${leaving3Id}`, {
+        type: 2,
+        collections: [],
+        groups: [],
+        accessAll: false,
+        permissions: {},
+      });
+      expect(demoted3.status, JSON.stringify(demoted3.body)).toBe(200);
+      expect((await made).status).toBe(404);
+      const closed = await standin.pagesFor(`organization:${orgId3}`);
+      expect(closed).toHaveLength(1);
+      expect(closed[0].expired).toBe(true);
+      expect((await planOf(api, owner3, `?organization=${orgId3}`)).familiesPending).toBe(false);
 
       // Again, with the remaining owner's request for Business queued behind
       // the leaving owner's: it replaces the Families page before the leaving
@@ -918,6 +946,108 @@ test.describe("where plans are enforced and the stand-in is the payment provider
     }
   });
 
+  test("a demoted co-owner never expires another owner's open or queued Families page or ends its hold, and is told not found whatever came of it", async ({
+    playwright,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const api = new Api(request);
+    const browser = await playwright.request.newContext({ ignoreHTTPSErrors: true });
+    const demote = (owner: Account, orgId: string, memberId: string) =>
+      api.call(owner, "PUT", `/api/organizations/${orgId}/users/${memberId}`, {
+        type: 2,
+        collections: [],
+        groups: [],
+        accessAll: false,
+        permissions: {},
+      });
+    try {
+      // The remaining owner already has the Families page open, with its hold
+      // on six; the co-owner asks for it too and is demoted meanwhile.
+      const owner = await api.account("billing-keep-owner-page");
+      const leaving = await api.account("billing-keep-leaving-page");
+      const orgId = await api.organization(owner, "Billing Keep Owner Page");
+      const leavingId = await api.addMember(owner, orgId, leaving, "owner");
+      const made = await api.call(owner, "POST", `/api/keykeeper/organizations/${orgId}/provisioning/token`, {
+        masterPasswordHash: owner.password,
+      });
+      expect(made.status, JSON.stringify(made.body)).toBe(200);
+      const provision = (name: string) =>
+        scim(request, made.body.newToken, "POST", `/scim/v2/${orgId}/Users`, scimUser(`billing-keep-${name}-${randomUUID().slice(0, 8)}@api.example.test`));
+      for (let n = 0; n < 4; n++) expect((await provision(`${n}`)).status).toBe(201);
+      const pay = (who: Account) => api.call(who, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "families" });
+      const ownerPage = await pay(owner);
+      expect(ownerPage.status, JSON.stringify(ownerPage.body)).toBe(200);
+      expect((await provision("seventh-blocked")).status).toBe(400);
+      const customer = await standin.customerOf(`organization:${orgId}`);
+      await standin.hold(customer, 3000);
+      try {
+        const leavingAsking = pay(leaving);
+        await wait(500);
+        expect((await demote(owner, orgId, leavingId)).status).toBe(200);
+        expect((await leavingAsking).status).toBe(404);
+      } finally {
+        await standin.hold(customer, 0);
+      }
+      expect((await provision("seventh-still-blocked")).status).toBe(400);
+      expect((await planOf(api, owner, `?organization=${orgId}`)).familiesPending).toBe(true);
+      expect(await pressPay(browser, ownerPage.body.url)).toBe(true);
+
+      // The remaining owner asks for the same Families page, queued behind the
+      // co-owner's request, which is answered not found: the page and its
+      // hold stay, and the remaining owner's page works.
+      const owner2 = await api.account("billing-same-plan-owner2");
+      const leaving2 = await api.account("billing-same-plan-leaving2");
+      const orgId2 = await api.organization(owner2, "Billing Same Plan Queued");
+      const leaving2Id = await api.addMember(owner2, orgId2, leaving2, "owner");
+      const pay2 = (who: Account) => api.call(who, "POST", "/api/keykeeper/plan/pay", { organization: orgId2, plan: "families" });
+      expect((await pay2(leaving2)).status).toBe(200);
+      const customer2 = await standin.customerOf(`organization:${orgId2}`);
+      await standin.hold(customer2, 3000);
+      let queuedOwnerPage: Result;
+      try {
+        const asking2 = pay2(leaving2);
+        await wait(500);
+        const queued = pay2(owner2);
+        await wait(300);
+        expect((await demote(owner2, orgId2, leaving2Id)).status).toBe(200);
+        expect((await asking2).status).toBe(404);
+        queuedOwnerPage = await queued;
+      } finally {
+        await standin.hold(customer2, 0);
+      }
+      expect(queuedOwnerPage.status, JSON.stringify(queuedOwnerPage.body)).toBe(200);
+      expect((await planOf(api, owner2, `?organization=${orgId2}`)).familiesPending).toBe(true);
+      expect(await pressPay(browser, queuedOwnerPage.body.url)).toBe(true);
+
+      // A co-owner demoted while asking to pay for Families for seven is told
+      // not found, never the refusal that says how many people it has.
+      const owner3 = await api.account("billing-told-owner3");
+      const leaving3 = await api.account("billing-told-leaving3");
+      const orgId3 = await api.organization(owner3, "Billing Told Not Found");
+      const leaving3Id = await api.addMember(owner3, orgId3, leaving3, "owner");
+      for (let n = 0; n < 5; n++) await api.addMember(owner3, orgId3, await api.account(`billing-told-${n}`), "user");
+      const pay3 = (who: Account) => api.call(who, "POST", "/api/keykeeper/plan/pay", { organization: orgId3, plan: "families" });
+      expect((await pay3(owner3)).body.message).toBe("Families is for up to six people: remove someone first, or stay on Business.");
+      // The customer exists once a page was asked for; it was refused before
+      // any, so slow the provider's first read through another way: a page
+      // for Business first, which makes the customer.
+      expect((await api.call(owner3, "POST", "/api/keykeeper/plan/pay", { organization: orgId3, plan: "business" })).status).toBe(200);
+      const customer3 = await standin.customerOf(`organization:${orgId3}`);
+      await standin.hold(customer3, 3000);
+      try {
+        const asking3 = pay3(leaving3);
+        await wait(500);
+        expect((await demote(owner3, orgId3, leaving3Id)).status).toBe(200);
+        expect((await asking3).status).toBe(404);
+      } finally {
+        await standin.hold(customer3, 0);
+      }
+    } finally {
+      await browser.dispose();
+    }
+  });
+
   test("deleting a family closes the page it left open, and a payment made there anyway is canceled", async ({
     playwright,
     request,
@@ -952,6 +1082,33 @@ test.describe("where plans are enforced and the stand-in is the payment provider
       expect(await pressPay(browser, latePage.body.url)).toBe(true);
       await expect
         .poll(async () => (await standin.customers()).find((c) => c.id === lateCustomer)?.standing?.standing)
+        .toBe("none");
+
+      // Deleted with a page whose answer never came (made at the provider, its
+      // reply lost), and paid there after: the note to cancel stays until that
+      // page couldn't be paid any more, so the payment is canceled.
+      const lost = await api.account("billing-delete-unanswered");
+      const lostOrg = await api.organization(lost, "Billing Delete Unanswered");
+      const payLost = () => api.call(lost, "POST", "/api/keykeeper/plan/pay", { organization: lostOrg, plan: "families" });
+      const firstLost = await payLost();
+      expect(firstLost.status, JSON.stringify(firstLost.body)).toBe(200);
+      const lostCustomer = await standin.customerOf(`organization:${lostOrg}`);
+      await standin.quiet(true);
+      try {
+        expect(await pressPay(browser, firstLost.body.url)).toBe(true);
+      } finally {
+        await standin.quiet(false);
+      }
+      await standin.refund(lostCustomer);
+      await standin.losePages(1);
+      expect((await payLost()).status).toBe(400);
+      const unanswered = `${pagesBase}/checkout/${(await standin.pagesFor(`organization:${lostOrg}`)).at(-1)!.id}`;
+      expect(unanswered).not.toBe(firstLost.body.url);
+      expect((await deleteOrg(lost, lostOrg)).status).toBe(200);
+      await wait(2500);
+      expect(await pressPay(browser, unanswered)).toBe(true);
+      await expect
+        .poll(async () => (await standin.customers()).find((c) => c.id === lostCustomer)?.standing?.standing)
         .toBe("none");
     } finally {
       await browser.dispose();
@@ -1289,13 +1446,14 @@ test.describe("where plans are enforced and the stand-in is the payment provider
       expect(await pressPay(browser, families.body.url)).toBe(true);
       await expect.poll(async () => (await card.plan()).plan).toBe("families");
 
-      // A first payment for Families that failed for good: done with, its hold
+      // A payment for Families that's over for good (a first payment that
+      // failed, or one canceled however it was paid): done with, its hold
       // ends, and a new page works.
       const failed = await paidQuietly("failed", "families");
       await standin.setStanding(failed.customer, {
         ...over("families"),
         subscription: failed.subscription,
-        neverPaid: [failed.subscription],
+        overForGood: [failed.subscription],
       });
       await jobLooks(failed.customer);
       expect(pages(failed.customer)).toBe(0);
@@ -1306,11 +1464,39 @@ test.describe("where plans are enforced and the stand-in is the payment provider
       expect(await pressPay(browser, again.body.url)).toBe(true);
       await expect.poll(async () => (await failed.plan()).state).toBe("active");
 
+      // Paid for Families and canceled, with a Business card put on file
+      // since: the page is done with and its hold ends, so the Business
+      // organization isn't held to six; Pay manages the card.
+      const superseded = await paidQuietly("superseded", "families");
+      await standin.setStanding(superseded.customer, {
+        ...paidThrough("business", fromNow(0)),
+        standing: "open",
+        until: undefined,
+        overForGood: [superseded.subscription],
+      });
+      await jobLooks(superseded.customer);
+      expect(pages(superseded.customer)).toBe(0);
+      expect(await superseded.plan()).toMatchObject({ plan: "business", state: "active", familiesPending: false });
+      expect((await superseded.pay("families")).body.url).toMatch(/\/portal\//);
+
+      // Nothing said of it three days on, with the provider answering: settled
+      // on what it says (nothing can charge them), and a new page works.
+      const silent = await paidQuietly("silent", "families");
+      await standin.setStanding(silent.customer, null);
+      db.write(
+        `UPDATE billing_checkouts SET created_at = strftime('%Y-%m-%d %H:%M:%f', created_at, '-4 days') WHERE customer = ?`,
+        silent.customer,
+      );
+      await jobLooks(silent.customer);
+      expect(pages(silent.customer)).toBe(0);
+      expect((await silent.plan()).familiesPending).toBe(false);
+      expect((await silent.pay("families")).body.url).toMatch(new RegExp(`^${pagesBase}/checkout/`));
+
       // Nothing said of it yet, another subscription that failed, or a first
       // payment still under way: the page and its hold stay.
       for (const [label, standing] of [
         ["absent", null],
-        ["another", (sub: string) => ({ ...over("families"), subscription: sub, neverPaid: ["sub_other"] })],
+        ["another", (sub: string) => ({ ...over("families"), subscription: sub, overForGood: ["sub_other"] })],
         ["under way", () => ({ plan: null, collectible: true })],
       ] as const) {
         const pending = await paidQuietly(label.replace(" ", "-"), "families");

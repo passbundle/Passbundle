@@ -1101,7 +1101,8 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     }
 
     // Someone who opened Stripe's page and never paid: the page is expired, so
-    // nothing can be paid on it, and Stripe is asked, and has nothing to cancel.
+    // nothing can be paid on it, Stripe is asked that it is, and is asked what
+    // to cancel, and has nothing.
     const browsed = await api.account("stripe-delete-browsed");
     const opened = await api.call(browsed, "POST", "/api/keykeeper/plan/pay", { plan: "premium" });
     expect(opened.status).toBe(200);
@@ -1112,6 +1113,7 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     const asked = await stripe.callsSince(before);
     expect(asked.map((c) => `${c.method} ${c.path} ${c.query.customer ?? ""}`)).toEqual([
       `POST /v1/checkout/sessions/${browsedSession}/expire `,
+      `GET /v1/checkout/sessions/${browsedSession} `,
       `GET /v1/subscriptions ${browsedCustomer}`,
     ]);
     // Someone Stripe never heard of: Stripe isn't asked at all.

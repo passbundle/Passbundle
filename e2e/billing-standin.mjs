@@ -23,7 +23,7 @@
 //        standing a test sets may also say whether anything can still charge
 //        them (collectible), that a renewal's payment failed (failed), with
 //        nothing paid now, when a plan paid for ended (ended), and what it
-//        holds that's over for good without ever having been paid (neverPaid)
+//        holds that's over for good: canceled, however it was paid (overForGood)
 //   POST /cancel {customer}                  -> {canceled}, how many it ended,
 //        when whoever the customer pays for is deleted
 //
@@ -42,8 +42,9 @@
 // canceling what it bought, turn down the next pages asked for (a 400, as
 // a provider that made nothing answers), lose the answers to the next
 // pages asked for (made, and a 503 sent instead), fail the next pages asked
-// for before anything is made (a 503), and fail the next reads of a
-// customer's standing (a 503).
+// for before anything is made (a 503), fail the next reads of a customer's
+// standing (a 503), and answer the next page asked for only after a wait
+// (made at once, answered late, as a slow provider does).
 import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -125,6 +126,8 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
   /** How many of the next pages asked for, and reads of a standing, fail with nothing done. */
   let failPages = 0;
   let failReads = 0;
+  /** How long the next page asked for waits before it's answered, in milliseconds. */
+  let delayPage = 0;
   /** customer -> how long an answer about their standing waits, in milliseconds */
   const holds = new Map();
   let next = 0;
@@ -180,6 +183,7 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       losePages = 0;
       failPages = 0;
       failReads = 0;
+      delayPage = 0;
       holds.clear();
       return json(res, 200, {});
     }
@@ -201,6 +205,10 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
     if (path === "/control/fail-pages" && req.method === "POST") {
       failPages = Math.max(0, Number((await readJson(req)).times) || 0);
       return json(res, 200, { failPages });
+    }
+    if (path === "/control/delay-page" && req.method === "POST") {
+      delayPage = Math.max(0, Number((await readJson(req)).ms) || 0);
+      return json(res, 200, { delayPage });
     }
     if (path === "/control/fail-reads" && req.method === "POST") {
       failReads = Math.max(0, Number((await readJson(req)).times) || 0);
@@ -304,6 +312,11 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       if (losePages > 0) {
         losePages -= 1;
         return json(res, 503, { error: "the answer was lost" });
+      }
+      if (delayPage > 0) {
+        const wait = delayPage;
+        delayPage = 0;
+        await new Promise((resolve) => setTimeout(resolve, wait));
       }
       return json(res, 200, page);
     }
