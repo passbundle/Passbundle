@@ -46,8 +46,8 @@ What the core reads and writes. Everything else is refused (below).
 **Encrypted strings** (EncString), `<type>.<parts>`:
 
 - **Type 2**, `2.<iv>|<ciphertext>|<mac>`: AES-256-CBC with PKCS#7 under the key's first 32 bytes, and HMAC-SHA256 over IV then ciphertext under its last 32. The MAC is checked first, in constant time, and a bad MAC refuses the whole string. A 64-byte key is "a symmetric key" below.
-- **Type 4**, `4.<ciphertext>`: RSA-2048 OAEP with SHA-1, for organization keys. Type 3 (OAEP with SHA-256) is read too.
-  - The core uses the `rsa` crate, whose decryption isn't constant-time (RUSTSEC-2023-0071, the Marvin attack). That attack needs someone timing many decryptions of ciphertexts they choose. The core decrypts only the person's own organization keys, on the device, once per unlock, so it offers no such oracle. We move to a constant-time release when there is one.
+- **Type 4**, `4.<ciphertext>`: RSA-2048 OAEP with SHA-1. The core makes it to wrap the user key for an organization's account recovery and for another device's sign-in request, and opens it only for answers meant for this device: its own sign-in request's, and the desktop agent's session key. Type 3 (OAEP with SHA-256) is read too. Organization keys aren't type 4 any more: they're `pq1.` hybrid wraps (DESIGN.md, "Quantum-safe encryption"), and the core opens them no other way.
+  - The core uses the `rsa` crate, whose decryption isn't constant-time (RUSTSEC-2023-0071, the Marvin attack). That attack needs someone timing many decryptions of ciphertexts they choose. The core decrypts only under a key pair it made for one sign-in request or one connection to the agent, so it offers no such oracle. We move to a constant-time release when there is one.
 
 **The keys, in order:**
 
@@ -55,7 +55,8 @@ What the core reads and writes. Everything else is refused (below).
 |---|---|---|
 | User key (64 bytes) | `Key` in the token response and profile, type 2 | the stretched master key |
 | Private key (RSA-2048, PKCS#8) | `PrivateKey`, type 2 | the user key |
-| Organization key (64 bytes) | each organization's `key`, type 4 | the private key |
+| Quantum-safe private key (a 35-byte private form) | `KeykeeperKemPrivateKey` in the token response (`keykeeperKemPrivateKey` in the profile), type 2 | the user key |
+| Organization key (64 bytes) | each organization's `key`, a `pq1.` hybrid wrap for this organization and this person | the quantum-safe private key |
 | Item key (64 bytes), if the item has one | the item's `key`, type 2 | the user key, or its organization's key |
 
 **Items.** An item's fields (name, notes, username, password, one-time code secret, URIs, custom fields, and the rest) are type 2 strings under its item key if it has one, otherwise under the user key, or the organization's key for an organization's item. Folders use the user key, collections their organization's key.
