@@ -394,16 +394,16 @@ test("a family with two parents and a child: its trial, both parents paying at o
   for (const answer of overdue) expect(answer.body.url).toMatch(/\/portal\//);
   expect((await charged(null)).asked).toBe(askedBefore);
 
-  // Three days of grace left: its email.
-  await providerSays(customer, paidThrough(fromNow(-(GRACE_DAYS - 2) * DAY), { subscription, failed: true }));
+  // Its last days of grace: the email that it ends unless it's paid, once;
+  // then the end of grace, crossed: the plan ends then, the end's email goes
+  // once, and everyone still opens the login for 30 days. (The provider gives
+  // the period as it is now; a later deadline would be a new one, with its
+  // own emails.)
+  const graceEnds = secondsFromNow(20 * SECOND);
+  await providerSays(customer, paidThrough(new Date(graceEnds - GRACE_DAYS * DAY).toISOString(), { subscription, failed: true }));
   for (const parent of parents) {
     await waitForMessage(parent.email, new RegExp(`^${name}'s PassBundle plan ends on .* unless it's paid$`));
   }
-
-  // The end of grace, crossed: the plan ends then, the end's email goes once,
-  // and everyone still opens the login for 30 days.
-  const graceEnds = secondsFromNow(8 * SECOND);
-  await providerSays(customer, paidThrough(new Date(graceEnds - GRACE_DAYS * DAY).toISOString(), { subscription, failed: true }));
   await crossing(
     graceEnds,
     async () => {
@@ -417,8 +417,9 @@ test("a family with two parents and a child: its trial, both parents paying at o
     },
   );
   // The provider gives up after it: the end stays, and the email doesn't go again.
+  const looksBefore = await standinLooks(customer);
   await providerSays(customer, { plan: "families", standing: "none", renews: false, billed: "prepaid", subscription });
-  await expect.poll(() => standinLooks(customer)).toBeGreaterThan(0);
+  await expect.poll(() => standinLooks(customer)).toBeGreaterThan(looksBefore);
   await twoClockRuns();
   const ended = await plan();
   expect(moment(ended.endsAt)).toBe(graceEnds);
@@ -502,6 +503,13 @@ test("a family with one parent and two children: only its own owner opens its it
   // Grace ended a month ago: no email now.
   await twoClockRuns();
   expect(await planEmails(dee.email, name)).toEqual([]);
+  // While the provider can still charge the old subscription, paying is
+  // managing it; once it says it's over, a new page.
+  const managing = await api.call(dee, ...PAY(orgId));
+  expect(managing.body.url).toMatch(/\/portal\//);
+  const looksBefore = await standinLooks(customer);
+  await providerSays(customer, { plan: "families", standing: "none", renews: false, billed: "prepaid", subscription: first });
+  await expect.poll(() => standinLooks(customer)).toBeGreaterThan(looksBefore);
 
   // Paying again brings everyone back.
   const again = await api.call(dee, ...PAY(orgId));
