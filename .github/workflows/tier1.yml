@@ -37,7 +37,6 @@ permissions:
   contents: read
 
 concurrency:
-  group: tier1-${{ github.repository }}-${{ github.ref }}
   # A newer push to a PR replaces its running build. On a base branch a
   # running build finishes and only the newest waiting one runs after it:
   # main here (the test server and the Mac's extension deploy from main's
@@ -46,7 +45,10 @@ concurrency:
   # December 17, 2026 their merges cancelled each other's runs, and most
   # never finished). GitHub keeps one waiting run per group: a merge whose
   # run is still waiting when the next merge lands is tested only as part
-  # of the next.
+  # of the next. A workflow that calls this one for the builds alone (the
+  # site's and the stores' screenshots, skip-tests) has a group of its own,
+  # so it neither replaces nor cancels the branch's own Tier 1 run.
+  group: tier1-${{ github.repository }}-${{ github.ref }}${{ inputs.skip-tests && '-builds' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/keykeeper' }}
 
 jobs:
