@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { brand } from "../paths.mjs";
 
-import { newItem, openNewItem } from "./support/web";
+import { keepAWayBack, newItem, openNewItem, skipSecondStep } from "./support/web";
 
 // One account for the whole file. Tests run in order and build on each other,
 // against a server that starts empty for every run.
@@ -69,7 +69,11 @@ test("create an account", async ({ page, request }) => {
   await page.getByRole("textbox", { name: /^Master password/, exact: false }).first().fill(user.password);
   await page.getByRole("textbox", { name: /Confirm master password/ }).fill(user.password);
   await page.getByRole("button", { name: "Create account" }).click();
-  // First, an offer to bring passwords over, from where they are now.
+  // What happens if the master password is forgotten, and the recovery code.
+  await keepAWayBack(page);
+  // Then a second step, which this test skips.
+  await skipSecondStep(page);
+  // Then an offer to bring passwords over, from where they are now.
   await page.waitForURL(/#\/setup-import/);
   await expect(page.getByRole("heading", { name: "Bring your passwords over" })).toBeVisible();
   for (const source of ["Your browser", "Apple Passwords", "1Password", "Bitwarden", "LastPass", "Something else"]) {

@@ -171,6 +171,11 @@ export const strictServerPort = process.env.KK_STRICT_SERVER_PORT ?? "8244";
 // from a device that still unlocks.
 export const signInHistoryServerPort = process.env.KK_SIGN_IN_HISTORY_SERVER_PORT ?? "8245";
 export const unlockedResetServerPort = process.env.KK_UNLOCKED_RESET_SERVER_PORT ?? "8246";
+// The web vault's and the extension's own tests of getting back in
+// (tests/recovery-code.spec.ts): one server that sends email and one that
+// doesn't, each started by the test, with the same job every second.
+export const recoveryWebServerPort = process.env.KK_RECOVERY_WEB_SERVER_PORT ?? "8247";
+export const noEmailRecoveryWebServerPort = process.env.KK_NO_EMAIL_RECOVERY_WEB_SERVER_PORT ?? "8248";
 // The site rules tests (tests/site-rules.spec.ts): a feed of their own, over
 // plain HTTP on 127.0.0.1, signed with the test vectors' key, and two servers
 // of their own that mirror it as an operator's feed (SITE_RULES_FEED): one

@@ -13,7 +13,7 @@ import {
 
 import { hostResolverRules, paths, port } from "../../paths.mjs";
 import { answerTwoStep, hasAuthenticator } from "./two-step";
-import { skipImport } from "./web";
+import { keepAWayBack, skipImport, skipSecondStep } from "./web";
 
 const chromeUserAgent =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36";
@@ -104,6 +104,8 @@ export async function createAccount(
     .getByRole("textbox", { name: /Confirm master password/ })
     .fill(user.password);
   await web.getByRole("button", { name: "Create account" }).click();
+  await keepAWayBack(web);
+  await skipSecondStep(web);
   await skipImport(web);
   return web;
 }

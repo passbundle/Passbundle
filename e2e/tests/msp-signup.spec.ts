@@ -9,7 +9,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { MspSignupsOffServer, mspSignupsOffServer, SET_UP_REFUSED } from "./support/msp-signups-off";
 import { answerTwoStep, giveAuthenticator } from "./support/two-step";
-import { signUpWithAuthenticator, webUserFor, type WebUser } from "./support/web";
+import { keepAWayBack, signUpWithAuthenticator, skipSecondStep, webUserFor, type WebUser } from "./support/web";
 
 /** The sign-up form, from its first step to Create account, on the page's server. */
 async function fillSignUp(page: Page, user: WebUser) {
@@ -19,6 +19,8 @@ async function fillSignUp(page: Page, user: WebUser) {
   await page.getByRole("textbox", { name: /^Master password/ }).first().fill(user.password);
   await page.getByRole("textbox", { name: /Confirm master password/ }).fill(user.password);
   await page.getByRole("button", { name: "Create account" }).click();
+  await keepAWayBack(page);
+  await skipSecondStep(page);
 }
 
 /** The console's step for someone on no MSP's staff. */
