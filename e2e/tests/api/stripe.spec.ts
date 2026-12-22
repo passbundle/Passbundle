@@ -184,6 +184,8 @@ function serverEnv(port: string, dataDir: string, setup: ServerSetup, adminToken
     KK_DATA_DIR: dataDir,
     // A SQLite file in either job: the tests read and change its rows (database).
     KK_SQLITE: "1",
+    // Deleting an account by its emailed link finishes in a scheduled job.
+    KK_RECOVERY_SCHEDULE: "* * * * * *",
     KK_ADMIN_TOKEN: adminToken,
     KK_SERVER_LOG: path.join(dataDir, "server.log"),
     KK_PLANS_ENFORCED: setup.enforced ? "1" : "",
@@ -803,6 +805,26 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
         token: params.get("token"),
       });
       expect(deleted.status, JSON.stringify(deleted.body)).toBe(200);
+      expect((await stripe.callsSince(before)).filter((c) => c.method === "DELETE")).toEqual([]);
+      expect((await api.call(person, "GET", "/api/accounts/profile")).status).toBe(200);
+      const db = await database(server!);
+      // As if days had passed since it started.
+      const back = (column: string) => `${column} = strftime('%Y-%m-%d %H:%M:%f', ${column}, ?)`;
+      const columns = ["created_at", "started_at", "ends_at", "reminder_reserved_at", "reminder_sent_at"];
+      const passes = (days: number) =>
+        db.write(
+          `UPDATE keykeeper_recovery_requests SET ${columns.map(back).join(", ")}
+            WHERE user_uuid = ? AND kind = 'delete' AND state = 'waiting'`,
+          ...columns.map(() => `-${days} days`),
+          person.userId,
+        );
+      // Its reminder goes a day before, and nothing is deleted without one.
+      expect(passes(6)).toBe(1);
+      await waitForMessage(person.email, /will be deleted tomorrow/);
+      expect(passes(1)).toBe(1);
+      await expect
+        .poll(() => db.count("SELECT count(*) FROM users WHERE uuid = ?", person.userId), { timeout: 15_000 })
+        .toBe(0);
       await canceledAtOnce(before, subscription);
     }
 
