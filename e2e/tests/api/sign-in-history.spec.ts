@@ -12,7 +12,7 @@ import https from "node:https";
 
 import { expect, test } from "@playwright/test";
 
-import { signInHistoryServerPort } from "../../paths.mjs";
+import { mailHttpPort, signInHistoryServerPort } from "../../paths.mjs";
 import { joinByEmail, waitForMessage } from "../mail/mailbox";
 import { newRecoveryCode, signFinish } from "../support/recovery-code";
 import {
@@ -347,7 +347,7 @@ test("the cancel email can't sign out a device that has shown the master passwor
   const refused = await byEmail(await cancel());
   expect([refused.status, said(refused)]).toEqual([
     400,
-    "That device has shown your master password since this started, so it can't be signed out from an email. If it isn't yours, change your master password.",
+    "That device has shown your master password or your second step since this started, so it can't be signed out from an email. If it isn't yours, change your master password.",
   ]);
   expect(await live(proved)).toBe(true);
 
@@ -385,7 +385,7 @@ test("nor one that has since signed in with the master password and a second ste
   const token = linkToken(await waitForMessage(kim.email, /was canceled/), "recovery-sign-out");
   const refused = await server.api.call(null, "POST", "/api/keykeeper/recovery/sign-out-by-email", { token });
   expect(refused.status, JSON.stringify(refused.body)).toBe(400);
-  expect(said(refused)).toContain("That device has shown your master password since this started");
+  expect(said(refused)).toContain("That device has shown your master password or your second step since this started");
   expect(await live(session)).toBe(true);
 });
 
@@ -411,4 +411,130 @@ test("a sign-in keeps which second step it passed, for the cancel email's check,
   expect(
     await server.read("SELECT second_step FROM keykeeper_sign_in_history WHERE device_uuid = ?", plain.id),
   ).toBeNull();
+});
+
+test("a sign-in with a device identifier the history couldn't name is refused, and makes no device", async () => {
+  const lea = await server.person("history-lea");
+  for (const id of ["stealth_1", "device.1", "a:b", "x".repeat(41)]) {
+    const answer = await server.passwordGrant({ id, type: "10" }, lea);
+    expect([answer.status, said(answer)], id).toEqual([400, "device_identifier isn't one"]);
+    expect(await server.read("SELECT count(*) FROM devices WHERE uuid = ?", id)).toBe(0);
+  }
+});
+
+/** How many new-sign-in emails went to `to`. */
+async function newSignIns(to: string): Promise<number> {
+  const response = await fetch(`http://127.0.0.1:${mailHttpPort}/messages?to=${encodeURIComponent(to)}`);
+  return ((await response.json()) as { subject: string }[]).filter((m) => NEW_SIGN_IN.test(m.subject)).length;
+}
+
+/** The devices signed in now, as Settings lists them above the history. */
+async function signedInNow(as: { token: string }) {
+  const list = await server.api.call(as, "GET", "/api/keykeeper/sign-ins");
+  expect(list.status, JSON.stringify(list.body)).toBe(200);
+  return (list.body.signedIn as Record<string, any>[]).map((device) => device.deviceIdentifier as string);
+}
+
+test("every device signed in now is listed, however long ago it signed in, and none once a new master password ends them", async () => {
+  const mia = await server.person("history-mia");
+  const phone = await signIn(mia, newDevice("0"));
+  const laptop = await signIn(mia);
+  // The phone signed in long ago: its row is gone from the history.
+  expect(await server.sql("DELETE FROM keykeeper_sign_in_history WHERE device_uuid = ?", phone.device.id)).toBe(1);
+  expect(await signedInNow(laptop)).toEqual(expect.arrayContaining([phone.device.id, laptop.device.id]));
+  expect((await history(laptop)).map((row) => row.deviceIdentifier)).not.toContain(phone.device.id);
+
+  const next = masterKeys(mia.email, "a new one for mia");
+  const changed = await server.api.call(laptop, "POST", "/api/accounts/password", {
+    masterPasswordHash: mia.password,
+    newMasterPasswordHash: next.passwordHash,
+    key: encrypt(next.stretched, mia.userKey),
+  });
+  expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+  // Signing back in after every session ended is a new sign-in, emailed;
+  // signing in again on a device that's signed in isn't.
+  const before = await newSignIns(mia.email);
+  const back = await signIn({ email: mia.email, password: next.passwordHash }, laptop.device);
+  await expect.poll(() => newSignIns(mia.email)).toBe(before + 1);
+  expect(await signedInNow(back)).toEqual([laptop.device.id]);
+  await signIn({ email: mia.email, password: next.passwordHash }, laptop.device);
+  expect(await newSignIns(mia.email)).toBe(before + 1);
+});
+
+test("a new master password ends the \"This wasn't me\" links from before", async () => {
+  const ned = await server.person("history-ned");
+  const laptop = await signIn(ned);
+  const token = linkToken(await waitForMessage(ned.email, NEW_SIGN_IN), "not-me");
+  const next = masterKeys(ned.email, "a new one for ned");
+  const changed = await server.api.call(laptop, "POST", "/api/accounts/password", {
+    masterPasswordHash: ned.password,
+    newMasterPasswordHash: next.passwordHash,
+    key: encrypt(next.stretched, ned.userKey),
+  });
+  expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+  const back = await signIn({ email: ned.email, password: next.passwordHash }, laptop.device);
+  for (const answer of [await about(token), await notMe(token)]) {
+    expect([answer.status, said(answer)]).toEqual([404, LINK_DOESNT_WORK]);
+  }
+  expect(await live(back)).toBe(true);
+  expect((await profile(back)).keykeeperMustChangePassword).toBeFalsy();
+});
+
+test("while the account is set to Strict, the cancel email signs no device out", async () => {
+  const oli = await server.person("history-oli");
+  const laptop = await signIn(oli);
+  const { keykeeperRecoveryId: id } = await startRecovery(oli, newDevice());
+  expect((await server.api.call(laptop, "POST", `/api/keykeeper/recovery/requests/${id}/cancel`)).status).toBe(200);
+  const token = linkToken(await waitForMessage(oli.email, /was canceled/), "recovery-sign-out");
+  const strict = await server.api.call(laptop, "PUT", "/api/keykeeper/recovery/strict", { masterPasswordHash: oli.password });
+  expect(strict.status, JSON.stringify(strict.body)).toBe(200);
+  const refused = await server.api.call(null, "POST", "/api/keykeeper/recovery/sign-out-by-email", { token });
+  expect([refused.status, said(refused)]).toEqual([
+    400,
+    "Your account is set to Strict, so a device can't be signed out from an email. Sign it out from Settings, Sign-in history, on a device you're signed in to.",
+  ]);
+  expect(await live(laptop)).toBe(true);
+});
+
+/** Opens the notifications hub with `token`: the open socket, or the status it was refused with. */
+async function hub(token: string): Promise<import("node:stream").Duplex | number> {
+  return new Promise((resolve, reject) => {
+    const request = https.request({
+      host: "127.0.0.1",
+      port: signInHistoryServerPort,
+      path: `/notifications/hub?access_token=${token}`,
+      rejectUnauthorized: false,
+      headers: {
+        Connection: "Upgrade",
+        Upgrade: "websocket",
+        "Sec-WebSocket-Version": "13",
+        "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
+      },
+    });
+    request.on("upgrade", (_response, upgraded) => resolve(upgraded));
+    request.on("response", (response) => resolve(response.statusCode ?? 0));
+    request.on("error", reject);
+    request.end();
+  });
+}
+
+test("a device signed out hears it, then its notifications close, and its token opens none again", async () => {
+  const pia = await server.person("history-pia");
+  const phone = await signIn(pia, newDevice("0"));
+  const laptop = await signIn(pia);
+  const socket = await hub(phone.token);
+  expect(typeof socket, "a session that goes on").not.toBe("number");
+  const open = socket as import("node:stream").Duplex;
+  let closed = false;
+  open.on("error", () => {});
+  // Read what comes, so the socket hears the server close it.
+  open.on("data", () => {});
+  open.on("close", () => (closed = true));
+  open.on("end", () => (closed = true));
+  expect((await signOut(laptop, phone.device.id)).status).toBe(200);
+  await expect.poll(() => closed, { timeout: 10_000 }).toBe(true);
+  expect(await hub(phone.token)).toBe(401);
+  const still = await hub(laptop.token);
+  expect(typeof still).not.toBe("number");
+  (still as import("node:stream").Duplex).destroy();
 });
