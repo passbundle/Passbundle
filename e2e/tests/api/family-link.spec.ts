@@ -601,12 +601,20 @@ test.describe("on a server that doesn't enforce plans", () => {
     await confirm(sofia);
     const cousinId = await confirm(cousin);
 
-    // Sofia leaves on her own; Dan removes the cousin.
+    // Sofia leaves on her own; Dan removes the cousin. Each time, the link
+    // goes to one tap, until Dan turns automatic on again.
+    const automaticAgain = async () => {
+      const view = await api.call(dan, "GET", linkPath(orgId));
+      expect(view.body.automatic).toBe(false);
+      expectOk(await api.call(dan, "PUT", `${linkPath(orgId)}/approval`, { automatic: true, sealed: encString("again") }));
+    };
     expectOk(await api.call(sofia, "POST", `/api/organizations/${orgId}/leave`));
+    await automaticAgain();
     expectOk(await api.call(dan, "DELETE", `/api/organizations/${orgId}/users/${cousinId}`));
+    await automaticAgain();
 
     // The link they kept still lets them ask, but nobody's app lets them back
-    // in on its own: each waits for Dan's tap.
+    // in on its own, with automatic on again: each waits for Dan's tap.
     for (const [who, n] of [
       [sofia, 3],
       [cousin, 4],

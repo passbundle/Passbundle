@@ -34,6 +34,8 @@ import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import { familiesOffServerPort, familiesServerPort } from "../../paths.mjs";
 
+import { ssoOrg } from "../support/entra";
+
 import { type Account, Api, type Result, encString } from "./support";
 
 const e2eDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -576,6 +578,64 @@ test.describe("where plans are enforced", () => {
     expect((await eventLog(api, owner, orgId)).length).toBeGreaterThan(0);
     expectOk(await api.call(owner, "GET", `/api/keykeeper/organizations/${orgId}/enrollment`));
     expectOk(await invite(api, owner, orgId, [helper.email], 4, { manageUsers: true }));
+  });
+});
+
+// Kept in this describe's server: Require single sign-on set up in a
+// Business trial holds only while the organization has the company features.
+test.describe("where plans are enforced, with single sign-on", () => {
+  test.use({ baseURL: `https://127.0.0.1:${familiesServerPort}` });
+
+  let server: FamiliesServer | undefined;
+
+  test.beforeAll(async ({ playwright }) => {
+    server = await startServer(playwright, familiesServerPort, true);
+  });
+
+  test.afterAll(async () => {
+    await stopServer(server);
+  });
+
+  test("Require single sign-on from a Business trial doesn't keep a family's members from their master password", async ({
+    request,
+  }) => {
+    test.setTimeout(240_000);
+    const api = new Api(request);
+    const { owner, orgId, domain } = await ssoOrg(api, "families-require");
+    const kid = await api.account("families-sso-kid", `kid-${randomUUID().slice(0, 8)}@${domain}`);
+    await api.addMember(owner, orgId, kid, "user");
+    const policy = (type: number) =>
+      api.call(owner, "PUT", `/api/organizations/${orgId}/policies/${type}`, { policy: { enabled: true, data: null } });
+    expectOk(await policy(3));
+    expectOk(await policy(4));
+    const passwordSignIn = async () => {
+      const response = await request.post("/identity/connect/token", {
+        form: {
+          grant_type: "password",
+          username: kid.email,
+          password: kid.password,
+          scope: "api offline_access",
+          client_id: "web",
+          deviceType: "10",
+          deviceIdentifier: randomUUID(),
+          deviceName: "api-test",
+        },
+      });
+      return { status: response.status(), body: await response.json() };
+    };
+    // In the trial, the member is sent to the organization's single sign-on.
+    const sent = await passwordSignIn();
+    expect(sent.status).toBe(400);
+    expect(sent.body.SsoOrganizationIdentifier).toBeTruthy();
+
+    // On Families the policy stays stored and holds nobody back.
+    await server!.operator.set(orgId, families());
+    const signedIn = await passwordSignIn();
+    expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+
+    // On Business again, it holds again.
+    await server!.operator.set(orgId, business());
+    expect((await passwordSignIn()).status).toBe(400);
   });
 });
 
