@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign-up: if you forget your master password (mockup v2)</title>
+<style>
+  :root {
+    --ink:#17202c; --muted:#5a6676; --line:#dfe4ea; --bg:#eef1f5; --card:#fff;
+    --blue:#1f5fbf; --blue-2:#3b7be0; --blue-soft:#eaf1fc; --blue-tint:#f5f9ff;
+    --red:#b3361d; --red-soft:#fcece7; --red-tint:#fff8f6;
+    --green:#1f7a4d; --grey:#9aa5b3;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  .note { text-align:center; font-size:12px; color:var(--muted); letter-spacing:.06em; text-transform:uppercase; padding:18px 0 0; }
+  .shell { max-width:980px; margin:14px auto 48px; background:var(--card); border-radius:16px; box-shadow:0 1px 2px rgba(0,0,0,.05), 0 8px 28px rgba(23,32,44,.08); overflow:hidden; }
+  .top { display:flex; align-items:center; justify-content:space-between; padding:18px 32px; border-bottom:1px solid var(--line); }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:17px; color:var(--ink); }
+  .brand svg { width:26px; height:26px; }
+  .steps { display:flex; gap:8px; align-items:center; font-size:13px; color:var(--muted); }
+  .dot { width:28px; height:6px; border-radius:3px; background:var(--line); }
+  .dot.done { background:var(--blue); }
+  .dot.now { background:var(--blue-2); }
+  .body { padding:34px 40px 36px; }
+  h1 { font-size:28px; line-height:1.2; margin:0 0 8px; letter-spacing:-.01em; }
+  .lead { font-size:16px; color:var(--muted); margin:0 0 28px; }
+
+  .cards { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+  @media (max-width:760px) { .cards { grid-template-columns:1fr; } }
+  .card { position:relative; border:2px solid var(--line); border-radius:14px; padding:0 0 22px; cursor:pointer; transition:border-color .15s, box-shadow .15s, transform .15s; background:#fff; text-align:left; }
+  .card:hover { box-shadow:0 6px 18px rgba(23,32,44,.08); transform:translateY(-1px); }
+  .card .art { height:150px; border-radius:12px 12px 0 0; display:flex; align-items:center; justify-content:center; }
+  .card.keep .art { background:linear-gradient(160deg, #eef4fe 0%, #dce9fc 100%); }
+  .card.strict .art { background:linear-gradient(160deg, #fdf1ed 0%, #f8dcd3 100%); }
+  .card .radio { position:absolute; top:14px; right:14px; width:24px; height:24px; border-radius:50%; border:2px solid var(--grey); background:#fff; display:flex; align-items:center; justify-content:center; }
+  .card .radio::after { content:""; width:12px; height:12px; border-radius:50%; background:transparent; }
+  .card .head { padding:18px 22px 4px; }
+  .card .title { font-size:20px; font-weight:700; }
+  .tag { display:inline-block; font-size:12px; font-weight:650; padding:3px 9px; border-radius:999px; margin-top:6px; }
+  .keep .tag { background:var(--blue-soft); color:var(--blue); }
+  .strict .tag { background:var(--red-soft); color:var(--red); }
+
+  .path { margin:14px 22px 6px; padding:12px 14px; border-radius:10px; background:#f7f8fa; }
+  .path .q { font-size:12px; font-weight:650; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; margin-bottom:8px; }
+  .flow { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:13px; }
+  .chip { display:inline-flex; align-items:center; gap:6px; padding:5px 9px; border-radius:8px; background:#fff; border:1px solid var(--line); white-space:nowrap; }
+  .chip svg { width:16px; height:16px; }
+  .arrow { color:var(--grey); }
+  .end-ok { border-color:#bfe3cf; background:#effaf4; color:var(--green); font-weight:650; }
+  .end-lost { border-color:#f1c6ba; background:#fff1ed; color:var(--red); font-weight:650; }
+
+  .facts { list-style:none; margin:12px 22px 0; padding:0; }
+  .facts li { display:flex; gap:10px; margin:9px 0; font-size:14.5px; color:#2b3644; }
+  .facts svg { flex:0 0 18px; width:18px; height:18px; margin-top:2px; }
+
+  .card.sel-keep { border-color:var(--blue); background:var(--blue-tint); box-shadow:0 0 0 4px rgba(31,95,191,.12); }
+  .card.sel-keep .radio { border-color:var(--blue); }
+  .card.sel-keep .radio::after { background:var(--blue); }
+  .card.sel-strict { border-color:var(--red); background:var(--red-tint); box-shadow:0 0 0 4px rgba(179,54,29,.12); }
+  .card.sel-strict .radio { border-color:var(--red); }
+  .card.sel-strict .radio::after { background:var(--red); }
+  .card.dim { opacity:.55; }
+
+  .warn { display:none; margin-top:20px; border-radius:12px; border:1px solid #f1c6ba; background:var(--red-soft); padding:16px 18px; gap:14px; align-items:flex-start; }
+  .warn svg { flex:0 0 34px; width:34px; height:34px; }
+  .warn b { color:var(--red); }
+  .warn label { display:flex; gap:10px; align-items:center; margin-top:10px; font-weight:600; cursor:pointer; }
+  .warn input { width:18px; height:18px; accent-color:var(--red); }
+
+  .foot { display:flex; align-items:center; justify-content:space-between; margin-top:26px; gap:16px; flex-wrap:wrap; }
+  .hint { font-size:14px; color:var(--muted); }
+  button { font:inherit; font-weight:650; font-size:15.5px; border:0; border-radius:10px; padding:12px 26px; cursor:pointer; color:#fff; background:var(--blue); }
+  button.red { background:var(--red); }
+  button:disabled { background:#c3ccd8; cursor:not-allowed; }
+  .later { font-size:13px; color:var(--muted); margin-top:18px; border-top:1px solid var(--line); padding-top:14px; }
+</style>
+</head>
+<body>
+<div class="note">Mockup v2 (not the real app): sign-up, step 3 of 5</div>
+
+<div class="shell">
+  <div class="top">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="7" width="26" height="20" rx="5" fill="#1f5fbf"/><rect x="9" y="3" width="14" height="10" rx="5" fill="none" stroke="#1f5fbf" stroke-width="3"/><circle cx="16" cy="17" r="3" fill="#fff"/><rect x="15" y="18" width="2" height="5" rx="1" fill="#fff"/></svg>
+      PassBundle
+    </div>
+    <div class="steps"><span class="dot done"></span><span class="dot done"></span><span class="dot now"></span><span class="dot"></span><span class="dot"></span>&nbsp;Step 3 of 5</div>
+  </div>
+
+  <div class="body">
+    <h1>If you forget your master password</h1>
+    <p class="lead">Pick one. This decides whether you can ever get back into your vault.</p>
+
+    <div class="cards">
+      <!-- Keep a way back -->
+      <div class="card keep" id="c-keep" role="radio" aria-checked="false" tabindex="0">
+        <div class="art">
+          <svg width="230" height="120" viewBox="0 0 230 120" aria-hidden="true">
+            <!-- vault -->
+            <rect x="120" y="14" width="92" height="92" rx="14" fill="#fff" stroke="#9fbbe6" stroke-width="3"/>
+            <circle cx="166" cy="60" r="24" fill="#eaf1fc" stroke="#1f5fbf" stroke-width="3"/>
+            <circle cx="166" cy="60" r="6" fill="#1f5fbf"/>
+            <g stroke="#1f5fbf" stroke-width="3" stroke-linecap="round"><line x1="166" y1="36" x2="166" y2="44"/><line x1="166" y1="76" x2="166" y2="84"/><line x1="142" y1="60" x2="150" y2="60"/><line x1="182" y1="60" x2="190" y2="60"/></g>
+            <!-- recovery code card -->
+            <g transform="translate(16 30) rotate(-6)">
+              <rect width="84" height="58" rx="8" fill="#fff" stroke="#1f5fbf" stroke-width="2.5"/>
+              <g fill="#9fbbe6"><rect x="10" y="12" width="26" height="5" rx="2.5"/><rect x="42" y="12" width="30" height="5" rx="2.5"/><rect x="10" y="24" width="32" height="5" rx="2.5"/><rect x="48" y="24" width="24" height="5" rx="2.5"/><rect x="10" y="36" width="22" height="5" rx="2.5"/><rect x="38" y="36" width="34" height="5" rx="2.5"/></g>
+            </g>
+            <!-- arrow from code to vault -->
+            <path d="M98 66 C108 66 110 60 118 60" fill="none" stroke="#1f7a4d" stroke-width="3" stroke-linecap="round"/>
+            <path d="M112 54 L119 60 L112 66" fill="none" stroke="#1f7a4d" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="radio"></div>
+        <div class="head">
+          <div class="title">Keep a way back</div>
+          <span class="tag">Most people pick this</span>
+        </div>
+        <div class="path">
+          <div class="q">Forgot your master password?</div>
+          <div class="flow">
+            <span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="3" width="13" height="10" rx="2" fill="none" stroke="#1f5fbf" stroke-width="1.5"/><line x1="4" y1="7" x2="12" y2="7" stroke="#1f5fbf" stroke-width="1.5"/><line x1="4" y1="10" x2="9" y2="10" stroke="#1f5fbf" stroke-width="1.5"/></svg>Recovery code</span>
+            <span class="arrow">+</span>
+            <span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="3.5" width="13" height="9" rx="1.5" fill="none" stroke="#1f5fbf" stroke-width="1.5"/><path d="M2 4.5 L8 9 L14 4.5" fill="none" stroke="#1f5fbf" stroke-width="1.5"/></svg>Emailed code</span>
+            <span class="arrow">+</span>
+            <span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" fill="none" stroke="#1f5fbf" stroke-width="1.5"/><path d="M8 4.5 V8 L10.5 9.5" fill="none" stroke="#1f5fbf" stroke-width="1.5" stroke-linecap="round"/></svg>3-day wait</span>
+            <span class="arrow">→</span>
+            <span class="chip end-ok">You're back in</span>
+          </div>
+        </div>
+        <ul class="facts">
+          <li><svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="8" fill="#e6f5ed"/><path d="M5 9.3 L7.8 12 L13 6.5" fill="none" stroke="#1f7a4d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Next you get 12 words to write down or print, and keep somewhere safe.</li>
+          <li><svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="8" fill="#e6f5ed"/><path d="M5 9.3 L7.8 12 L13 6.5" fill="none" stroke="#1f7a4d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>We still can't read your vault. The code opens it on your device, never on ours.</li>
+          <li><svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="8" fill="#e6f5ed"/><path d="M5 9.3 L7.8 12 L13 6.5" fill="none" stroke="#1f7a4d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>The wait gives you time to cancel if it wasn't you.</li>
+        </ul>
+      </div>
+
+      <!-- Strict -->
+      <div class="card strict" id="c-strict" role="radio" aria-checked="false" tabindex="0">
+        <div class="art">
+          <svg width="230" height="120" viewBox="0 0 230 120" aria-hidden="true">
+            <!-- vault, sealed -->
+            <rect x="69" y="14" width="92" height="92" rx="14" fill="#fff" stroke="#e7a998" stroke-width="3"/>
+            <circle cx="115" cy="60" r="24" fill="#fcece7" stroke="#b3361d" stroke-width="3"/>
+            <circle cx="115" cy="60" r="6" fill="#b3361d"/>
+            <g stroke="#b3361d" stroke-width="3" stroke-linecap="round"><line x1="115" y1="36" x2="115" y2="44"/><line x1="115" y1="76" x2="115" y2="84"/><line x1="91" y1="60" x2="99" y2="60"/><line x1="131" y1="60" x2="139" y2="60"/></g>
+            <!-- only key: password -->
+            <g transform="translate(14 44)">
+              <rect width="44" height="30" rx="7" fill="#fff" stroke="#b3361d" stroke-width="2.5"/>
+              <g fill="#b3361d"><circle cx="11" cy="15" r="3"/><circle cx="22" cy="15" r="3"/><circle cx="33" cy="15" r="3"/></g>
+            </g>
+            <!-- crossed-out recovery code -->
+            <g transform="translate(176 40)">
+              <rect width="42" height="34" rx="6" fill="#fff" stroke="#c9ced6" stroke-width="2" stroke-dasharray="4 3"/>
+              <line x1="4" y1="4" x2="38" y2="30" stroke="#b3361d" stroke-width="3" stroke-linecap="round"/>
+              <line x1="38" y1="4" x2="4" y2="30" stroke="#b3361d" stroke-width="3" stroke-linecap="round"/>
+            </g>
+          </svg>
+        </div>
+        <div class="radio"></div>
+        <div class="head">
+          <div class="title">Strict: no way back</div>
+          <span class="tag">For people who never forget</span>
+        </div>
+        <div class="path">
+          <div class="q">Forgot your master password?</div>
+          <div class="flow">
+            <span class="chip" style="text-decoration:line-through;color:var(--grey)">Recovery code</span>
+            <span class="chip" style="text-decoration:line-through;color:var(--grey)">Emailed code</span>
+            <span class="arrow">→</span>
+            <span class="chip end-lost">Your vault is gone</span>
+          </div>
+        </div>
+        <ul class="facts">
+          <li><svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="8" fill="#fdecea"/><path d="M6 6 L12 12 M12 6 L6 12" stroke="#b3361d" stroke-width="2" stroke-linecap="round"/></svg>Only your master password and your second step open your account.</li>
+          <li><svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="8" fill="#fdecea"/><path d="M6 6 L12 12 M12 6 L6 12" stroke="#b3361d" stroke-width="2" stroke-linecap="round"/></svg>Nobody can get you back in: not us, not a code, not anyone.</li>
+          <li><svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="8" fill="#eef1f5"/><path d="M9 5 V9.5" stroke="#5a6676" stroke-width="2" stroke-linecap="round"/><circle cx="9" cy="12.6" r="1.2" fill="#5a6676"/></svg>You can turn it off later in Settings. That takes 7 days, and every device is told first.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="warn" id="warn">
+      <svg viewBox="0 0 34 34" aria-hidden="true"><path d="M17 3 L32 30 H2 Z" fill="#fff" stroke="#b3361d" stroke-width="2.5" stroke-linejoin="round"/><rect x="15.6" y="12" width="2.8" height="10" rx="1.4" fill="#b3361d"/><circle cx="17" cy="25.5" r="1.7" fill="#b3361d"/></svg>
+      <div>
+        <b>With Strict, forgetting your master password means losing everything in your vault.</b><br>
+        No recovery code is made. Keep your master password somewhere you'll always find it.
+        <label><input type="checkbox" id="ack"> I understand nobody can get me back in</label>
+      </div>
+    </div>
+
+    <div class="foot">
+      <div class="hint" id="hint">Pick one to continue.</div>
+      <button id="go" disabled>Continue</button>
+    </div>
+    <div class="later">You can change this later in Settings, under Getting back in.</div>
+  </div>
+</div>
+
+<script>
+  const keep = document.getElementById('c-keep'), strict = document.getElementById('c-strict');
+  const warn = document.getElementById('warn'), ack = document.getElementById('ack');
+  const go = document.getElementById('go'), hint = document.getElementById('hint');
+  let choice = null;
+  function render() {
+    keep.className = 'card keep' + (choice === 'keep' ? ' sel-keep' : choice ? ' dim' : '');
+    strict.className = 'card strict' + (choice === 'strict' ? ' sel-strict' : choice ? ' dim' : '');
+    keep.setAttribute('aria-checked', choice === 'keep');
+    strict.setAttribute('aria-checked', choice === 'strict');
+    warn.style.display = choice === 'strict' ? 'flex' : 'none';
+    go.className = choice === 'strict' ? 'red' : '';
+    if (!choice) { go.disabled = true; go.textContent = 'Continue'; hint.textContent = 'Pick one to continue.'; }
+    else if (choice === 'keep') { go.disabled = false; go.textContent = 'Continue to my recovery code'; hint.textContent = 'Next: your 12-word recovery code.'; }
+    else { go.disabled = !ack.checked; go.textContent = 'Turn on Strict'; hint.textContent = ack.checked ? 'Next: your second step. No recovery code is made.' : 'Tick the box to continue with Strict.'; }
+  }
+  function pick(v) { choice = v; if (v !== 'strict') ack.checked = false; render(); }
+  keep.addEventListener('click', () => pick('keep'));
+  strict.addEventListener('click', () => pick('strict'));
+  [keep, strict].forEach(el => el.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); el.click(); } }));
+  ack.addEventListener('change', render);
+  render();
+</script>
+</body>
+</html>

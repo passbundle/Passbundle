@@ -2,11 +2,13 @@
 // gets in without an owner or admin clicking Confirm (the owner's unlocked
 // web vault confirms them in the background), unless the organization asks
 // for approval, set on its Settings page. Real keys throughout: confirming
-// encrypts the organization's key to the person's real public key. This test
+// wraps the organization's key to the person's real hybrid public key
+// (`pq1.`, DESIGN.md, "Quantum-safe encryption"). This test
 // server sends no email, so an invited account is accepted at once; the mail
 // tests cover the emailed link and its lifetime. See DESIGN.md, "Joining".
 import { expect, test, type Page } from "@playwright/test";
 
+import { keepsHybridOrgKey } from "./api/support";
 import { signUp, signUpWithAuthenticator, type WebUser, webUserFor } from "./support/web";
 
 /** A toast message. Toasts here have no ARIA role, so find them by text. */
@@ -101,6 +103,13 @@ test("someone invited gets in without anyone confirming them, unless the organiz
   // The person who got in sees the organization.
   await auto.page.goto("/#/vault");
   await expect(auto.page.getByRole("button", { name: "Corner Bakery" }).first()).toBeVisible({ timeout: 30_000 });
+
+  // The owner's browser made the organization's key for itself, and for the
+  // member it let in, as hybrid wraps: never RSA (null on PostgreSQL, where
+  // the database isn't read here).
+  for (const email of [ownerUser.email, auto.user.email]) {
+    expect([email, await keepsHybridOrgKey(autoOrg, email)]).not.toEqual([email, false]);
+  }
 });
 
 test("an MSP's joining default reaches its clients, a client can have its own, and the console puts it back", async ({

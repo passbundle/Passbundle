@@ -59,7 +59,7 @@ async function joinBeforeRecovery(
 
 async function confirmMember(api: Api, owner: Account, orgId: string, memberId: string, member: Account) {
   const confirmed = await api.call(owner, "POST", `/api/organizations/${orgId}/users/${memberId}/confirm`, {
-    key: encString(`org-key-for-${member.email}`),
+    key: await api.orgKeyFor(owner, member),
   });
   expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
 }

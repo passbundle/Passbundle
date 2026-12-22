@@ -15,7 +15,7 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
 
-import { Api, type Account, encString, publicKey, withMasterPassword } from "./support";
+import { Api, type Account, encString, withMasterPassword } from "./support";
 
 // Several accounts and organizations each, with two-step login for owners,
 // and a provisioning token checks the master password the way a sign-in does
@@ -45,8 +45,7 @@ async function company(api: Api, owner: Account, name: string, preset: "business
     collectionName: encString(`everyone-${name}`),
     adminsCollectionName: preset === "business" ? encString(`admins-${name}`) : undefined,
     preset,
-    key: encString(`org-key-for-${owner.email}`),
-    keys: { publicKey: publicKey(`org-${name}`), encryptedPrivateKey: encString(`org-private-${name}`) },
+    ...(await api.orgCreation(owner, name)),
   });
   expect(created.status, JSON.stringify(created.body)).toBe(200);
   return created.body.id as string;
@@ -99,9 +98,9 @@ async function membership(api: Api, owner: Account, orgId: string, email: string
 /** An owner's or admin's app confirms them: they get the organization's key. */
 async function confirm(api: Api, owner: Account, orgId: string, memberId: string, email: string) {
   const confirmed = await api.call(owner, "POST", `/api/organizations/${orgId}/users/${memberId}/confirm`, {
-    key: encString(`org-key-for-${email}`),
+    key: await api.orgKeyFor(owner, { orgId, membershipId: memberId }),
   });
-  expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+  expect(confirmed.status, `${email}: ${JSON.stringify(confirmed.body)}`).toBe(200);
 }
 
 const canEdit = { readOnly: false, hidePasswords: false, manage: false };

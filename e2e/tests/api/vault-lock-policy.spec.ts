@@ -4,7 +4,7 @@
 // each sync. See docs/core.md, "Locking by policy".
 import { expect, test } from "@playwright/test";
 
-import { Api, type Account, encString, publicKey } from "./support";
+import { Api, type Account, encString } from "./support";
 
 const VAULT_LOCK = 9;
 
@@ -12,11 +12,7 @@ async function makeOrg(api: Api, owner: Account, name: string) {
   const created = await api.call(owner, "POST", "/api/keykeeper/organizations", {
     name,
     collectionName: encString(`everyone-${name}`),
-    key: encString(`org-key-for-${owner.email}`),
-    keys: {
-      publicKey: publicKey(`org-${name}`),
-      encryptedPrivateKey: encString(`org-private-${name}`),
-    },
+    ...(await api.orgCreation(owner, name)),
   });
   expect(created.status, JSON.stringify(created.body)).toBe(200);
   return created.body.id as string;

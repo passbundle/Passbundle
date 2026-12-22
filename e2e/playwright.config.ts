@@ -15,6 +15,11 @@ import {
 // fixed timezone and locale, artifacts only for failures.
 export default defineConfig({
   testDir: "tests",
+  // No server the run starts may keep an organization key wrapped with RSA
+  // (rsa-wraps.mjs, DESIGN.md, "Quantum-safe encryption"): checked after the
+  // last test, and the run fails if one did.
+  globalSetup: "./rsa-wraps-setup.mjs",
+  globalTeardown: "./rsa-wraps-teardown.mjs",
   workers: 1,
   retries: 0,
   forbidOnly: !!process.env.CI,
