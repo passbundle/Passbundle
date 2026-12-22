@@ -456,6 +456,9 @@ test("every device signed in now is listed, however long ago it signed in, and n
   const before = await newSignIns(mia.email);
   const back = await signIn({ email: mia.email, password: next.passwordHash }, laptop.device);
   await expect.poll(() => newSignIns(mia.email)).toBe(before + 1);
+  expect((await waitForMessage(mia.email, NEW_SIGN_IN)).text).toContain(
+    "If you just changed your master password and are signing back in on your own devices, you can ignore this email.",
+  );
   expect(await signedInNow(back)).toEqual([laptop.device.id]);
   await signIn({ email: mia.email, password: next.passwordHash }, laptop.device);
   expect(await newSignIns(mia.email)).toBe(before + 1);
