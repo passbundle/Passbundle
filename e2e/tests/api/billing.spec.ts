@@ -382,6 +382,9 @@ const scimUser = (email: string) => ({
 
 /** The design's sentence for a family with no room, with the people it has. */
 const familyFull = (has: number) => `A Families plan covers 6 people, and this one has ${has}. Remove someone first.`;
+/** The sentence while a payment for Families is under way, held to six meanwhile. */
+const familiesPending = (has: number) =>
+  `A payment for Families is under way, and Families covers 6 people: this organization has ${has}. Remove someone first, or wait until the payment is settled.`;
 
 /** Each payment route with a request it takes, for a person's own plan and for an organization's. */
 const paymentRoutes = (orgId: string): [string, object][] => [
@@ -730,14 +733,14 @@ test.describe("where plans are enforced and the stand-in is the payment provider
       const seventh = address("seventh");
       const refused = await provision(seventh);
       expect(refused.status, JSON.stringify(refused.body)).toBe(400);
-      expect(refused.body.detail).toBe(familyFull(6));
+      expect(refused.body.detail).toBe(familiesPending(6));
       const db = await database(server!);
       expect(db.count("SELECT COUNT(*) FROM users WHERE email = ?", seventh)).toBe(0);
       expect(db.count("SELECT COUNT(*) FROM invitations WHERE email = ?", seventh)).toBe(0);
       // Turning the first back on is refused the same way, and they stay off.
       const back = await turn(ids[0], true);
       expect(back.status, JSON.stringify(back.body)).toBe(400);
-      expect(back.body.detail).toBe(familyFull(6));
+      expect(back.body.detail).toBe(familiesPending(6));
       expect(await statusOf(ids[0])).toBe(-1);
       expect(await counted()).toBe(6);
 
@@ -747,7 +750,7 @@ test.describe("where plans are enforced and the stand-in is the payment provider
       const [paid, eighth] = await Promise.all([pressPay(browser, page.body.url), provision(address("eighth"))]);
       expect(paid).toBe(true);
       expect(eighth.status, JSON.stringify(eighth.body)).toBe(400);
-      expect([familyFull(6), "That's part of the Business plan."]).toContain(eighth.body.detail);
+      expect([familiesPending(6), familyFull(6), "That's part of the Business plan."]).toContain(eighth.body.detail);
       await expect.poll(async () => (await planOf(api, owner, `?organization=${orgId}`)).state).toBe("active");
       expect((await planOf(api, owner, `?organization=${orgId}`)).plan).toBe("families");
       expect(await counted()).toBe(6);
