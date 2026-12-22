@@ -7,6 +7,9 @@
 // and has the next unlock ask for a new master password, once; the same link
 // after someone else's recovery; and the cancel email's "sign that device
 // out", refused for a device that has shown the master password since.
+import { randomBytes } from "node:crypto";
+import https from "node:https";
+
 import { expect, test } from "@playwright/test";
 
 import { signInHistoryServerPort } from "../../paths.mjs";
@@ -126,6 +129,57 @@ test("an organization's owner sees none of a member's sign-ins, and can't sign a
   }
   expect((await signOut(null, phone.device.id)).status).toBe(401);
   expect(await live(phone)).toBe(true);
+});
+
+/**
+ * Whether an open app of the account, listening as the apps do, is told to
+ * sync its settings within the time a test waits: the hub's notices are
+ * MessagePack, and that one's `Type` is 10 (upstream's SyncSettings).
+ */
+async function toldToSync(as: { token: string }, action: () => Promise<unknown>): Promise<boolean> {
+  const syncNotice = Buffer.from([0xa4, 0x54, 0x79, 0x70, 0x65, 0x0a]);
+  const socket = await new Promise<import("node:stream").Duplex>((resolve, reject) => {
+    const request = https.request({
+      host: "127.0.0.1",
+      port: signInHistoryServerPort,
+      path: `/notifications/hub?access_token=${as.token}`,
+      rejectUnauthorized: false,
+      headers: {
+        Connection: "Upgrade",
+        Upgrade: "websocket",
+        "Sec-WebSocket-Version": "13",
+        "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
+      },
+    });
+    request.on("upgrade", (_response, upgraded, head) => {
+      upgraded.unshift(head);
+      resolve(upgraded);
+    });
+    request.on("response", (response) => reject(new Error(`No notifications: ${response.statusCode}`)));
+    request.on("error", reject);
+    request.end();
+  });
+  let heard = Buffer.alloc(0);
+  socket.on("error", () => {});
+  socket.on("data", (chunk: Buffer) => (heard = Buffer.concat([heard, chunk])));
+  try {
+    await action();
+    await expect.poll(() => heard.includes(syncNotice), { timeout: 10_000 }).toBe(true);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    socket.destroy();
+  }
+}
+
+test("a lost phone that's still open is told, and its next sync is refused, so it stops showing the vault", async () => {
+  const sofia = await server.person("history-sofia");
+  const phone = await signIn(sofia, newDevice("0"));
+  const laptop = await signIn(sofia);
+  expect(await toldToSync(phone, () => signOut(laptop, phone.device.id))).toBe(true);
+  expect((await server.api.call(phone, "GET", "/api/sync")).status).toBe(401);
+  expect(await live(laptop)).toBe(true);
 });
 
 test("\"Sign out this device\" ends its session, cancels what it started, and leaves the others", async () => {
