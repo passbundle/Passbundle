@@ -8,7 +8,8 @@
 // checks every value in the official vectors (official/), every key,
 // wrap, refusal, and form in hybrid-wrap-v1.json, opening each wrap with
 // crypto/hpke under the opening rules written here from DESIGN.md, and every
-// proof, refusal, and form in join-proofs-v2.json.
+// proof, refusal, and form in join-proofs-v2.json. Also checks the agent's
+// session key and every message in native-messaging-v2.json.
 //
 //	go run . fresh <docs/vectors/hybrid-wrap-v1.json> <out.json>
 //
@@ -572,6 +573,7 @@ func check(dir, wordList string) {
 		checks++
 	}
 	checkJoinProofs(dir, v)
+	checkNativeMessaging(dir)
 
 	for _, f := range v.Forms.PrivateForms {
 		if privateFormForm(f.Value) != f.Valid {
@@ -741,5 +743,56 @@ func checkJoinProofs(dir string, v vectorsFile) {
 			fail("join proofs: server form %q: %v, not %v", f.Name, ok, f.Valid)
 		}
 		checks++
+	}
+}
+
+// Open the agent's reply as the extension does, using the user id it sent.
+// Check the messages with the recovered key, including their IVs and MACs.
+func checkNativeMessaging(dir string) {
+	var v struct {
+		Seed  string
+		Setup struct {
+			Command, PublicKey, UserID string
+			MessageID, Timestamp       int64
+		}
+		SharedSecret, SessionKey, Randomness string
+		Messages                             []struct{ IV, Plaintext, EncString string }
+	}
+	readJSON(filepath.Join(dir, "native-messaging-v2.json"), &v)
+	if v.Setup.Command != "setupEncryption" || v.Setup.UserID == "" || v.Setup.MessageID != 0 ||
+		v.Setup.Timestamp != 1760000000000 || len(v.Messages) != 4 {
+		fail("unexpected native messaging setup or messages")
+	}
+	var b3 b3File
+	readJSON(filepath.Join(dir, "official", "concrete-hybrid-kems-04-b3.json"), &b3)
+	part := b3.Vectors[2]
+	seed := unhex(part.Seed)
+	encoded := func(b []byte) []byte { return []byte(base64.StdEncoding.EncodeToString(b)) }
+	same("extension seed", encoded(seed), []byte(v.Seed))
+	me := readerFromSeed(seed)
+	same("extension public key", encoded(me.publicKey), []byte(v.Setup.PublicKey))
+	key := must(open(v.SharedSecret, me, 5, []string{v.Setup.UserID}))
+	same("agent session key", encoded(key), []byte(v.SessionKey))
+	raw, _ := strictBase64(v.SharedSecret[4:])
+	same("agent enc", raw[headerLen:headerLen+encLen], unhex(part.Ciphertext))
+	randomness, ok := strictBase64(v.Randomness)
+	if !ok {
+		fail("the agent's randomness isn't base64")
+	}
+	same("agent randomness", randomness, unhex(part.Randomness))
+	ss, enc := encapsDerand(me.publicKey[3:], randomness)
+	same("agent enc from its randomness", enc, unhex(part.Ciphertext))
+	same("agent shared secret from its randomness", ss, unhex(part.SharedSecret))
+	if _, err := open(v.SharedSecret, me, 5, []string{"another user"}); err == nil {
+		fail("agent session opened for another user")
+	}
+	for _, m := range v.Messages {
+		same("agent message", must(openType2(m.EncString, key)), []byte(m.Plaintext))
+		iv, _, _, _ := type2Parts(m.EncString)
+		same("agent IV", encoded(iv), []byte(m.IV))
+	}
+	var request struct{ UserID string }
+	if err := json.Unmarshal([]byte(v.Messages[0].Plaintext), &request); err != nil || request.UserID != v.Setup.UserID {
+		fail("the first request must name the user who set up the channel")
 	}
 }
