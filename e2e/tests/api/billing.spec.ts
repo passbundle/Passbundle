@@ -356,6 +356,33 @@ async function planOf(api: Api, as: Account, query = ""): Promise<any> {
   return answer.body;
 }
 
+/** A provisioning request (SCIM), with the organization's provisioning token. */
+async function scim(request: APIRequestContext, token: string, method: string, path: string, body?: unknown) {
+  return result(
+    await request.fetch(path, {
+      method,
+      headers: {
+        Accept: "application/scim+json",
+        Authorization: `Bearer ${token}`,
+        ...(body === undefined ? {} : { "Content-Type": "application/scim+json" }),
+      },
+      data: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
+}
+
+/** Entra's request to provision someone by address. */
+const scimUser = (email: string) => ({
+  schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+  externalId: randomUUID(),
+  userName: email,
+  active: true,
+  emails: [{ primary: true, type: "work", value: email }],
+});
+
+/** The design's sentence for a family with no room, with the people it has. */
+const familyFull = (has: number) => `A Families plan covers 6 people, and this one has ${has}. Remove someone first.`;
+
 /** Each payment route with a request it takes, for a person's own plan and for an organization's. */
 const paymentRoutes = (orgId: string): [string, object][] => [
   ["pay", { plan: "premium" }],
@@ -653,6 +680,83 @@ test.describe("where plans are enforced and the stand-in is the payment provider
     // With six, it can.
     expect((await api.call(owner, "DELETE", `/api/organizations/${orgId}/users/${ids[0]}`)).status).toBe(200);
     expect((await pay()).status).toBe(200);
+  });
+
+  test("while a page to pay for Families is open, the directory adds nobody past six and turns nobody back on past it, and paying meanwhile doesn't make seven", async ({
+    playwright,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const api = new Api(request);
+    const browser = await playwright.request.newContext({ ignoreHTTPSErrors: true });
+    try {
+      const owner = await api.account("billing-directory-owner");
+      const orgId = await api.organization(owner, "Billing Directory");
+      const made = await api.call(owner, "POST", `/api/keykeeper/organizations/${orgId}/provisioning/token`, {
+        masterPasswordHash: owner.password,
+      });
+      expect(made.status, JSON.stringify(made.body)).toBe(200);
+      const token = made.body.newToken as string;
+      const provision = (email: string) => scim(request, token, "POST", `/scim/v2/${orgId}/Users`, scimUser(email));
+      const turn = (id: string, active: boolean) =>
+        scim(request, token, "PATCH", `/scim/v2/${orgId}/Users/${id}`, {
+          schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+          Operations: [{ op: "replace", path: "active", value: active }],
+        });
+      const address = (name: string) => `billing-directory-${name}-${randomUUID().slice(0, 8)}@api.example.test`;
+      const counted = async () => (await api.members(owner, orgId)).filter((m) => m.status >= 0).length;
+      const statusOf = async (id: string) => (await api.members(owner, orgId)).find((m) => m.id === id)?.status;
+
+      // The owner and five from the directory, one of whom it turns off: five.
+      const ids: string[] = [];
+      for (let n = 0; n < 5; n++) {
+        const added = await provision(address(`${n}`));
+        expect(added.status, JSON.stringify(added.body)).toBe(201);
+        ids.push(added.body.id);
+      }
+      const off = await turn(ids[0], false);
+      expect(off.status, JSON.stringify(off.body)).toBe(200);
+      expect(await counted()).toBe(5);
+
+      // From the moment the page to pay opens, the Business trial is held to six.
+      const page = await api.call(owner, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "families" });
+      expect(page.status, JSON.stringify(page.body)).toBe(200);
+      const sixth = await provision(address("sixth"));
+      expect(sixth.status, JSON.stringify(sixth.body)).toBe(201);
+      expect(await counted()).toBe(6);
+
+      // A seventh is refused with the plan's sentence, and nothing of it is
+      // left: no place, no account, no invitation.
+      const seventh = address("seventh");
+      const refused = await provision(seventh);
+      expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+      expect(refused.body.detail).toBe(familyFull(6));
+      const db = await database(server!);
+      expect(db.count("SELECT COUNT(*) FROM users WHERE email = ?", seventh)).toBe(0);
+      expect(db.count("SELECT COUNT(*) FROM invitations WHERE email = ?", seventh)).toBe(0);
+      // Turning the first back on is refused the same way, and they stay off.
+      const back = await turn(ids[0], true);
+      expect(back.status, JSON.stringify(back.body)).toBe(400);
+      expect(back.body.detail).toBe(familyFull(6));
+      expect(await statusOf(ids[0])).toBe(-1);
+      expect(await counted()).toBe(6);
+
+      // Paid while the directory adds an eighth: it's refused either way,
+      // held to six on the trial or with Families' own limit and no
+      // provisioning once it's paid.
+      const [paid, eighth] = await Promise.all([pressPay(browser, page.body.url), provision(address("eighth"))]);
+      expect(paid).toBe(true);
+      expect(eighth.status, JSON.stringify(eighth.body)).toBe(400);
+      expect([familyFull(6), "That's part of the Business plan."]).toContain(eighth.body.detail);
+      await expect.poll(async () => (await planOf(api, owner, `?organization=${orgId}`)).state).toBe("active");
+      expect((await planOf(api, owner, `?organization=${orgId}`)).plan).toBe("families");
+      expect(await counted()).toBe(6);
+      const afterPaying = await turn(ids[0], true);
+      expect(afterPaying.status, JSON.stringify(afterPaying.body)).toBe(400);
+      expect(await statusOf(ids[0])).toBe(-1);
+    } finally {
+      await browser.dispose();
+    }
   });
 
   test("an owner removed while the provider answers gets no page, and the one opened for them is closed", async ({
