@@ -66,13 +66,17 @@ test("a business's organization starts with its policies and an install command,
   expect(joined.status, JSON.stringify(joined.body)).toBe(200);
 
   // The command isn't limited to email domains, so the owner approves them
-  // on the Members page, and they have the Everyone collection.
+  // on the Members page, and they have the Everyone collection, and a folder
+  // of their own, which the Business preset's "Remove individual vault" gives
+  // each member it binds, made as the owner's web vault confirms them
+  // (DESIGN.md, "Work and personal").
   const orgId = /organizations\/([0-9a-f-]{36})/.exec(org)![1];
   await page.goto("/#/vault");
   await page.goto(`${org}/members`);
   await confirmMember(page, person.email);
   await expect.poll(() => api.orgsOf(person)).toEqual([orgId]);
-  expect((await api.call(person, "GET", "/api/collections")).body.data).toHaveLength(1);
+  const theirs = (await api.call(person, "GET", "/api/collections")).body.data as { type: number }[];
+  expect(theirs.map((c) => c.type).sort()).toEqual([0, 1]);
 
   // Replacing the token changes the command.
   await openSettings(page, org);

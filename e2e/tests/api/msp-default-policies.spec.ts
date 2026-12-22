@@ -10,6 +10,7 @@ const TWO_STEP = 0;
 const MASTER_PASSWORD = 1;
 const SINGLE_ORG = 3;
 const REQUIRE_SSO = 4;
+const REMOVE_INDIVIDUAL_VAULT = 5;
 const DISABLE_SEND = 6;
 const RESET_PASSWORD = 8;
 const VAULT_LOCK = 9;
@@ -136,7 +137,14 @@ test("a new MSP's defaults are the Business policies, and a new client starts wi
       .filter((p) => p.enabled)
       .map((p) => p.type)
       .sort((a, b) => a - b),
-  ).toEqual([MASTER_PASSWORD, SINGLE_ORG, VAULT_LOCK, ADMIN_TWO_STEP, MEMBER_HEALTH]);
+  ).toEqual([
+    MASTER_PASSWORD,
+    SINGLE_ORG,
+    REMOVE_INDIVIDUAL_VAULT,
+    VAULT_LOCK,
+    ADMIN_TWO_STEP,
+    MEMBER_HEALTH,
+  ]);
   expect(
     start.defaults.find((p) => p.type === MASTER_PASSWORD)!.data,
   ).toMatchObject({ minLength: 12, minComplexity: 3 });
