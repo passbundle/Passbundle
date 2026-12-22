@@ -23,7 +23,13 @@ async function person(browser: Browser, prefix: string, repeat: number) {
   return { user, context, page };
 }
 
+/** The legacy contacts page (upstream's Emergency access), loaded afresh. */
 async function legacyContactsPage(page: Page) {
+  // The same address again keeps the lists as they were: go elsewhere first.
+  if (page.url().includes("/settings/emergency-access")) {
+    await page.goto("/#/vault");
+    await page.waitForURL(/#\/vault/);
+  }
   await page.goto("/#/settings/emergency-access");
   await expect(page.getByTestId("keykeeper-add-legacy-contact")).toBeVisible({ timeout: 30_000 });
 }
@@ -65,6 +71,10 @@ test("a legacy contact confirmed after an 8-word phrase views the grantor's item
   await add.getByLabel("Password", { exact: true }).fill("not-a-real-password-1");
   await add.getByRole("button", { name: "Save" }).click();
   await expect(add).toBeHidden();
+  // Saving a new item opens its view.
+  const saved = grantor.page.getByRole("dialog", { name: /View login/i });
+  await saved.getByRole("button", { name: "Close" }).first().click();
+  await expect(saved).toBeHidden();
 
   // The grantor names both, and confirms each after reading its phrase:
   // eight words, over the contact's quantum-safe key.
@@ -101,8 +111,10 @@ test("a legacy contact confirmed after an 8-word phrase views the grantor's item
   await expect(item).toBeVisible({ timeout: 60_000 });
   await item.click();
   const shown = viewer.page.getByRole("dialog");
-  await expect(shown).toContainText("grantor@credit-union.test");
+  await expect(shown.getByRole("textbox", { name: "Username" })).toHaveValue("grantor@credit-union.test");
   await expect(shown).not.toContainText("[error: cannot decrypt]");
+  await shown.getByRole("button", { name: "Cancel" }).click();
+  await expect(shown).toBeHidden();
 
   // Takeover: a new master password, made with the grantor's key the heir's
   // own key opened; the grantor then signs in with it.
