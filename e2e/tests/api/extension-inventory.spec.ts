@@ -6,7 +6,10 @@
 // organization's owners and admins, and its MSP's staff who manage it, see
 // them. A flagged extension new to a computer is one event in each
 // organization's log that sees it, never more than one per extension per
-// computer. The reports go once nobody sees them.
+// computer, at most 20 a report, and the rest with the next. A report is for
+// the organizations that saw it: when they change, it goes, and the next one
+// is for those that see it then. A newer read is never replaced by an older
+// one, and an incomplete one keeps the time of the last complete read.
 import { randomUUID } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
@@ -41,6 +44,8 @@ type Computer = {
   deviceType: number;
   computer: string | null;
   reportedAt: string;
+  complete: boolean;
+  completeAt: string | null;
   profiles: Profile[];
 };
 
@@ -74,8 +79,18 @@ const other = (extensions: Extension[], browser = "chrome"): Profile => ({ brows
 const setting = (orgId: string) => `/api/keykeeper/organizations/${orgId}/extension-inventory-setting`;
 const viewPath = (orgId: string) => `/api/keykeeper/organizations/${orgId}/extension-inventory`;
 const mspPath = (mspId: string) => `/api/keykeeper/msp/${mspId}/extension-inventory`;
+/** Each read's count, as the app keeps it: always above the last. */
+let reads = Date.now();
+/**
+ * A report, as the app sends it: a complete read with the next count, unless
+ * the body says otherwise.
+ */
 const report = (api: Api, as: Session, body: unknown) =>
-  api.call(as, "PUT", "/api/keykeeper/extension-inventory", body);
+  api.call(as, "PUT", "/api/keykeeper/extension-inventory", {
+    complete: true,
+    revision: ++reads,
+    ...(body as object),
+  });
 
 /**
  * A session of PassBundle's desktop app for someone, on a device of its own
@@ -338,11 +353,13 @@ test("a report that names another profile, or a field the server doesn't take, i
 }) => {
   test.setTimeout(90_000);
   const api = new Api(request);
-  const [owner, val] = await Promise.all([api.account("Owner"), api.account("Val")]);
+  const [owner, val, wes] = await Promise.all([api.account("Owner"), api.account("Val"), api.account("Wes")]);
   const orgId = await api.organization(owner, "Contoso");
   await turn(api, owner, orgId, true);
   await api.addMember(owner, orgId, val, "user");
-  const app = await desktop(api, val);
+  await api.addMember(owner, orgId, wes, "user");
+  // Two people's apps: each account sends at most 10 reports at once.
+  const apps = [await desktop(api, val), await desktop(api, wes)];
 
   const refused: [string, unknown, string?][] = [
     [
@@ -356,9 +373,26 @@ test("a report that names another profile, or a field the server doesn't take, i
     ["more than 50 profiles", { computer: "PC", profiles: Array.from({ length: 51 }, () => other([uBlock()])) }],
     ["a computer name over 64 characters", { computer: "x".repeat(65), profiles: [work([uBlock()])] }],
     ["an extension without an id", { computer: "PC", profiles: [work([ext("", "Nothing")])] }],
+    [
+      "301 extensions in a profile",
+      {
+        computer: "PC",
+        profiles: [work(Array.from({ length: 301 }, (_, i) => ext(`plain${String(i).padStart(3, "0")}`, "Plain")))],
+      },
+    ],
+    [
+      "201 hosts in an extension",
+      {
+        computer: "PC",
+        profiles: [work([ext(UBLOCK, "uBlock", [], { hosts: Array.from({ length: 201 }, (_, i) => `https://h${i}.example.test/*`) })])],
+      },
+    ],
+    ["no word on whether the read was complete", { computer: "PC", complete: null, profiles: [work([uBlock()])] }],
+    ["no count of the read", { computer: "PC", revision: null, profiles: [work([uBlock()])] }],
+    ["a count of 0", { computer: "PC", revision: 0, profiles: [work([uBlock()])] }],
   ];
-  for (const [what, body, words] of refused) {
-    const answer = await report(api, app, body);
+  for (const [i, [what, body, words]] of refused.entries()) {
+    const answer = await report(api, apps[i < 7 ? 0 : 1], body);
     expect(answer.status, `${what}: ${JSON.stringify(answer.body)}`).toBe(400);
     if (words) {
       expect(JSON.stringify(answer.body), what).toContain(words);
@@ -366,6 +400,208 @@ test("a report that names another profile, or a field the server doesn't take, i
   }
   // Nothing of them was kept.
   expect(await computersIn(api, owner, orgId)).toEqual([]);
+
+  // The limits themselves are fine.
+  const most = await report(api, apps[1], {
+    computer: "x".repeat(64),
+    profiles: [
+      work([
+        ...Array.from({ length: 299 }, (_, i) => ext(`plain${String(i).padStart(3, "0")}`, "Plain")),
+        ext(UBLOCK, "uBlock", [], { hosts: Array.from({ length: 200 }, (_, i) => `https://h${i}.example.test/*`) }),
+      ]),
+    ],
+  });
+  expect(most.status, JSON.stringify(most.body)).toBe(200);
+});
+
+/**
+ * Profiles that come to exactly `target` bytes of JSON, as the server keeps
+ * them: extensions of 200 long hosts each, and the last host of the length
+ * that's left.
+ */
+function profilesOf(target: number): Profile[] {
+  let n = 0;
+  const host = (length: number) => {
+    const start = `https://${String(++n).padStart(7, "0")}.example.test/`;
+    return start + "a".repeat(length - start.length);
+  };
+  const profile = other([]);
+  let size = JSON.stringify([profile]).length;
+  const add = (extension: Extension) => {
+    size += JSON.stringify(extension).length + (profile.extensions.length > 0 ? 1 : 0);
+    profile.extensions.push(extension);
+    return extension;
+  };
+  const addHost = (extension: Extension, length: number) => {
+    const h = host(length);
+    size += h.length + 2 + (extension.hosts.length > 0 ? 1 : 0);
+    extension.hosts.push(h);
+  };
+  const filler = () => ext(`filler${String(profile.extensions.length).padStart(5, "0")}`, "Filler");
+  let last = add(filler());
+  while (target - size > 259) {
+    if (last.hosts.length === 199) {
+      last = add(filler());
+      continue;
+    }
+    addHost(last, target - size > 60_000 ? 250 : 200);
+  }
+  addHost(last, target - size - (last.hosts.length > 0 ? 3 : 2));
+  expect(JSON.stringify([profile]).length).toBe(target);
+  return [profile];
+}
+
+test("a report's profiles come to at most 4 MB, and one just past is refused in plain words, not as too large a request", async ({
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const api = new Api(request);
+  const [owner, val] = await Promise.all([api.account("Owner"), api.account("Val")]);
+  const orgId = await api.organization(owner, "Contoso");
+  await turn(api, owner, orgId, true);
+  await api.addMember(owner, orgId, val, "user");
+  const app = await desktop(api, val);
+  const MOST = 4 * 1024 * 1024;
+
+  const over = profilesOf(MOST + 1);
+  const refused = await report(api, app, { computer: "PC", profiles: over });
+  expect(refused.status, JSON.stringify(refused.body).slice(0, 300)).toBe(400);
+  expect(JSON.stringify(refused.body)).toContain("A report's profiles come to at most 4 MB.");
+  expect(await computersIn(api, owner, orgId)).toEqual([]);
+
+  const most = profilesOf(MOST);
+  const kept = await report(api, app, { computer: "PC", profiles: most });
+  expect(kept.status, JSON.stringify(kept.body).slice(0, 300)).toBe(200);
+  expect(kept.body.kept).toBe(true);
+  const [computer] = await computersIn(api, owner, orgId);
+  expect(computer.profiles[0].extensions).toHaveLength(most[0].extensions.length);
+});
+
+test("a newer read is never replaced by an older one, and an incomplete read keeps the last complete time", async ({
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const api = new Api(request);
+  const [owner, ana] = await Promise.all([api.account("Owner"), api.account("Ana")]);
+  const orgId = await api.organization(owner, "Contoso");
+  await turn(api, owner, orgId, true);
+  await api.addMember(owner, orgId, ana, "user");
+  const app = await desktop(api, ana);
+  const send = async (body: object) => {
+    const answer = await report(api, app, { computer: "ANA-PC", ...body });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    return answer.body;
+  };
+
+  const newer = reads + 1_000;
+  expect(await send({ revision: newer, profiles: [work([lastPass()])] })).toMatchObject({ kept: true, newer: null });
+  // One that took longer on the way: the newer read stays, and the answer says so.
+  expect(await send({ revision: newer - 1, profiles: [work([])] })).toMatchObject({ kept: true, newer });
+  let [computer] = await computersIn(api, owner, orgId);
+  expect(computer.profiles[0].extensions.map((e) => e.id)).toEqual([LASTPASS]);
+  expect(computer.complete).toBe(true);
+  expect(computer.completeAt).toBe(computer.reportedAt);
+  const whole = computer.completeAt;
+
+  // A read that couldn't be finished: kept as incomplete, with the last
+  // complete time, never as a computer with no extensions.
+  await send({ revision: newer + 1, complete: false, profiles: [work([])] });
+  [computer] = await computersIn(api, owner, orgId);
+  expect(computer.complete).toBe(false);
+  expect(computer.completeAt).toBe(whole);
+
+  // Each of the desktop app's kinds of computer reports; a phone doesn't.
+  for (const deviceType of ["6", "7", "8"]) {
+    const kept = await report(api, await desktop(api, ana, randomUUID(), deviceType), {
+      computer: `PC-${deviceType}`,
+      profiles: [work([uBlock()])],
+    });
+    expect(kept.body.kept, deviceType).toBe(true);
+  }
+  const phone = await report(api, await desktop(api, ana, randomUUID(), "0"), {
+    computer: "PHONE",
+    profiles: [work([uBlock()])],
+  });
+  expect(phone.status).toBe(400);
+});
+
+test("a new organization seeing a computer never sees what was read before, and one that stops takes its read along", async ({
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const api = new Api(request);
+  const [acmeOwner, bakerOwner, ana] = await Promise.all([
+    api.account("AcmeOwner"),
+    api.account("BakerOwner"),
+    api.account("Ana"),
+  ]);
+  const acme = await api.organization(acmeOwner, "Acme");
+  const baker = await api.organization(bakerOwner, "Baker");
+  await api.addMember(acmeOwner, acme, ana, "user");
+  await api.addMember(bakerOwner, baker, ana, "user");
+  await turn(api, acmeOwner, acme, true);
+  const app = await desktop(api, ana);
+  expect((await report(api, app, { computer: "ANA-PC", profiles: [work([lastPass()], "Acme")] })).body.kept).toBe(true);
+  expect((await computersIn(api, acmeOwner, acme)).map((c) => c.computer)).toEqual(["ANA-PC"]);
+
+  // Baker turns it on, then Acme off, while the computer is offline: Baker
+  // sees nothing read for Acme.
+  await turn(api, bakerOwner, baker, true);
+  expect(await computersIn(api, bakerOwner, baker)).toEqual([]);
+  await turn(api, acmeOwner, acme, false);
+  expect(await computersIn(api, bakerOwner, baker)).toEqual([]);
+
+  // It syncs: a fresh read, for Baker.
+  const fresh = await report(api, app, { computer: "ANA-PC", profiles: [work([lastPass()])] });
+  expect(fresh.body).toMatchObject({ kept: true, seenBy: [{ id: baker, name: "Baker" }] });
+  expect((await computersIn(api, bakerOwner, baker)).map((c) => c.computer)).toEqual(["ANA-PC"]);
+});
+
+test("a report makes at most 20 events in each organization, and the rest go out once with the next, even if removed", async ({
+  request,
+}) => {
+  test.setTimeout(180_000);
+  const api = new Api(request);
+  const [acmeOwner, bakerOwner, ana] = await Promise.all([
+    api.account("AcmeOwner"),
+    api.account("BakerOwner"),
+    api.account("Ana"),
+  ]);
+  const acme = await api.organization(acmeOwner, "Acme");
+  const baker = await api.organization(bakerOwner, "Baker");
+  for (const [owner, orgId] of [
+    [acmeOwner, acme],
+    [bakerOwner, baker],
+  ] as const) {
+    await api.addMember(owner, orgId, ana, "user");
+    await turn(api, owner, orgId, true);
+  }
+  const app = await desktop(api, ana);
+  const flags = Array.from({ length: 21 }, (_, i) =>
+    ext(`flagged${String(i).padStart(2, "0")}${"a".repeat(24)}`, `Flagged ${i}`, ["sideloaded"], {
+      source: "sideloaded",
+    }),
+  );
+  const first = await report(api, app, { computer: "ANA-PC", profiles: [work(flags)] });
+  expect(first.body.alerts).toBe(40);
+  const flaggedIn = async (owner: Account, orgId: string) =>
+    (await orgEvents(api, owner, orgId)).filter((e) => e.type === FLAGGED).map((e) => e.keykeeperDetail ?? "");
+  const told = await flaggedIn(acmeOwner, acme);
+  expect(told).toHaveLength(20);
+  const waiting = flags.find((f) => !told.some((d) => d.includes(f.id)))!;
+
+  // Removed before the next report, which tells each organization of it, once.
+  const rest = flags.filter((f) => f.id !== waiting.id);
+  expect((await report(api, app, { computer: "ANA-PC", profiles: [work(rest)] })).body.alerts).toBe(2);
+  expect((await report(api, app, { computer: "ANA-PC", profiles: [work(rest)] })).body.alerts).toBe(0);
+  for (const [owner, orgId] of [
+    [acmeOwner, acme],
+    [bakerOwner, baker],
+  ] as const) {
+    const details = await flaggedIn(owner, orgId);
+    expect(details).toHaveLength(21);
+    expect(details.filter((d) => d.includes(waiting.id))).toHaveLength(1);
+  }
 });
 
 test("only the organization's owners and admins see its computers, never its MSP's people's, and its MSP's staff who manage it see each client's numbers", async ({
@@ -437,6 +673,7 @@ test("only the organization's owners and admins see its computers, never its MSP
       organizationId: string;
       on: boolean;
       computers: number;
+      incomplete: number;
       flagged: number;
       passwordManagers: number;
       computersWithPasswordManagers: number;
@@ -449,6 +686,7 @@ test("only the organization's owners and admins see its computers, never its MSP
       organizationId: dental,
       on: true,
       computers: 2,
+      incomplete: 0,
       flagged: 2,
       passwordManagers: 1,
       computersWithPasswordManagers: 2,
@@ -538,7 +776,7 @@ test("a flagged extension new to a computer is one event in the log, never more 
   expect(await alertsFrom(anaElsewhere, { computer: "ANA-LAPTOP", profiles: [work([lastPass(), uBlock()])] })).toBe(1);
   expect(await flagged()).toHaveLength(3);
 
-  // At most 20 new ones a report; the rest come with the next.
+  // At most 20 a report; the rest wait and go out with the next.
   const many = Array.from({ length: 25 }, (_, i) =>
     ext(`flagged${String(i).padStart(2, "0")}${"a".repeat(24)}`, `Flagged ${i}`, ["cookies"]),
   );
@@ -549,7 +787,7 @@ test("a flagged extension new to a computer is one event in the log, never more 
   expect(await flagged()).toHaveLength(28);
 });
 
-test("the reports go when the last organization that sees them turns it off, and an account sends at most 10 at once", async ({
+test("a report goes when an organization that saw it turns it off, the next is for those left, and an account sends at most 10 at once", async ({
   request,
 }) => {
   test.setTimeout(120_000);
@@ -570,9 +808,12 @@ test("the reports go when the last organization that sees them turns it off, and
   expect(await seenBy(api, app)).toEqual(["Contoso", "Fabrikam"]);
   expect((await report(api, app, { computer: "ANA-PC", profiles: [work([uBlock()])] })).body.kept).toBe(true);
 
-  // Contoso turns it off: Fabrikam still sees the computer.
+  // Contoso turns it off: the read made for both goes, and her app's next
+  // report is for Fabrikam.
   await turn(api, contosoOwner, contoso, false);
   expect(await seenBy(api, app)).toEqual(["Fabrikam"]);
+  expect(await computersIn(api, fabrikamOwner, fabrikam)).toEqual([]);
+  expect((await report(api, app, { computer: "ANA-PC", profiles: [work([uBlock()])] })).body.kept).toBe(true);
   expect((await computersIn(api, fabrikamOwner, fabrikam)).map((c) => c.computer)).toEqual(["ANA-PC"]);
   // Fabrikam too: the report is gone, so turning it on again shows nothing
   // until her app reports.
