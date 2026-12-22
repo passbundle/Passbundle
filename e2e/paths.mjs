@@ -157,6 +157,13 @@ export const serverSecretServerPort = process.env.KK_SERVER_SECRET_SERVER_PORT ?
 // start themselves to show the page can't turn anyone's two-step login off
 // (tests/api/two-step-recovery-code.spec.ts).
 export const twoStepAdminServerPort = process.env.KK_TWO_STEP_ADMIN_SERVER_PORT ?? "8225";
+// Perks, referral codes and the price lock (DESIGN.md, "Perks, referral codes
+// and the price lock"): a server that enforces plans, with the billing
+// stand-in as its provider on ports of its own, which the API tests start
+// themselves (tests/api/perks.spec.ts).
+export const perksServerPort = process.env.KK_PERKS_SERVER_PORT ?? "8240";
+export const perksStandinPort = process.env.KK_PERKS_STANDIN_PORT ?? "8241";
+export const perksStandinPagesPort = process.env.KK_PERKS_STANDIN_PAGES_PORT ?? "8242";
 // The site rules tests (tests/site-rules.spec.ts): a feed of their own, over
 // plain HTTP on 127.0.0.1, signed with the test vectors' key, and two servers
 // of their own that mirror it as an operator's feed (SITE_RULES_FEED): one
