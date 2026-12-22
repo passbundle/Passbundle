@@ -91,9 +91,22 @@ test("a family's owner pays for Families from the family's Plan page, and the fa
   await button.click();
   const provider = await paying;
   await expect(provider.getByText(/Paying for families/)).toBeVisible();
+
+  // While the payment is under way, the Plan page says so, says why nobody
+  // past six can be added yet, and its button opens that same page again.
+  const pending = page
+    .getByTestId("keykeeper-plan-status")
+    .filter({ hasText: "A payment for Families is under way. This page changes once it's confirmed." });
+  await expect(pending).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByText("Up to 6 people until the payment for Families is settled, so nobody past that can be added yet"),
+  ).toBeVisible();
+  await expect(button).toHaveText("Open the payment page");
+
   await provider.getByRole("button", { name: "Pay" }).click();
 
-  // Back on the Plan page, the family is on Families.
-  await page.goto(`/#/organizations/${orgId}/plan`);
-  await expect(page.getByTestId("keykeeper-plan-name")).toHaveText("Families", { timeout: 30_000 });
+  // Paid: without reloading, the Plan page shows Families, and the line is gone.
+  await expect(page.getByTestId("keykeeper-plan-name")).toHaveText("Families", { timeout: 45_000 });
+  await expect(page.getByTestId("keykeeper-plan-status")).toHaveText([/Renews on /], { timeout: 45_000 });
+  await expect(pending).toHaveCount(0);
 });

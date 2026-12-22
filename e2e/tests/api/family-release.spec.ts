@@ -209,20 +209,28 @@ async function makeFamily(
   return { orgId, name, itemId, fileId, file };
 }
 
-/** Whether someone opens the shared login now: it's in their sync, they can read it, and its file downloads whole. */
+/**
+ * Whether someone opens the shared login now. Open: it's in their sync, they
+ * read it, and its file downloads whole. Closed: it isn't in their sync, and
+ * reading it and asking for its file are each refused with the server's own
+ * answer, never anything else (an error of another kind fails the test).
+ */
 async function opens(api: Api, request: APIRequestContext, who: Account, family: { itemId: string; fileId: string; file: Buffer }) {
   const ciphers = (await api.call(who, "GET", "/api/sync?excludeDomains=true")).body.ciphers as { id: string }[];
   const synced = ciphers.some((c) => c.id === family.itemId);
-  const read = (await api.call(who, "GET", `/api/ciphers/${family.itemId}`)).status === 200;
+  const read = await api.call(who, "GET", `/api/ciphers/${family.itemId}`);
   const link = await api.call(who, "GET", `/api/ciphers/${family.itemId}/attachment/${family.fileId}`);
-  let downloaded = false;
-  if (link.status === 200) {
+  if (synced) {
+    expect([read.status, read.body?.id], `${who.email} reads it`).toEqual([200, family.itemId]);
+    expect(link.status, `${who.email} gets its file: ${JSON.stringify(link.body)}`).toBe(200);
     const download = await request.get(link.body.url);
-    downloaded = download.ok() && Buffer.compare(await download.body(), family.file) === 0;
+    expect(download.status(), `${who.email} downloads its file`).toBe(200);
+    expect(Buffer.compare(await download.body(), family.file), `${who.email}'s download is whole`).toBe(0);
+    return true;
   }
-  // All three say the same: open, or closed.
-  expect([synced, read, downloaded], `${who.email}: sync, read, download`).toEqual([synced, synced, synced]);
-  return synced;
+  expect([read.status, read.body?.message], `${who.email} reads it`).toEqual([400, "Cipher is not owned by user"]);
+  expect([link.status, link.body?.message], `${who.email} gets its file`).toEqual([400, "Cipher is not accessible"]);
+  return false;
 }
 
 /** Who of `people` opens the shared login now, by email. */
@@ -234,13 +242,25 @@ async function whoOpens(api: Api, request: APIRequestContext, people: Account[],
   return open;
 }
 
-/** Waits until a moment has passed (with a margin for the server's clock), checking first that it hasn't yet. */
+/** How close to a cutoff its checks run: the one before starts this long before it. */
+const BEFORE_CUTOFF = 5 * SECOND;
+
+/**
+ * Crosses a cutoff, a whole second (the server keeps its dates to the
+ * second): the check before it starts in its last five seconds and must end
+ * before it; the check after it starts one second after it, and within two
+ * and a half. The second itself is the server's unit tests' to check
+ * (keykeeper_plans.rs): a test over the network can't land on it.
+ */
 async function crossing(at: number, before: () => Promise<void>, after: () => Promise<void>) {
-  expect(Date.now(), "checked before the cutoff").toBeLessThan(at - 500);
+  expect(at - Date.now(), "time left before the cutoff").toBeGreaterThan(BEFORE_CUTOFF);
+  await wait(at - BEFORE_CUTOFF - Date.now());
   await before();
   expect(Date.now(), "the check before the cutoff ended in time").toBeLessThan(at);
-  await wait(Math.max(0, at - Date.now()) + 1500);
+  await wait(Math.max(0, at + SECOND - Date.now()));
+  const started = Date.now();
   await after();
+  expect(started - at, "the check after the cutoff started a second after it").toBeLessThan(2.5 * SECOND);
 }
 
 /** Loads a page to pay, as a person's browser does, and answers how to submit its form. */
@@ -308,9 +328,13 @@ test("a family with two parents and a child: its trial, both parents paying at o
   const plan = async () => (await api.call(ana, "GET", `/api/keykeeper/plan?organization=${orgId}`)).body;
   const emails = async () => Promise.all(everyone.map((person) => planEmails(person.email, name)));
 
-  // The trial: Families', 30 days, everyone opens the login and its file.
+  // The trial: Families', 30 days from when the family was made, everyone
+  // opens the login and its file.
   const trial = await plan();
   expect(trial).toMatchObject({ plan: "families", state: "trial", freeWhy: "trial", familiesPending: false });
+  const trialLength = moment(trial.freeUntil)! - Date.now();
+  expect(trialLength).toBeGreaterThan(30 * DAY - 10 * 60 * SECOND);
+  expect(trialLength).toBeLessThanOrEqual(30 * DAY);
   expect(await whoOpens(api, request, everyone, family)).toEqual(all);
   expect(await emails()).toEqual([[], [], []]);
 
@@ -326,16 +350,32 @@ test("a family with two parents and a child: its trial, both parents paying at o
   // The trial's end, crossed: a trial ends by its date, with no grace. The
   // day before, its last email; just after, nothing new can be added, and
   // everyone still opens the login (30 days more).
-  const trialEnds = secondsFromNow(8 * SECOND);
+  const trialEnds = secondsFromNow(12 * SECOND);
   const ending = await operator.post(`/admin/plans/organizations/${orgId}`, {
     data: { plan: "families", freeUntil: new Date(trialEnds).toISOString(), freeWhy: "trial", standing: "none", renews: false },
   });
   expect(ending.status(), await ending.text()).toBe(200);
+  const invite = () =>
+    api.call(ana, "POST", `/api/organizations/${orgId}/users/invite`, {
+      emails: [`family-release-late-${randomUUID().slice(0, 8)}@api.example.test`],
+      type: 2,
+      collections: [],
+      groups: [],
+      accessSecretsManager: false,
+      permissions: {},
+    });
   await crossing(
     trialEnds,
     async () => expect((await plan()).state).toBe("trial"),
     async () => {
       expect((await plan()).state).toBe("ended");
+      // Nothing new at its end: an invitation is refused with the plan's sentence.
+      expect(await invite()).toEqual({
+        status: 400,
+        body: expect.objectContaining({
+          message: "This organization's plan has ended, so nothing new can be added. Nothing in it is deleted.",
+        }),
+      });
       expect(await whoOpens(api, request, everyone, family)).toEqual(all);
     },
   );
@@ -369,7 +409,7 @@ test("a family with two parents and a child: its trial, both parents paying at o
 
   // Its renewal date, crossed with nothing said: a renewal nobody could
   // check keeps everything as it was, with no email.
-  const renewal = secondsFromNow(8 * SECOND);
+  const renewal = secondsFromNow(12 * SECOND);
   await providerSays(customer, paidThrough(new Date(renewal).toISOString(), { subscription }));
   await crossing(
     renewal,
@@ -401,7 +441,7 @@ test("a family with two parents and a child: its trial, both parents paying at o
   // once, and everyone still opens the login for 30 days. (The provider gives
   // the period as it is now; a later deadline would be a new one, with its
   // own emails.)
-  const graceEnds = secondsFromNow(20 * SECOND);
+  const graceEnds = secondsFromNow(30 * SECOND);
   await providerSays(customer, paidThrough(new Date(graceEnds - GRACE_DAYS * DAY).toISOString(), { subscription, failed: true }));
   for (const parent of parents) {
     await waitForMessage(parent.email, new RegExp(`^${name}'s PassBundle plan ends on .* unless it's paid$`));
@@ -503,7 +543,7 @@ test("a family with one parent and two children: only its own owner opens its it
   // A renewal that failed long ago, its grace over 30 days ago, crossed: only
   // the parent (its own owner) opens the login and its file after, and can
   // still export it; the children can't read it or download its file.
-  const ownersOnly = secondsFromNow(10 * SECOND);
+  const ownersOnly = secondsFromNow(16 * SECOND);
   const lastPaid = new Date(ownersOnly - (OWNERS_ONLY_DAYS + GRACE_DAYS) * DAY).toISOString();
   await providerSays(customer, paidThrough(lastPaid, { subscription: first, failed: true }));
   await expect.poll(async () => (await plan()).state).toBe("ended");
@@ -538,7 +578,7 @@ test("a family with one parent and two children: only its own owner opens its it
   // A refund read a month late: it ends when it was refunded, not when the
   // server heard, and the trial doesn't come back. Its owners-only cutoff,
   // crossed.
-  const refundOwnersOnly = secondsFromNow(10 * SECOND);
+  const refundOwnersOnly = secondsFromNow(16 * SECOND);
   const refundedAt = new Date(refundOwnersOnly - OWNERS_ONLY_DAYS * DAY).toISOString();
   await standinControl("POST", "refund", { customer, at: refundedAt });
   await standinControl("POST", "send", { url: `${serverBase}/api/keykeeper/billing/events/standin`, event: { customer } });
