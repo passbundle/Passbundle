@@ -111,18 +111,17 @@ export class RecoveryServer {
   }
 
   /**
-   * As if this many hours had passed for a request, and for its person's
-   * sign-ins so far, so one from before it started still is: the cancel
-   * email's link refuses a device that signed in since.
+   * As if this many hours had passed for a request, its reminder's included,
+   * and for its person's sign-ins so far, so one from before it started still
+   * is: the cancel email's link refuses a device that signed in since.
    */
   async age(requestId: string, hours: number) {
     const back = `-${hours} hours`;
     const at = (column: string) => `${column} = strftime('%Y-%m-%d %H:%M:%f', ${column}, ?)`;
+    const columns = ["created_at", "started_at", "ends_at", "reminder_reserved_at", "reminder_sent_at"];
     const changed = await this.sql(
-      `UPDATE keykeeper_recovery_requests SET ${at("created_at")}, ${at("started_at")}, ${at("ends_at")} WHERE uuid = ?`,
-      back,
-      back,
-      back,
+      `UPDATE keykeeper_recovery_requests SET ${columns.map(at).join(", ")} WHERE uuid = ?`,
+      ...columns.map(() => back),
       requestId,
     );
     expect(changed, `the request ${requestId}`).toBe(1);

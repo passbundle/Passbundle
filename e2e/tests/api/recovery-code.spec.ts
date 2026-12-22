@@ -15,7 +15,7 @@ import { randomBytes } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
 import { recoveryCodeServerPort } from "../../paths.mjs";
-import { waitForMessage } from "../mail/mailbox";
+import { inviteParams, waitForMessage } from "../mail/mailbox";
 import {
   fromWords,
   newRecoveryCode,
@@ -28,7 +28,21 @@ import {
   valuesHash,
 } from "../support/recovery-code";
 import { type Device, emailedCode, linkToken, newDevice, type Person, RecoveryServer, said, stage } from "../support/recovery-server";
-import { decrypt, encrypt, masterKeys, openHybridPrivateForm, sealedHybridPrivateForm } from "../support/vault-crypto";
+import {
+  decrypt,
+  encrypt,
+  masterKeys,
+  openHybridPrivateForm,
+  openOrganizationKey,
+  type RealAccount,
+  realCollection,
+  realLogin,
+  realOrganization,
+  realPersonalLogin,
+  sealedHybridPrivateForm,
+  type SymmetricKey,
+  wrapOrganizationKey,
+} from "../support/vault-crypto";
 
 import { type Result } from "./support";
 
@@ -508,3 +522,92 @@ test("a new master password cancels every request, and replacing the signing key
   const told = await waitForMessage(kim.email, /confirms your account's recoveries was replaced/);
   expect(told.text).toContain("change your master password");
 });
+
+/** What someone's own apps open after a sync: each login's password, by its id, with the keys they have. */
+async function opened(token: string, userKey: SymmetricKey, userId: string): Promise<Map<string, string>> {
+  const synced = await server.api.call({ token }, "GET", "/api/sync");
+  expect(synced.status, JSON.stringify(synced.body)).toBe(200);
+  const kem = openHybridPrivateForm(userKey, synced.body.profile.keykeeperKemPrivateKey);
+  const orgKeys = new Map<string, SymmetricKey>();
+  for (const org of synced.body.profile.organizations) {
+    orgKeys.set(org.id, openOrganizationKey({ userId, kem }, org.id, org.key));
+  }
+  const passwords = new Map<string, string>();
+  for (const item of synced.body.ciphers) {
+    const key = item.organizationId ? orgKeys.get(item.organizationId) : userKey;
+    if (key) {
+      passwords.set(item.id, decrypt(key, item.login.password).toString());
+    }
+  }
+  return passwords;
+}
+
+test("a family of three: one gets back in and still opens her own and the family's items, and nobody else's access changes; removed while she waited, only her own", async () => {
+  for (const removed of [false, true]) {
+    const name = removed ? "fam2" : "fam1";
+    const asAccount = (p: WithCode) => ({ ...p, passwordHash: p.password, publicKey: Buffer.alloc(0) }) as unknown as RealAccount;
+    const [owner, mia, leo] = await Promise.all(["owner", "mia", "leo"].map((who) => server.person(`${name}-${who}`)));
+    const org = await realOrganization(server.http, asAccount(owner), `Family ${name}`);
+    const family = await realCollection(server.http, asAccount(owner), org, "Family");
+    const memberships = new Map<string, string>();
+    for (const member of [mia, leo]) {
+      const invited = await server.api.call(owner, "POST", `/api/organizations/${org.id}/users/invite`, {
+        emails: [member.email],
+        type: 2,
+        collections: [{ id: family, readOnly: false, hidePasswords: false, manage: false }],
+        groups: [],
+        permissions: {},
+      });
+      expect(invited.status, JSON.stringify(invited.body)).toBe(200);
+      const link = inviteParams(await waitForMessage(member.email, new RegExp(`Join Family ${name}`)));
+      const id = link.get("organizationUserId")!;
+      const users = `/api/organizations/${org.id}/users`;
+      expect((await server.api.call(member, "POST", `${users}/${id}/accept`, { token: link.get("token") })).status).toBe(200);
+      const confirmed = await server.api.call(owner, "POST", `${users}/${id}/confirm`, {
+        key: wrapOrganizationKey(member, org.id, org.key),
+      });
+      expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+      memberships.set(member.email, id);
+    }
+    const wifi = await realLogin(server.http, asAccount(owner), org, family, {
+      name: "Wi-Fi",
+      username: "home",
+      password: "the family's own",
+      uri: "https://router.example.test",
+    });
+    const bank = await realPersonalLogin(server.http, asAccount(mia), {
+      name: "Bank",
+      username: "mia",
+      password: "only mia's",
+      uri: "https://bank.example.test",
+    });
+    const before = await opened(mia.token, mia.userKey, mia.userId);
+    expect([before.get(bank), before.get(wifi)]).toEqual(["only mia's", "the family's own"]);
+    for (const other of [owner, leo]) {
+      expect((await opened(other.token, other.userKey, other.userId)).get(wifi)).toBe("the family's own");
+    }
+
+    // She forgets her master password, and gets back in with her code.
+    const device = newDevice();
+    const { ids, id } = await begin(mia, device);
+    if (removed) {
+      const gone = await server.api.call(owner, "DELETE", `/api/organizations/${org.id}/users/${memberships.get(mia.email)}`);
+      expect(gone.status, JSON.stringify(gone.body)).toBe(200);
+    }
+    await server.age(id, 73);
+    const released = await comeBack(mia, device, ids);
+    expect(released.status, JSON.stringify(released.body)).toBe(200);
+    const userKey = openWrap(mia.code.words, released.body.KeykeeperRecovery.wrap);
+    const { challenge } = released.body.KeykeeperRecovery;
+    const done = await finish(mia, id, released.body.KeykeeperRecoverySession, challenge, userKey);
+    expect(done.answer.status, JSON.stringify(done.answer.body)).toBe(200);
+
+    const after = await opened(done.answer.body.access_token, userKey, mia.userId);
+    expect(after.get(bank), name).toBe("only mia's");
+    expect(after.get(wifi), name).toBe(removed ? undefined : "the family's own");
+    for (const other of [owner, leo]) {
+      expect((await opened(other.token, other.userKey, other.userId)).get(wifi), name).toBe("the family's own");
+    }
+  }
+});
+
