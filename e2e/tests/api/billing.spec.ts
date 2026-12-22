@@ -581,9 +581,15 @@ test.describe("where plans are enforced and the stand-in is the payment provider
       await standin.refuse(false);
     }
 
+    // Then it answers with the same period and no word of a failure, read
+    // after the date: that proves nothing either.
+    await standin.send(billingServerPort, { customer });
+    await wait(3000);
+    expect(await planOf(api, person)).toMatchObject({ plan: "premium", state: "active" });
+
     // Then it says the renewal's payment failed: the grace runs from the
     // renewal's date.
-    await standin.setStanding(customer, paidThrough("premium", renewsOn));
+    await standin.setStanding(customer, { ...paidThrough("premium", renewsOn), failed: true });
     await standin.send(billingServerPort, { customer });
     await expect.poll(async () => (await planOf(api, person)).state).toBe("paymentDue");
     expect(moment((await planOf(api, person)).endsAt)).toBe(moment(renewsOn)! + 7 * DAY);

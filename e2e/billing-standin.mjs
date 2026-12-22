@@ -11,10 +11,15 @@
 //   POST /pay {whose, plan, customer, back, attempt} -> {url, customer, session,
 //        expiresAt}, a page to pay; the same page again for the same attempt
 //   POST /expire {session}                   -> {}, the page takes no payment after
+//   POST /page {session}                     -> {state}: open, complete (paid once,
+//        and never again), or expired (asked to, or past its date)
 //   POST /manage {customer, back}            -> {url}, a page to manage
 //   POST /invoices {customer, month, lines, key} -> {id}, once for each key
 //   GET  /customers/<id>                     -> the customer's standing, or
-//        {plan: null} for nothing, or 404 for a customer it never made
+//        {plan: null} for nothing, or 404 for a customer it never made; a
+//        standing a test sets may also say whether anything can still charge
+//        them (collectible), that a renewal's payment failed (failed), and,
+//        with nothing paid now, when a plan paid for ended (ended)
 //   POST /cancel {customer}                  -> {canceled}, how many it ended,
 //        when whoever the customer pays for is deleted
 //
@@ -217,12 +222,13 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       }
       customers.get(customer).plan = body.plan;
       const checkout = id("cs");
-      checkouts.set(checkout, { customer, back: body.back, expired: false, paid: false });
+      const expiresAt = Date.now() + 86_400_000;
+      checkouts.set(checkout, { customer, back: body.back, expired: false, paid: false, expiresAt });
       const page = {
         url: `${pages}/checkout/${checkout}`,
         customer,
         session: checkout,
-        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+        expiresAt: new Date(expiresAt).toISOString(),
       };
       if (body.attempt) attempts.set(body.attempt, page);
       return json(res, 200, page);
@@ -234,6 +240,14 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       }
       if (!checkout.paid) checkout.expired = true;
       return json(res, 200, {});
+    }
+    if (path === "/page" && req.method === "POST") {
+      const checkout = checkouts.get(body.session);
+      if (!checkout) {
+        return json(res, 404, { error: "no such page" });
+      }
+      const state = checkout.paid ? "complete" : checkout.expired || Date.now() > checkout.expiresAt ? "expired" : "open";
+      return json(res, 200, { state });
     }
     if (path === "/manage" && req.method === "POST") {
       if (!customers.has(body.customer)) {
@@ -295,9 +309,13 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
   async function provider(req, res, url) {
     const [, kind, which, action] = url.pathname.split("/");
     if (kind === "checkout" && checkouts.has(which)) {
-      const { customer, back, expired } = checkouts.get(which);
+      const { customer, back, expired, paid, expiresAt } = checkouts.get(which);
       const plan = customers.get(customer)?.plan;
-      if (expired) {
+      // Pages take one payment, and none once they've expired, by their date too.
+      if (paid) {
+        return page(res, "This page was paid already", "<p>Nothing more can be paid here.</p>");
+      }
+      if (expired || Date.now() > expiresAt) {
         return page(res, "This page has expired", "<p>Nothing can be paid here any more.</p>");
       }
       if (action === "pay" && req.method === "POST") {

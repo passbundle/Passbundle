@@ -490,13 +490,19 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     expect(plan).toMatchObject({ plan: "premium", state: "active", renews: true, canPay: true });
     expect(moment(plan.until)).toBe(subscription.items.data[0].current_period_end * SECOND);
 
-    // Looking is reading the customer's subscriptions, in every status, 100 at a time.
-    const looks = (await stripe.callsSince(before)).filter((c) => c.method === "GET");
+    // Looking is reading the customer's subscriptions, in every status, 100
+    // at a time, with each one's latest invoice; and the page that was paid is
+    // read back, so it's noted as done with only on Stripe's word.
+    const gets = (await stripe.callsSince(before)).filter((c) => c.method === "GET");
+    const looks = gets.filter((c) => c.path === "/v1/subscriptions");
+    expect(gets.filter((c) => c.path !== "/v1/subscriptions").map((c) => c.path)).toEqual([
+      expect.stringMatching(/^\/v1\/checkout\/sessions\/cs_test_[0-9a-f]+$/),
+    ]);
     expect(looks.length).toBeGreaterThan(0);
     for (const look of looks) {
       expect(look).toMatchObject({
         path: "/v1/subscriptions",
-        query: { customer, status: "all", limit: "100" },
+        query: { customer, status: "all", limit: "100", "expand[]": "data.latest_invoice" },
         form: {},
         bearer: true,
         version: VERSION,
@@ -628,6 +634,44 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     const other = await api.call(owner, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "business" });
     expect(other.status, JSON.stringify(other.body)).toBe(200);
     expect(other.body.url).toMatch(new RegExp(`^${pagesBase}/p/session/`));
+  });
+
+  test("eight days past due, two presses of Pay at once both get the portal, never a second subscription, and paying the old one brings it back", async ({
+    request,
+  }) => {
+    const api = new Api(request);
+    const { owner, orgId, customer, subscription } = await paidFamily(api, "stripe-day-eight");
+    // The renewal failed eight days ago: past due at Stripe, and our own seven
+    // days of grace are over.
+    const now = Math.floor(Date.now() / 1000);
+    await stripe.change(subscription.id, {
+      status: "past_due",
+      current_period_start: now - 8 * 86_400,
+      current_period_end: now + 357 * 86_400,
+    });
+    const before = (await stripe.calls()).length;
+    // Two at once: the family's two parents, or two tabs (the server decides
+    // by whose plan it is, not by who asks).
+    const answers = await Promise.all(
+      [owner, owner].map((who) => api.call(who, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "families" })),
+    );
+    for (const answer of answers) {
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+      expect(answer.body.url).toMatch(new RegExp(`^${pagesBase}/p/session/`));
+    }
+    const calls = await stripe.callsSince(before);
+    expect(calls.filter((c) => c.path === "/v1/checkout/sessions" && c.method === "POST")).toEqual([]);
+    expect(await stripe.subscriptionsOf(customer)).toHaveLength(1);
+    // Asking to pay asked Stripe first: the family's plan has ended here.
+    expect(await planOf(api, owner, `?organization=${orgId}`)).toMatchObject({ plan: "families", state: "ended" });
+
+    // The old subscription is paid after all: the family is back, on the
+    // next look (asking to pay looks first, and still sends them to manage it).
+    await stripe.change(subscription.id, { status: "active", current_period_start: now, current_period_end: now + 365 * 86_400 });
+    const again = await api.call(owner, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "families" });
+    expect(again.body.url).toMatch(new RegExp(`^${pagesBase}/p/session/`));
+    expect(await planOf(api, owner, `?organization=${orgId}`)).toMatchObject({ plan: "families", state: "active" });
+    expect(await stripe.subscriptionsOf(customer)).toHaveLength(1);
   });
 
   test("a payment that fails goes into grace from the end of the last period paid, and paying again ends it", async ({
