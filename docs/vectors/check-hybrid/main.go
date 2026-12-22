@@ -783,13 +783,65 @@ func checkNativeMessaging(dir string) {
 	ss, enc := encapsDerand(me.publicKey[3:], randomness)
 	same("agent enc from its randomness", enc, unhex(part.Ciphertext))
 	same("agent shared secret from its randomness", ss, unhex(part.SharedSecret))
-	if _, err := open(v.SharedSecret, me, 5, []string{"another user"}); err == nil {
-		fail("agent session opened for another user")
+	// The reply opens for nothing else, each refused where opening refuses
+	// it: another or no user, another purpose, another recipient, the old
+	// RSA reply, a changed byte.
+	changed := func(at int, b byte) string {
+		r := append([]byte{}, raw...)
+		r[at] = b
+		return "pq1." + base64.StdEncoding.EncodeToString(r)
+	}
+	user := []string{v.Setup.UserID}
+	for _, r := range []struct {
+		name    string
+		wrap    string
+		reader  reader
+		purpose int
+		context []string
+		at      string
+	}{
+		{"another user", v.SharedSecret, me, 5, []string{"another user"}, "open"},
+		{"no user", v.SharedSecret, me, 5, []string{}, "open"},
+		{"an empty user", v.SharedSecret, me, 5, []string{""}, "open"},
+		{"the user and more", v.SharedSecret, me, 5, append(user, ""), "open"},
+		{"another purpose", v.SharedSecret, me, 1, user, "purpose"},
+		{"its purpose byte changed", changed(7, 1), me, 1, user, "open"},
+		{"another recipient", v.SharedSecret, readerFromSeed(unhex(b3.Vectors[0].Seed)), 5, user, "recipient"},
+		{"an RSA reply", base64.StdEncoding.EncodeToString(make([]byte, 256)), me, 5, user, "prefix"},
+		{"a changed tag", changed(wrapLen-1, raw[wrapLen-1]^1), me, 5, user, "open"},
+		{"a changed enc", changed(headerLen, raw[headerLen]^1), me, 5, user, "open"},
+	} {
+		_, err := open(r.wrap, r.reader, r.purpose, r.context)
+		var why refused
+		if !errors.As(err, &why) || why.at != r.at {
+			fail("the agent's reply, %s: %v, not refused at %s", r.name, err, r.at)
+		}
+		checks++
+	}
+	b64 := base64.StdEncoding.EncodeToString
+	flip := func(b []byte) []byte {
+		c := append([]byte{}, b...)
+		c[0] ^= 1
+		return c
 	}
 	for _, m := range v.Messages {
 		same("agent message", must(openType2(m.EncString, key)), []byte(m.Plaintext))
-		iv, _, _, _ := type2Parts(m.EncString)
+		iv, ct, mac, ok := type2Parts(m.EncString)
+		if !ok {
+			fail("an agent message isn't a type 2 string")
+		}
 		same("agent IV", encoded(iv), []byte(m.IV))
+		// A change to its IV, ciphertext, or MAC is refused.
+		for _, bad := range []string{
+			"2." + b64(flip(iv)) + "|" + b64(ct) + "|" + b64(mac),
+			"2." + b64(iv) + "|" + b64(flip(ct)) + "|" + b64(mac),
+			"2." + b64(iv) + "|" + b64(ct) + "|" + b64(flip(mac)),
+		} {
+			if _, err := openType2(bad, key); err == nil {
+				fail("a changed agent message opened")
+			}
+			checks++
+		}
 	}
 	var request struct{ UserID string }
 	if err := json.Unmarshal([]byte(v.Messages[0].Plaintext), &request); err != nil || request.UserID != v.Setup.UserID {
