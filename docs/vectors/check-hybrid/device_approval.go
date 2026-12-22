@@ -135,7 +135,7 @@ func requestPhrase(words []string, email string, publicKey []byte) (expanded []b
 // HPKE's key schedule (RFC 9180, 5.1), base mode, for MLKEM1024-P384,
 // HKDF-SHA384, AES-256-GCM, written with crypto/hkdf apart from crypto/hpke:
 // the AEAD key and the base nonce.
-func hpkeKeyAndNonce(sharedSecret, info []byte) (key, nonce []byte) {
+func approvalKeySchedule(sharedSecret, info []byte) (key, nonce []byte) {
 	suiteID := []byte("HPKE\x00\x51\x00\x02\x00\x02")
 	labeled := func(label string, rest []byte) []byte {
 		return slices.Concat([]byte("HPKE-v1"), suiteID, []byte(label), rest)
@@ -258,7 +258,7 @@ func checkDeviceApproval(dir string, words []string, v vectorsFile) {
 	raw := checkApproval("device approval: the approval", request, ap.Purpose, ap.Context, ap.Kem, ap.Key, unhex(ap.UserKey))
 	same("device approval: info", info(signInApproval), unhex(ap.Info))
 	same("device approval: aad", aad(raw[:headerLen], ap.Context), unhex(ap.Aad))
-	key, nonce := hpkeKeyAndNonce(unhex(ap.Kem.SharedSecret), info(signInApproval))
+	key, nonce := approvalKeySchedule(unhex(ap.Kem.SharedSecret), info(signInApproval))
 	same("device approval: HPKE's key", key, unhex(ap.Hpke.Key))
 	same("device approval: HPKE's base nonce", nonce, unhex(ap.Hpke.BaseNonce))
 	if _, err := open(ap.Key, other, signInApproval, ap.Context); err == nil {
