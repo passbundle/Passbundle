@@ -21,9 +21,21 @@ test.afterAll(() => server.end());
 
 const ask = (email: string) => server.api.call(null, "POST", "/api/accounts/delete-recover", { email });
 
-/** What the emailed link carries. */
+/** How many emails with the link went to `to`. */
+async function linksSent(to: string): Promise<number> {
+  const response = await fetch(`http://127.0.0.1:${mailHttpPort}/messages?to=${encodeURIComponent(to)}`);
+  return ((await response.json()) as { subject: string }[]).filter((m) => /Delete Your Account/i.test(m.subject)).length;
+}
+
+/**
+ * What the emailed link carries: the one this asks for. The email goes after
+ * the answer, so the answer takes as long whether or not the address has an
+ * account; an earlier link is still in the mailbox until it comes.
+ */
 async function emailedLink(who: Person) {
+  const before = await linksSent(who.email);
   expect((await ask(who.email)).status).toBe(200);
+  await expect.poll(() => linksSent(who.email), { timeout: 15_000 }).toBe(before + 1);
   const message = await waitForMessage(who.email, /Delete Your Account/i);
   const link = new URLSearchParams(/verify-recover-delete\?(\S+)/.exec(message.text)?.[1] ?? "");
   return { userId: link.get("userId"), token: link.get("token") };
