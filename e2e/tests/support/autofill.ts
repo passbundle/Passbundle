@@ -157,6 +157,8 @@ export async function addLogin(
     customFields?: Record<string, string>;
     /** Asks for the master password before it fills or shows its secrets. */
     reprompt?: boolean;
+    /** An authenticator key (base32), so the login has a one-time code. */
+    totp?: string;
   },
 ) {
   await newItem(web, "Login");
@@ -164,6 +166,9 @@ export async function addLogin(
   await dialog.getByRole("textbox", { name: /Item name/ }).fill(item.name);
   await dialog.getByRole("textbox", { name: "Username", exact: true }).fill(item.username);
   await dialog.getByRole("textbox", { name: "Password", exact: true }).fill(item.password);
+  if (item.totp) {
+    await dialog.getByRole("textbox", { name: /Authenticator key/ }).fill(item.totp);
+  }
   await dialog.getByRole("textbox", { name: "Website (URI)" }).fill(item.uri);
   for (const [label, value] of Object.entries(item.customFields ?? {})) {
     await dialog.getByRole("button", { name: "Add field" }).click();
