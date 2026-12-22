@@ -241,3 +241,6 @@ export const hostResolverRules = `--host-resolver-rules=MAP *.example.test 127.0
 // commands show vault.passbundle.com, and everything else fails to resolve.
 export const siteHost = new URL(brand.urls.webVault).host;
 export const siteHostRules = `--host-resolver-rules=MAP ${siteHost} 127.0.0.1:${port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`;
+// The same for the store listings' screenshots (store-shots/), and two made-up
+// sites' sign-in pages on the fixture server (store-sign-in.html).
+export const storeHostRules = `--host-resolver-rules=MAP ${siteHost} 127.0.0.1:${port}, MAP bank.example 127.0.0.1:${fixturePort}, MAP library.example 127.0.0.1:${fixturePort}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`;
