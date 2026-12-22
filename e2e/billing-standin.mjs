@@ -32,8 +32,10 @@
 // A test's controls (/control/...): reset, refuse every call, hold the
 // answers about one customer's standing for a while (each as it stood when
 // asked), read the customers and the calls made, set a customer's standing,
-// send a webhook, and lose the webhooks its pages send (as a provider's that
-// never arrive).
+// send a webhook, lose the webhooks its pages send (as a provider's that
+// never arrive), read each payment taken (one of the plan, the period it's
+// paid through, and whether it was refunded), and refund the latest payment,
+// canceling what it bought.
 import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -96,6 +98,8 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
   const pages = `https://127.0.0.1:${pagesPort}`;
   /** id -> { whose, plan, standing } */
   const customers = new Map();
+  /** Each payment taken on a page, and whether it was refunded since. */
+  const payments = [];
   /** Pages to pay: id -> { customer, back, expired, paid } */
   const checkouts = new Map();
   /** attempt -> the page made for it */
@@ -150,6 +154,7 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
 
   async function control(req, res, path) {
     if (path === "/control/reset" && req.method === "POST") {
+      payments.length = 0;
       customers.clear();
       invoices.clear();
       checkouts.clear();
@@ -177,6 +182,29 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       if (hold > 0) holds.set(customer, hold);
       else holds.delete(customer);
       return json(res, 200, { hold });
+    }
+    if (path === "/control/payments" && req.method === "GET") {
+      return json(res, 200, payments);
+    }
+    if (path === "/control/refund" && req.method === "POST") {
+      // Refunds a customer's latest payment and cancels what it bought at
+      // once, as an operator does by hand: what the customer is told from
+      // then on is over, and when it stopped (`at`, now if not said).
+      const { customer, at } = await readJson(req);
+      const paid = payments.filter((p) => p.customer === customer && !p.refunded).at(-1);
+      if (!customers.has(customer) || !paid) {
+        return json(res, 404, { error: "nothing to refund" });
+      }
+      paid.refunded = true;
+      customers.get(customer).standing = {
+        plan: paid.plan,
+        standing: "none",
+        renews: false,
+        billed: "prepaid",
+        subscription: paid.subscription,
+        ended: at ?? new Date().toISOString(),
+      };
+      return json(res, 200, paid);
     }
     if (path === "/control/customers" && req.method === "GET") {
       return json(res, 200, [...customers].map(([id, customer]) => ({ id, ...customer })));
@@ -320,7 +348,10 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       }
       if (action === "pay" && req.method === "POST") {
         checkouts.get(which).paid = true;
-        customers.get(customer).standing = paidStanding(plan);
+        const standing = paidStanding(plan);
+        customers.get(customer).standing = standing;
+        // What's charged: one of the plan, for the period it's paid through.
+        payments.push({ customer, page: which, plan, quantity: 1, subscription: standing.subscription, until: standing.until ?? null, refunded: false });
         return backAfter(res, customer, back);
       }
       return page(
