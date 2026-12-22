@@ -18,9 +18,13 @@ import { expect, test } from "@playwright/test";
 
 import { recoveryHelpersServerPort } from "../../paths.mjs";
 import { waitForMessage } from "../mail/mailbox";
-import { commitment, type Comparison, halves, list, numberOnScreen, openHalf, pin } from "../support/recovery-helpers";
-import { newDevice, type Person, RecoveryServer, said } from "../support/recovery-server";
-import { hybridKeyPair } from "../support/vault-crypto";
+import { signFinish } from "../support/recovery-code";
+import {
+  type Approval, approvalNumber, commitment, type Comparison, halves, handOff, list, numberOnScreen, openHalf,
+  personHash, pin, proof, recover, requestCommitment,
+} from "../support/recovery-helpers";
+import { emailedCode, newDevice, type Person, RecoveryServer, said, stage } from "../support/recovery-server";
+import { decrypt, encrypt, hybridKeyPair, masterKeys, openHybridPrivateForm } from "../support/vault-crypto";
 
 import { type Result } from "./support";
 
@@ -68,6 +72,18 @@ async function entry(who: Person, route: string): Promise<Comparison> {
 test("both confirmations and the original half open as in the vectors", () => {
   const vectors = JSON.parse(fs.readFileSync(new URL("../../../docs/vectors/recovery-helpers-v1.json", import.meta.url), "utf8"));
   const key = (hash: string) => vectors.keys.find((item: { sha256: string }) => item.sha256 === hash);
+  for (const a of vectors.approvals) {
+    const checked = { ...a, id: a.requestId, requestKey: key(a.requestKeySha256).publicKey };
+    const { hash, digits } = approvalNumber(checked);
+    expect(hash.toString("hex")).toBe(a.hash);
+    expect(digits).toBe(a.number);
+    const entry = vectors.entries.find((item: { id: string }) => item.id === a.entryId);
+    const { message } = proof(entry, Buffer.from(entry.helperHalf, "hex"));
+    expect(message(a.requestId, a.round, "approval", hash).mac).toBe(a.approvalMac);
+    expect(message(a.requestId, a.round, "open", Buffer.from(a.commitment, "base64")).mac).toBe(a.openMac);
+    expect(message(a.requestId, a.round, "wrong number", hash).mac).toBe(a.wrongNumberMac);
+    expect(message(a.requestId, a.round, "deny").mac).toBe(a.denyMac);
+  }
   for (const c of vectors.confirms) {
     const comparison = {
       ...c, id: c.entryId, personKey: key(c.personKeySha256).publicKey, comparisonKey: key(c.helperKeySha256).publicKey,
@@ -180,6 +196,191 @@ test("a helper accepts, reads six digits, pins the person and opens only the hel
     if (i === 4) refused(answer, "three devices");
     else ok(answer);
   }
+});
+
+// Each side keeps the comparison it checked, including the helper public key.
+async function confirmHelper(ana: Person, name: string, existing: Comparison[] = []) {
+  const helper = await extension(await server.person(name));
+  const pair = hybridKeyPair();
+  const publicKey = pair.publicKey.toString("base64");
+  const api = server.api;
+  ok(await api.call(helper, "PUT", helping + "/keys/" + helper.device, { publicKey, masterPasswordHash: helper.password }));
+  ok(await api.call(ana, "POST", helpers, { email: helper.email }));
+  const { id } = await entry(helper, helping);
+  const side = helping + "/" + id;
+  const own = helpers + "/" + id;
+  ok(await api.call(helper, "POST", side + "/accept"));
+  const round = 1;
+  const secret = randomBytes(32);
+  const first = { round, publicKey, commitment: commitment(id, round, pair.publicKey, secret) };
+  ok(await api.call(helper, "POST", side + "/compare", first));
+  const kept: Comparison = ok(await api.call(ana, "GET", helpers)).entries.find((c: Comparison) => c.id === id);
+  const personNonce = randomBytes(32).toString("base64");
+  ok(await api.call(ana, "POST", own + "/compare", { round, personNonce }));
+  const onPhone = await entry(helper, helping);
+  const helperNonce = secret.toString("base64");
+  ok(await api.call(helper, "POST", side + "/compare", { round, helperNonce }));
+  const reveal: Comparison = ok(await api.call(ana, "GET", helpers)).entries.find((c: Comparison) => c.id === id);
+  const checked = { ...kept, personNonce, helperNonce: reveal.helperNonce, personKey: ana.kem.publicKey.toString("base64") };
+  expect(numberOnScreen(checked)).toBe(numberOnScreen({ ...onPhone, helperNonce, comparisonKey: publicKey }));
+  const saved = pin(onPhone, pair);
+  ok(await api.call(helper, "PUT", side + "/pin", { round, pin: saved }));
+  const split = halves(ana, checked);
+  ok(await api.call(ana, "POST", own + "/confirm", {
+    round, masterPasswordHash: ana.password, ...list(ana, existing.length + 1, [...existing, checked]), ...split.send,
+  }));
+  const record = ok(await api.call(helper, "GET", helping)).entries[0];
+  expect(record.pin).toBe(saved);
+  const half = openHalf(checked, pair, record.helperHalfWrap);
+  return { helper, pair, checked, half, ...proof(checked, half) };
+}
+
+async function begin(ana: Person) {
+  const device = newDevice();
+  const id = randomUUID();
+  const pair = hybridKeyPair();
+  const secret = randomBytes(32);
+  const requestKey = pair.publicKey.toString("base64");
+  const commitment = requestCommitment(id, 1, pair.publicKey, secret);
+  const grant = (fields: Record<string, string>) => server.grant(device, {
+    grant_type: "keykeeper_recovery_helper", keykeeperRecoveryId: id, ...fields,
+  });
+  const { token } = stage(await grant({
+    username: ana.email, keykeeperRecoveryRequestKey: requestKey, keykeeperRecoveryCommitment: commitment,
+  }), "email");
+  const back = (code?: string) => grant({
+    keykeeperRecoveryToken: token, ...(code ? { keykeeperRecoveryEmailCode: code } : {}),
+  });
+  const ask = (action: string, fields: object = {}) =>
+    server.api.call(null, "POST", recovery + "/requests/" + id + "/" + action, { token, ...fields });
+  const path = helping + "/requests/" + id;
+  const send = (who: Person, action: string, data: object) =>
+    server.api.call(who, "POST", path + "/" + action, data);
+  const details = async (who: Person) => ok(await server.api.call(who, "GET", path));
+  const enter = async () => back(await emailedCode(ana.email));
+  return { id, pair, ask, back, enter, send, details, requestKey, commitment, askerNonce: secret.toString("base64") };
+}
+
+async function compare(request: Awaited<ReturnType<typeof begin>>, ben: Awaited<ReturnType<typeof confirmHelper>>) {
+  const { checked, helper, message } = ben;
+  const { id, ask, send, details, commitment, requestKey, askerNonce } = request;
+  const kept = await details(helper);
+  expect(kept).toMatchObject({ commitment, requestKey, entryId: checked.id, round: 1 });
+  const helperNonce = randomBytes(32).toString("base64");
+  const opening = { ...message(id, 1, "open", Buffer.from(kept.commitment, "base64")), helperNonce };
+  refused(await send(helper, "open", { ...opening, mac: randomBytes(32).toString("base64") }), "helper key");
+  ok(await send(helper, "open", opening));
+  const frozen = ok(await ask("status"));
+  expect(frozen).toMatchObject({ helperNonce, entryId: checked.id, helperId: helper.userId, round: 1 });
+  ok(await ask("reveal", { round: 1, askerNonce }));
+  const shown: Approval = { ...frozen, commitment, requestKey, askerNonce };
+  const heard: Approval = {
+    ...kept, personId: checked.personId, personKeySha256: personHash(checked), helperId: helper.userId,
+    helperNonce, askerNonce: (await details(helper)).askerNonce,
+  };
+  const number = approvalNumber(heard);
+  expect(number.digits).toMatch(/^\d{6}$/);
+  expect(approvalNumber(shown).digits).toBe(number.digits);
+  return { shown, heard, hash: number.hash, handle: frozen.handle };
+}
+
+test("Ben checks in and hands his half to Ana's new device, which finishes with new halves", async () => {
+  const ana = await extension(await server.person("Ana"));
+  const ben = await confirmHelper(ana, "Ben");
+  const { helper, checked, message } = ben;
+  const api = server.api;
+  const check = helping + "/check-in";
+  const [issued] = ok(await api.call(helper, "GET", check)).challenges;
+  const checkIn = () => api.call(helper, "POST", check, { entries: [{ entryId: checked.id, mac: ben.alive(issued.challenge) }] });
+  ok(await checkIn());
+  refused(await checkIn(), "check-in has ended");
+  expect((await entry(ana, helpers) as Comparison & { lastCheckIn: string }).lastCheckIn).toBeTruthy();
+
+  const request = await begin(ana);
+  const { id, enter, back, send } = request;
+  const wait = stage(await enter(), "waiting");
+  expect(RecoveryServer.hours(wait)).toBe(24);
+  expect(wait).not.toHaveProperty("helperId");
+  const prompt = await waitForMessage(helper.email, /asked for your help/);
+  expect(prompt.text).toContain("Ana asked for your help getting back into PassBundle.");
+  expect(prompt.text).toContain("call Ana back on a number you already know");
+  expect(prompt.text).toContain("hasn't passed Ana's second step");
+  const [listed] = ok(await api.call(helper, "GET", helping)).requests;
+  expect(listed).toMatchObject({ id, entryId: checked.id, round: 1 });
+  expect(listed).not.toHaveProperty("device");
+  expect(listed).not.toHaveProperty("location");
+
+  const { shown, heard, hash } = await compare(request, ben);
+  const approval = { ...message(id, 1, "approval", hash), handOff: handOff(heard, ben.half) };
+  refused(await send(helper, "approve", { ...approval, mac: randomBytes(32).toString("base64") }), "helper key");
+  ok(await send(helper, "approve", approval));
+  stage(await back(), "waiting");
+  await server.age(id, 25);
+  stage(await back(), "email");
+  const released = ok(await enter());
+  expect(released).not.toHaveProperty("Key");
+  const values = released.KeykeeperRecovery;
+  expect(values.kind).toBe("helper");
+  const userKey = recover(shown, request.pair, values);
+  decrypt(userKey, released.PrivateKey);
+  const kem = openHybridPrivateForm(userKey, released.KeykeeperKemPrivateKey);
+  expect(personHash({ ...checked, personKey: kem.publicKey.toString("base64") })).toBe(shown.personKeySha256);
+  expect(userKey).toEqual(ana.userKey);
+  expect(values.helperKey).toBe(checked.comparisonKey);
+
+  const next = masterKeys(ana.email, "a new phrase with many words");
+  const replacement = halves({ ...ana, userKey }, checked).send;
+  const signed = {
+    requestId: id, masterPasswordHash: next.passwordHash, key: encrypt(next.stretched, userKey), kdf: "0:600000::",
+    recoveryCodeProofHash: "", recoveryCodeWrap: "", ...replacement,
+  };
+  const done = ok(await api.call({ token: released.KeykeeperRecoverySession }, "POST", recovery + "/finish", {
+    masterPasswordHash: next.passwordHash, key: signed.key, kdf: { kdfType: 0, iterations: 600_000 }, clientId: "web",
+    signature: signFinish(userKey, shown.personId, values.challenge, signed), ...replacement,
+  }));
+  expect(done.access_token).toBeTruthy();
+  const current = ok(await api.call(helper, "GET", helping)).entries[0];
+  expect(openHalf(checked, ben.pair, current.helperHalfWrap)).not.toEqual(ben.half);
+  const signedIn = ok(await server.passwordGrant(newDevice(), { email: ana.email, password: next.passwordHash }));
+  expect(decrypt(next.stretched, signedIn.Key)).toEqual(userKey);
+});
+
+test("one opener at a time, a dropped helper and a wrong number that ends the request", async () => {
+  const ana = await extension(await server.person("Ana"));
+  const ben = await confirmHelper(ana, "Ben");
+  const cleo = await confirmHelper(ana, "Cleo", [ben.checked]);
+  const request = await begin(ana);
+  stage(await request.enter(), "waiting");
+  const { id, ask, send } = request;
+  const { handle } = await compare(request, ben);
+  const open = (n: number, commitment: string) => send(cleo.helper, "open", {
+    ...cleo.message(id, n, "open", Buffer.from(commitment, "base64")), helperNonce: randomBytes(32).toString("base64"),
+  });
+  refused(await open(1, request.commitment), "helpers is helping already");
+  ok(await ask("drop-helper", { handle }));
+  refused(await send(ben.helper, "deny", ben.message(id, 1, "deny")), "can't help");
+  const secret = randomBytes(32);
+  const commitment = requestCommitment(id, 2, request.pair.publicKey, secret);
+  ok(await ask("commit", { round: 2, commitment }));
+  const kept = await request.details(cleo.helper);
+  expect(kept.commitment).toBe(commitment);
+  ok(await open(2, kept.commitment));
+  const status = ok(await ask("status"));
+  const askerNonce = secret.toString("base64");
+  ok(await ask("reveal", { round: 2, askerNonce }));
+  const { hash } = approvalNumber({ ...status, askerNonce, requestKey: request.requestKey, commitment });
+  ok(await send(cleo.helper, "wrong-number", cleo.message(id, 2, "wrong number", hash)));
+  expect(ok(await ask("status")).stage).toBe("canceled");
+  refused(await send(cleo.helper, "approve", cleo.message(id, 2, "approval", hash)), "ended");
+});
+
+test("an account waiting for replacement halves is refused right after its email code", async () => {
+  const ana = await extension(await server.person("Ana"));
+  const ben = await confirmHelper(ana, "Ben");
+  await server.sql("UPDATE keykeeper_recovery_helpers SET needs_new_halves = 1, helper_half_wrap = NULL WHERE uuid = ?", ben.checked.id);
+  const request = await begin(ana);
+  refused(await request.enter(), "Your helpers can't help until PassBundle sets them up again.");
+  expect((await server.waiting(ana)).data).toEqual([]);
 });
 
 test("five named helpers, Strict, MSP staff and servers without a seal or email", async () => {
