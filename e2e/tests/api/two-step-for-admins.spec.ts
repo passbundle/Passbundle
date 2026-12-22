@@ -570,8 +570,8 @@ test("single sign-on meets the rule for its own organization's admins, never for
   expect(removed.status, JSON.stringify(removed.body)).toBe(200);
 
   // Only someone who meets the rule turns it off: once the organization's
-  // single sign-on is off, the session it started no longer meets it; with
-  // it on again, it does.
+  // single sign-on is off, the session it started is over at once, so it
+  // turns nothing off; with it on again, a sign-in with it does.
   await tenant.next(person);
   const signedIn = await ssoSignIn(request, origin, identifier);
   expectSignedIn(signedIn.token!);
@@ -580,13 +580,15 @@ test("single sign-on meets the rule for its own organization's admins, never for
   const ssoOff = await api.call(owner, "PUT", ssoPath, withMasterPassword(owner, settings(tenant, identifier, false, false)));
   expect(ssoOff.status, JSON.stringify(ssoOff.body)).toBe(200);
   const refused = await api.call(session, "PUT", orgSetting(orgId), { required: false });
-  expect(refused.status, JSON.stringify(refused.body)).toBe(400);
-  expect(refused.body.message).toMatch(/Set up two-step login for your own account before you turn this off/);
+  expect(refused.status, "the session single sign-on started ended with it").toBe(401);
   expect((await api.call(owner, "GET", orgSetting(orgId))).body.required).toBe(true);
   const ssoOn = await api.call(owner, "PUT", ssoPath, withMasterPassword(owner, settings(tenant, identifier, true, false)));
   expect(ssoOn.status, JSON.stringify(ssoOn.body)).toBe(200);
+  await tenant.next(person);
+  const again = await ssoSignIn(request, origin, identifier);
+  expectSignedIn(again.token!);
   // (The web vault asks for the master password before the change.)
-  await requireIt(api, { ...session, password: admin.password }, orgId, false);
+  await requireIt(api, { token: again.token!.body.access_token as string, password: admin.password }, orgId, false);
 });
 
 test("a session ends at once when its person no longer meets the rule, and goes on when they still do", async ({
@@ -1086,12 +1088,13 @@ test("a sign-in another device approved doesn't start setup, and a session one b
   const asking = randomUUID();
   expectSignedIn(await signInOn(api, admin, asking));
   const approval = await approvedRequest(api, request, admin, approver.body.access_token, asking);
+  // The rule ends the admin's sessions, and with them the approval they gave.
   await requireIt(api, owner, orgId, true);
   const viaApproval = await signInOn(api, admin, asking, approval);
   expect(viaApproval.status, JSON.stringify(viaApproval.body)).toBe(400);
   expect(viaApproval.body).not.toHaveProperty("KeykeeperTwoStepSetup");
   expect(viaApproval.body).not.toHaveProperty("access_token");
-  expect(viaApproval.body.message).toMatch(/requires two-step login for your role\. Sign in with your master password in the web vault/);
+  expect(viaApproval.body.message).toMatch(/Auth request not found/);
 
   // A member signs in with an approval, and that session refreshes, until
   // they're made an admin.
