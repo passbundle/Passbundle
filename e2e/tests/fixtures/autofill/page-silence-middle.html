@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Middle</title>
+  </head>
+  <body>
+    <!-- The middle frame of page-silence-frames.html: a sign-in form and a frame of its own. -->
+    <form action="/page-silence-middle.html" method="post">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username" />
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" />
+      <button type="submit">Sign in</button>
+    </form>
+    <iframe id="inner" title="Inner" src="/page-silence-inner.html" width="420" height="200"></iframe>
+  </body>
+</html>

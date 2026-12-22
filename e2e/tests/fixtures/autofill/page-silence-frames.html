@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Frames</title>
+  </head>
+  <body>
+    <!-- Frames inside frames, with sign-in forms, for the page-silence tests:
+         a frame two levels down sends the frame above it a made-up positioning
+         message, and two frames have the same address, which a frame's place
+         can't be told by. This page counts the positioning messages that reach
+         it (DESIGN.md, "What a web page learns from the extension"). -->
+    <iframe id="middle" title="Middle" src="/page-silence-middle.html" width="460" height="320"></iframe>
+    <iframe title="Sign in" src="/page-silence-login-frame.html" width="420" height="220"></iframe>
+    <iframe title="Sign in again" src="/page-silence-login-frame.html" width="420" height="220"></iframe>
+    <script>
+      let positioning = 0;
+      window.addEventListener("message", (event) => {
+        if (event.data && event.data.command === "calculateSubFramePositioning") positioning++;
+      });
+      window.silence = { positioning: () => positioning };
+    </script>
+  </body>
+</html>

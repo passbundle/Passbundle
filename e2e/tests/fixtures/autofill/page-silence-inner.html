@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Inner</title>
+  </head>
+  <body>
+    <!-- The innermost frame of page-silence-frames.html. forge() sends the frame
+         above a positioning message the extension never asked for. -->
+    <form action="/page-silence-inner.html" method="post">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" />
+    </form>
+    <script>
+      window.forge = () =>
+        window.parent.postMessage(
+          {
+            command: "calculateSubFramePositioning",
+            subFrameData: { frameId: 1, top: 0, left: 0, parentFrameIds: [0], subFrameDepth: 0 },
+          },
+          "*",
+        );
+    </script>
+  </body>
+</html>
