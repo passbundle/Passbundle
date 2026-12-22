@@ -257,6 +257,7 @@ const noPlan = (plan: "free" | null, canManage: boolean) => ({
   canManage,
   // These servers have no payment provider (tests/api/billing.spec.ts has).
   canPay: false,
+  familiesPending: false,
   ownersOnlyFrom: null,
   sharedItemsOpen: true,
 });
@@ -967,6 +968,7 @@ test.describe("where plans are enforced", () => {
       coveredBy: null,
       canManage: true,
       canPay: false,
+      familiesPending: false,
     });
     expect(moment(profile.keykeeperPlan.freeUntil)).toBe(moment(date));
     // When it stops being in effect: a trial, when its free time ends.
@@ -1207,6 +1209,7 @@ test.describe("where plans are enforced", () => {
       coveredBy: null,
       canManage: true,
       canPay: false,
+      familiesPending: false,
     });
     expect(moment(org.keykeeperPlan.until)).toBe(moment(date));
     expect(moment(org.keykeeperPlan.endsAt)).toBe(moment(date)! + GRACE);
@@ -1228,6 +1231,7 @@ test.describe("where plans are enforced", () => {
       coveredBy: null,
       canManage: false,
       canPay: false,
+      familiesPending: false,
       ownersOnlyFrom: null,
       sharedItemsOpen: true,
     };
@@ -1284,6 +1288,7 @@ test.describe("where plans are enforced", () => {
         storageGb: 0,
         canManage: who === owner,
         canPay: false,
+        familiesPending: false,
       });
     }
 
@@ -1352,6 +1357,7 @@ test.describe("where plans are enforced", () => {
         coveredBy: null,
         canManage: who === owner,
         canPay: false,
+        familiesPending: false,
       });
     }
 
@@ -1417,6 +1423,7 @@ test.describe("where plans are enforced", () => {
         coveredBy: null,
         canManage: true,
         canPay: false,
+        familiesPending: false,
         ownersOnlyFrom: null,
         sharedItemsOpen: true,
       },
@@ -1446,6 +1453,7 @@ test.describe("where plans are enforced", () => {
       coveredBy,
       canManage: false,
       canPay: false,
+      familiesPending: false,
       ownersOnlyFrom: null,
       sharedItemsOpen: true,
     };
@@ -1515,6 +1523,7 @@ test.describe("where plans are enforced", () => {
         coveredBy: null,
         canManage: who === clientOwner,
         canPay: false,
+        familiesPending: false,
       });
     }
     expect((await api.call(clientOwner, "GET", `/api/keykeeper/plan?organization=${clientId}`)).status).toBe(200);
