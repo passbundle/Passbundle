@@ -17,7 +17,8 @@ if (!file) {
 }
 const vectors = JSON.parse(readFileSync(file, "utf8"));
 
-function domain(value) {
+/** A name as typed: trimmed, lower case, without a leading "@" or trailing dots. */
+function trimmed(value) {
   let d = String(value ?? "").trim().toLowerCase();
   if (d.startsWith("@")) {
     d = d.slice(1);
@@ -26,6 +27,25 @@ function domain(value) {
     d = d.slice(0, -1);
   }
   return d;
+}
+
+/**
+ * A name as browsers read a website's host (WHATWG URL's domain to ASCII):
+ * ASCII as it is; with other letters, its `xn--` form. Null for one it refuses.
+ */
+function ascii(name) {
+  if (/^[\x00-\x7f]*$/.test(name)) {
+    return name;
+  }
+  try {
+    return new URL(`http://${name}/`).hostname;
+  } catch {
+    return null;
+  }
+}
+
+function domain(value) {
+  return ascii(trimmed(value)) ?? "";
 }
 
 function username(value) {
@@ -46,14 +66,15 @@ function emailDomain(name) {
 }
 
 /**
- * A website's host, or null for anything that isn't a website: with "://",
- * only http and https; without, the whole text is the address, unless what
- * follows its first ":" isn't a port ("mailto:"). The host is what comes
- * before the first "/", "\\", "?", or "#" (browsers read a backslash there as
- * a slash), without anything up to an "@" and without a ":port"; an IPv6
- * address keeps its brackets. No URL parser, so every app reads it the same.
+ * A website's host as the address says it, or null for anything that isn't a
+ * website: with "://", only http and https; without, the whole text is the
+ * address, as long as any ":" in its name comes after a domain and before a
+ * port, so "mailto:", "tel:", and "javascript:" aren't. The host is what comes
+ * before the first "/", "\\", "?", or "#", without anything up to an "@" and
+ * without a ":port"; an IPv6 address keeps its brackets. No URL parser for
+ * this, so every app reads it the same.
  */
-function host(uri) {
+function hostText(uri) {
   let rest = String(uri ?? "").trim();
   const marker = rest.indexOf("://");
   if (marker >= 0) {
@@ -62,21 +83,37 @@ function host(uri) {
       return null;
     }
     rest = rest.slice(marker + 3);
-  }
-  let h = rest.split(/[/\\?#]/)[0];
-  if (marker < 0 && !h.startsWith("[")) {
-    const [, ...after] = h.split(":");
-    if (!/^\d*$/.test(after.join(":"))) {
-      return null;
+  } else if (!rest.startsWith("[")) {
+    const before = rest.split(/[/\\?#]/)[0];
+    const colon = before.indexOf(":");
+    if (colon >= 0) {
+      const name = before.slice(0, colon).split("@").pop();
+      if (!name.includes(".") || !/^[0-9]*$/.test(before.slice(colon + 1))) {
+        return null;
+      }
     }
   }
+  let h = rest.split(/[/\\?#]/)[0];
   const at = h.lastIndexOf("@");
   if (at >= 0) {
     h = h.slice(at + 1);
   }
   h = h.startsWith("[") && h.includes("]") ? h.slice(0, h.indexOf("]") + 1) : h.split(":")[0];
-  h = domain(h);
+  h = trimmed(h);
   return h === "" ? null : h;
+}
+
+/** A website's host, in its `xn--` form, or null. */
+function host(uri) {
+  const h = hostText(uri);
+  const a = h == null ? null : ascii(h);
+  return a == null || a === "" ? null : a;
+}
+
+/** A website's host that has no `xn--` form: its login goes to the review. */
+function unresolvable(uri) {
+  const h = hostText(uri);
+  return h != null && ascii(h) == null;
 }
 
 function matchesSite(h, d) {
@@ -106,6 +143,9 @@ function classify(c) {
 
   const work = [];
   const own = [];
+  if ((c.login.uris ?? []).some(unresolvable)) {
+    return "unsure";
+  }
   const hosts = (c.login.uris ?? []).map(host).filter((h) => h != null);
 
   // Strong: the organization says the site is its own, or already keeps a
