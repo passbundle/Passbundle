@@ -123,6 +123,10 @@ On its first start the server makes `server_secret.key`, 32 random bytes as one 
 
 **Upgrading from a release before it** (December 15, 2026), the same happens once, because those keys came from the RSA key: everyone signs in again; each organization's admins enter their event destinations' secrets again (a destination whose secrets can't be read turns itself off, and its owners and admins get an email) and their single sign-on client secret (sign-ins with it are refused until then); and admins make install commands again (one made before still joins people, but its command can't be shown). There are no users to move: nothing is converted.
 
+### Master password hints
+
+PassBundle keeps no master password hint (DESIGN.md, "No master password hint (D64)"). `PASSWORD_HINTS_ALLOWED` and `SHOW_PASSWORD_HINT` are ignored, whatever the environment or the admin page's saved settings say, and the admin page shows them read-only. **Upgrading from a release before it** (December 21, 2026) clears any hint the database kept, once, as the server starts; nothing else changes.
+
 ## The admin page
 
 `ADMIN_TOKEN` turns on the server's admin page at `/admin`, which can delete accounts and organizations and change settings. Someone who gets the token can do all of that, so leave it unset in production: set it, use the page, and unset it again (restart the container both times). Use an Argon2 hash (`passbundle-server hash`), never the token itself.

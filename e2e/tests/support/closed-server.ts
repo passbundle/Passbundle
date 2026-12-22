@@ -24,6 +24,8 @@ export type Settings = {
   mail: boolean;
   /** Whether the sign-up form's first step sends its link by email. */
   verify?: boolean;
+  /** Master password hints turned on in its environment, which the server ignores. */
+  hints?: boolean;
 };
 
 export class ClosedServer {
@@ -42,6 +44,7 @@ export class ClosedServer {
         KK_DATA_DIR: this.dataDir,
         ...(settings.mail ? { KK_MAIL: "1" } : {}),
         ...(settings.verify ? { KK_SIGNUPS_VERIFY: "1" } : {}),
+        ...(settings.hints ? { KK_HINTS_ALLOWED: "1" } : {}),
         KK_SIGNUPS: signUps === "open" ? "open" : "closed",
         KK_SIGNUPS_DOMAINS: typeof signUps === "string" ? "" : signUps.domains.join(","),
       },

@@ -11,8 +11,8 @@ import { type APIRequestContext, expect, test } from "@playwright/test";
 import { Api, encString, publicKey, standInKemKeys } from "./support";
 
 const HINT = "the blue door";
-const REFUSED = "Password hints have been disabled by the administrator. Remove the hint and try again.";
-const NONE = "This server is not configured to provide password hints.";
+const REFUSED = "PassBundle doesn't keep a master password hint. Remove it and try again.";
+const NONE = "This server doesn't keep master password hints.";
 
 const b64 = (text: string) => Buffer.from(text).toString("base64");
 
@@ -88,6 +88,29 @@ test("the master password is changed without a hint, and one sent with it is ref
   await api.logIn(ana.email, ana.password);
 
   const changed = await change({ masterPasswordHint: "" });
+  expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+  await api.logIn(ana.email, next);
+});
+
+test("the change as the web vault sends it now is refused with a hint too, and goes through without one", async ({
+  request,
+}) => {
+  const api = new Api(request);
+  const ana = await api.account("ana");
+  const next = b64(`next-hash-${ana.email}`);
+  const pbkdf2 = { kdfType: 0, iterations: 600000, memory: null, parallelism: null };
+  const change = (hint: Record<string, unknown>) =>
+    api.call(ana, "POST", "/api/accounts/password", {
+      masterPasswordHash: ana.password,
+      authenticationData: { salt: ana.email, kdf: pbkdf2, masterPasswordAuthenticationHash: next },
+      unlockData: { salt: ana.email, kdf: pbkdf2, masterKeyWrappedUserKey: encString(`next-user-key-${ana.email}`) },
+      ...hint,
+    });
+  const refused = await change({ masterPasswordHint: HINT });
+  expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+  expect(refused.body.message).toBe(REFUSED);
+  await api.logIn(ana.email, ana.password);
+  const changed = await change({ masterPasswordHint: null });
   expect(changed.status, JSON.stringify(changed.body)).toBe(200);
   await api.logIn(ana.email, next);
 });
