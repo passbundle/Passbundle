@@ -62,6 +62,7 @@ const standinBase = `http://127.0.0.1:${billingStandinPort}`;
 /** Where the stand-in's pages are, over HTTPS, as a provider's are. */
 const pagesBase = `https://127.0.0.1:${billingStandinPagesPort}`;
 const UNREACHABLE = "The payment provider can't be reached right now. Try again in a few minutes.";
+const PAGE_REFUSED = "The payment provider couldn't open a page to pay right now. Try again later.";
 const NOTHING_TO_MANAGE = "Nothing has been paid for this plan yet, so there's nothing to manage.";
 
 /** A moment this far from now, to the second. */
@@ -135,6 +136,36 @@ class Standin {
   /** Whether the stand-in's pages lose the webhooks they send. */
   async quiet(quiet: boolean) {
     await this.control("POST", "quiet", { quiet });
+  }
+
+  /** The payments the stand-in's pages took for a customer. */
+  async payments(customer: string): Promise<{ plan: string; subscription: string; refunded: boolean }[]> {
+    return (await this.control("GET", "payments")).filter((p: { customer: string }) => p.customer === customer);
+  }
+
+  /** The pages the stand-in made, for whoever a customer is (`organization:<id>`). */
+  async pagesFor(whose: string): Promise<{ id: string; customer: string; paid: boolean; expired: boolean }[]> {
+    const customers = (await this.customers()).filter((c) => c.whose === whose).map((c) => c.id);
+    return (await this.control("GET", "checkouts")).filter((page: { customer: string }) => customers.includes(page.customer));
+  }
+
+  /** Turns down the next `times` pages asked for, making nothing. */
+  async refusePages(times: number) {
+    await this.control("POST", "refuse-pages", { times });
+  }
+
+  /** Makes the next `times` pages asked for, and loses their answers on the way back. */
+  async losePages(times: number) {
+    await this.control("POST", "lose-pages", { times });
+  }
+
+  /** Expires a page at the provider, as its own date does. */
+  async expire(session: string) {
+    const answer = await this.http.post(`${standinBase}/expire`, {
+      headers: { Authorization: `Bearer ${API_KEY}` },
+      data: { session },
+    });
+    expect(answer.status(), "the stand-in expired the page").toBe(200);
   }
 
   /** Has the stand-in send a webhook about a customer, signed with the run's secret. */
@@ -873,6 +904,271 @@ test.describe("where plans are enforced and the stand-in is the payment provider
     } finally {
       await browser.dispose();
     }
+  });
+
+  test("a payment made while another owner asks for a page: the other gets the page to manage it, and nothing is paid twice", async ({
+    playwright,
+    request,
+  }) => {
+    test.setTimeout(60_000);
+    const api = new Api(request);
+    const browser = await playwright.request.newContext({ ignoreHTTPSErrors: true });
+    try {
+      const owner = await api.account("billing-race-owner");
+      const second = await api.account("billing-race-second");
+      const orgId = await api.organization(owner, "Billing Race");
+      await api.addMember(owner, orgId, second, "owner");
+      const pay = (who: Account) => api.call(who, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "families" });
+      const first = await pay(owner);
+      expect(first.body.url).toMatch(new RegExp(`^${pagesBase}/checkout/`));
+      const customer = await standin.customerOf(`organization:${orgId}`);
+      const before = await standin.allCalls();
+      // The second owner's request reads the provider first, and its answer
+      // (nothing paid) is held; the first owner pays meanwhile.
+      await standin.hold(customer, 3000);
+      let asked: Result;
+      try {
+        const looks = await standin.looksAt(customer);
+        const asking = pay(second);
+        await expect.poll(() => standin.looksAt(customer)).toBeGreaterThan(looks);
+        expect(await pressPay(browser, first.body.url)).toBe(true);
+        asked = await asking;
+      } finally {
+        await standin.hold(customer, 0);
+      }
+      expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+      expect(asked.body.url).toBe(`${pagesBase}/portal/${customer}?back=${encodeURIComponent(`https://127.0.0.1:${billingServerPort}/#/organizations/${orgId}/plan`)}`);
+      // No second page was asked for, one payment was taken, and it's Families.
+      expect(await standin.payCalls(before)).toBe(0);
+      expect(await standin.pagesFor(`organization:${orgId}`)).toHaveLength(1);
+      expect(await standin.payments(customer)).toHaveLength(1);
+      await expect.poll(async () => (await planOf(api, owner, `?organization=${orgId}`)).state).toBe("active");
+      expect((await planOf(api, owner, `?organization=${orgId}`)).plan).toBe("families");
+    } finally {
+      await browser.dispose();
+    }
+  });
+
+  test("a page paid and refunded before the server ever heard: asking again gets a new page that works", async ({ playwright, request }) => {
+    test.setTimeout(60_000);
+    const api = new Api(request);
+    const browser = await playwright.request.newContext({ ignoreHTTPSErrors: true });
+    try {
+      const owner = await api.account("billing-refunded-first");
+      const orgId = await api.organization(owner, "Billing Refunded First");
+      const pay = () => api.call(owner, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "families" });
+      const first = await pay();
+      expect(first.status, JSON.stringify(first.body)).toBe(200);
+      await standin.quiet(true);
+      try {
+        expect(await pressPay(browser, first.body.url)).toBe(true);
+      } finally {
+        await standin.quiet(false);
+      }
+      const customer = await standin.customerOf(`organization:${orgId}`);
+      const refunded = await standinHttp.post(`${standinBase}/control/refund`, { data: { customer } });
+      expect(refunded.status()).toBe(200);
+      const again = await pay();
+      expect(again.status, JSON.stringify(again.body)).toBe(200);
+      expect(again.body.url).toMatch(new RegExp(`^${pagesBase}/checkout/`));
+      expect(again.body.url).not.toBe(first.body.url);
+      expect(await pressPay(browser, again.body.url)).toBe(true);
+      await expect.poll(async () => (await planOf(api, owner, `?organization=${orgId}`)).state).toBe("active");
+      expect(await standin.payments(customer)).toHaveLength(2);
+    } finally {
+      await browser.dispose();
+    }
+  });
+
+  test("the billing job asks while a first payment lands, and while the provider is down for days: paid for once, held to six until it shows, then Families", async ({
+    playwright,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const api = new Api(request);
+    const browser = await playwright.request.newContext({ ignoreHTTPSErrors: true });
+    const db = await database(server!);
+    try {
+      for (const outage of [false, true]) {
+        const label = outage ? "down" : "slow";
+        const owner = await api.account(`billing-job-race-${label}`);
+        const orgId = await api.organization(owner, `Billing Job Race ${label}`);
+        const made = await api.call(owner, "POST", `/api/keykeeper/organizations/${orgId}/provisioning/token`, {
+          masterPasswordHash: owner.password,
+        });
+        expect(made.status, JSON.stringify(made.body)).toBe(200);
+        const provision = (name: string) =>
+          scim(request, made.body.newToken, "POST", `/scim/v2/${orgId}/Users`, scimUser(`billing-job-${label}-${name}-${randomUUID().slice(0, 8)}@api.example.test`));
+        for (let n = 0; n < 5; n++) expect((await provision(`${n}`)).status).toBe(201);
+        const plan = async () => planOf(api, owner, `?organization=${orgId}`);
+        const page = await api.call(owner, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "families" });
+        expect(page.status, JSON.stringify(page.body)).toBe(200);
+        const customer = await standin.customerOf(`organization:${orgId}`);
+        const before = await standin.allCalls();
+        const seventhRefused = async () => {
+          const seventh = await provision("seventh");
+          expect(seventh.status, JSON.stringify(seventh.body)).toBe(400);
+        };
+        await standin.quiet(true);
+        try {
+          if (!outage) {
+            // The job's read is held with nothing paid in it, and the payment
+            // lands meanwhile, its webhook lost.
+            await standin.hold(customer, 3000);
+            const looks = await standin.looksAt(customer);
+            db.write(
+              `UPDATE billing_checkouts SET created_at = strftime('%Y-%m-%d %H:%M:%f', created_at, '-11 minutes') WHERE customer = ?`,
+              customer,
+            );
+            await expect.poll(() => standin.looksAt(customer), { timeout: 20_000 }).toBeGreaterThan(looks);
+            expect(await pressPay(browser, page.body.url)).toBe(true);
+            await seventhRefused();
+          } else {
+            // Paid while the provider can't be asked, and still so three days
+            // and more after: the page, its hold, and the trial stay.
+            await standin.refuse(true);
+            expect(await pressPay(browser, page.body.url)).toBe(true);
+            const aged = db.write(
+              `UPDATE billing_checkouts SET created_at = strftime('%Y-%m-%d %H:%M:%f', created_at, '-4 days'), expires_at = strftime('%Y-%m-%d %H:%M:%f', expires_at, '-4 days') WHERE customer = ?`,
+              customer,
+            );
+            expect(aged).toBe(1);
+            expect(
+              db.write(`UPDATE families_reservations SET reserved_at = strftime('%Y-%m-%d %H:%M:%f', reserved_at, '-4 days') WHERE org_uuid = ?`, orgId),
+            ).toBe(1);
+            await wait(3000);
+            expect(await plan()).toMatchObject({ plan: "business", familiesPending: true });
+            await seventhRefused();
+            expect(db.count("SELECT COUNT(*) FROM billing_checkouts WHERE customer = ?", customer)).toBe(1);
+            expect(db.count("SELECT COUNT(*) FROM families_reservations WHERE org_uuid = ?", orgId)).toBe(1);
+            // The provider answers again, and the job asks within the hour.
+            await standin.refuse(false);
+            db.write(`UPDATE billing_checkouts SET looked_at = NULL WHERE customer = ?`, customer);
+          }
+          await expect.poll(async () => (await plan()).plan, { timeout: 30_000 }).toBe("families");
+        } finally {
+          await standin.hold(customer, 0);
+          await standin.refuse(false);
+          await standin.quiet(false);
+        }
+        expect(await plan()).toMatchObject({ plan: "families", state: "active", familiesPending: false });
+        expect(await standin.payCalls(before)).toBe(0);
+        expect(await standin.payments(customer)).toHaveLength(1);
+        expect(db.count("SELECT COUNT(*) FROM billing_checkouts WHERE customer = ?", customer)).toBe(0);
+        expect(db.count("SELECT COUNT(*) FROM families_reservations WHERE org_uuid = ?", orgId)).toBe(0);
+        await seventhRefused();
+      }
+    } finally {
+      await browser.dispose();
+    }
+  });
+
+  test("a page for Families turned down, lost, or replaced by Business holds no places once nothing can be paid on it", async ({
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const api = new Api(request);
+    const db = await database(server!);
+    /** A Business trial of six, five from the directory. */
+    const six = async (label: string) => {
+      const owner = await api.account(`billing-hold-${label}`);
+      const orgId = await api.organization(owner, `Billing Hold ${label}`);
+      const made = await api.call(owner, "POST", `/api/keykeeper/organizations/${orgId}/provisioning/token`, {
+        masterPasswordHash: owner.password,
+      });
+      expect(made.status, JSON.stringify(made.body)).toBe(200);
+      const provision = (name: string) =>
+        scim(request, made.body.newToken, "POST", `/scim/v2/${orgId}/Users`, scimUser(`billing-hold-${label}-${name}-${randomUUID().slice(0, 8)}@api.example.test`));
+      for (let n = 0; n < 5; n++) expect((await provision(`${n}`)).status).toBe(201);
+      const pay = (plan: string) => api.call(owner, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan });
+      const plan = async () => planOf(api, owner, `?organization=${orgId}`);
+      /** A seventh from the directory: let in (Business), or refused while Families is being paid for. */
+      const seventh = async (admitted: boolean) => {
+        const added = await provision(`seventh-${randomUUID().slice(0, 4)}`);
+        if (admitted) {
+          expect(added.status, JSON.stringify(added.body)).toBe(201);
+          const removed = await scim(request, made.body.newToken, "DELETE", `/scim/v2/${orgId}/Users/${added.body.id}`);
+          expect(removed.status, JSON.stringify(removed.body)).toBe(204);
+        } else {
+          expect(added.status, JSON.stringify(added.body)).toBe(400);
+          expect(added.body.detail).toBe(familiesPending(6));
+        }
+      };
+      return { owner, orgId, pay, plan, seventh };
+    };
+    const ageHolds = (orgId: string) =>
+      db.write(`UPDATE families_reservations SET reserved_at = strftime('%Y-%m-%d %H:%M:%f', reserved_at, '-4 days') WHERE org_uuid = ?`, orgId);
+
+    // Turned down by the provider, which made nothing: nothing is held, it
+    // stays a Business trial with its features, and a seventh gets in.
+    const refused = await six("refused");
+    await standin.refusePages(1);
+    expect(await refused.pay("families")).toEqual({ status: 400, body: expect.objectContaining({ message: PAGE_REFUSED }) });
+    expect(await refused.plan()).toMatchObject({ plan: "business", state: "trial", familiesPending: false });
+    await refused.seventh(true);
+    // Asked again, a page.
+    expect((await refused.pay("families")).body.url).toMatch(new RegExp(`^${pagesBase}/checkout/`));
+
+    // Its answer lost on the way back: the page may be out there, so six
+    // are held, and asking again gets that same page. Once the provider says
+    // it expired unpaid, the hold ends at once.
+    const lost = await six("lost");
+    await standin.losePages(1);
+    expect(await lost.pay("families")).toEqual({ status: 400, body: expect.objectContaining({ message: UNREACHABLE }) });
+    expect((await lost.plan()).familiesPending).toBe(true);
+    await lost.seventh(false);
+    const again = await lost.pay("families");
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    const pages = await standin.pagesFor(`organization:${lost.orgId}`);
+    expect(pages).toHaveLength(1);
+    expect(again.body.url).toBe(`${pagesBase}/checkout/${pages[0].id}`);
+    ageHolds(lost.orgId);
+    await standin.expire(pages[0].id);
+    const lostCustomer = await standin.customerOf(`organization:${lost.orgId}`);
+    db.write(
+      `UPDATE billing_checkouts SET created_at = strftime('%Y-%m-%d %H:%M:%f', created_at, '-11 minutes') WHERE customer = ?`,
+      lostCustomer,
+    );
+    await expect.poll(async () => (await lost.plan()).familiesPending, { timeout: 20_000 }).toBe(false);
+    await lost.seventh(true);
+    expect(await lost.plan()).toMatchObject({ plan: "business", state: "trial" });
+
+    // Lost, and never asked for again: nobody has that page, so once its key
+    // is no longer honored (a day on), the hold ends.
+    const forgotten = await six("forgotten");
+    await standin.losePages(1);
+    expect((await forgotten.pay("families")).status).toBe(400);
+    await forgotten.seventh(false);
+    db.write(
+      `UPDATE billing_first_pages SET created_at = strftime('%Y-%m-%d %H:%M:%f', created_at, '-1 day') WHERE whose = ?`,
+      `organization:${forgotten.orgId}`,
+    );
+    await expect.poll(async () => (await forgotten.plan()).familiesPending, { timeout: 20_000 }).toBe(false);
+    await forgotten.seventh(true);
+
+    // A page for Families past its date here, replaced by one for Business:
+    // the old one is closed at the provider, and its hold ends with it, now
+    // and three days on.
+    const replaced = await six("replaced");
+    const families = await replaced.pay("families");
+    expect(families.status, JSON.stringify(families.body)).toBe(200);
+    const replacedCustomer = await standin.customerOf(`organization:${replaced.orgId}`);
+    db.write(
+      `UPDATE billing_checkouts SET expires_at = strftime('%Y-%m-%d %H:%M:%f', expires_at, '-2 days') WHERE customer = ?`,
+      replacedCustomer,
+    );
+    await replaced.seventh(false);
+    const business = await replaced.pay("business");
+    expect(business.status, JSON.stringify(business.body)).toBe(200);
+    expect(business.body.url).not.toBe(families.body.url);
+    const byPage = await standin.pagesFor(`organization:${replaced.orgId}`);
+    expect(byPage.find((p) => families.body.url.endsWith(p.id))?.expired).toBe(true);
+    expect((await replaced.plan()).familiesPending).toBe(false);
+    await replaced.seventh(true);
+    ageHolds(replaced.orgId);
+    await wait(2500);
+    expect(await replaced.plan()).toMatchObject({ plan: "business", state: "trial", familiesPending: false });
+    await replaced.seventh(true);
   });
 
   test("the provider's pages: paying and canceling there come back to the Plan page, and the plan follows", async ({

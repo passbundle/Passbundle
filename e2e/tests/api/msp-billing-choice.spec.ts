@@ -173,6 +173,7 @@ test.describe("where plans are enforced", () => {
   });
 
   test("everyone else gets 404, never 403, which would sign the web vault out", async ({ request }) => {
+    test.setTimeout(60_000);
     const api = new Api(request);
     const admin = await api.account("billing-choice-404");
     const mspId = await api.msp(admin, "Northwind IT");

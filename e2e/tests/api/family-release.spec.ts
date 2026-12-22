@@ -1,8 +1,9 @@
 // A family's year, end to end (DESIGN.md, "Plans and billing"): three people
 // in a family made with New organization, two parents (both owners) and a
 // child, through its trial, paying for Families with both parents pressing Pay
-// at once, a renewal whose payment fails, its grace, its end, paying again, a
-// refund, and deleting the family with a page to pay still open. At each step:
+// at once, a renewal whose payment fails, its grace, its end, paying again
+// with one parent paying while the other asks for a page, a refund, and
+// deleting the family with a page to pay still open. At each step:
 // who can open the family's shared login, what the provider was asked to
 // charge, and which emails went to whom.
 //
@@ -431,13 +432,28 @@ test("a family with two parents and a child: its trial, both parents paying at o
   ];
   expect(await emails()).toEqual(endedEmails);
 
-  // Paying again, both parents loading the new page and submitting it at
-  // once: one more payment, and everyone is back.
-  const repaid = await Promise.all(parents.map((parent) => api.call(parent, ...PAY(orgId))));
-  expect(repaid[1].body.url).toBe(repaid[0].body.url);
-  expect(repaid[0].body.url).toMatch(/\/checkout\//);
-  const forms2 = [await loadForm(anaPages, repaid[0].body.url), await loadForm(benPages, repaid[1].body.url)];
-  expect((await Promise.all(forms2.map((submit) => submit()))).sort()).toEqual([200, 303]);
+  // Paying again, one parent paying while the other asks for a page: Ben's
+  // request reads the provider first, and that answer (nothing paid) is held
+  // while Ana submits the page she loaded. Ben gets the page to manage what
+  // Ana paid for, never a second page: one more payment, and everyone is back.
+  const repaid = await api.call(ana, ...PAY(orgId));
+  expect(repaid.body.url).toMatch(/\/checkout\//);
+  const submitAna = await loadForm(anaPages, repaid.body.url);
+  const askedAgain = (await charged(null)).asked;
+  const benLooks = await standinLooks(customer);
+  await standinControl("POST", "hold", { customer, ms: 3000 });
+  let benGot: { status: number; body: any };
+  try {
+    const benAsks = api.call(ben, ...PAY(orgId));
+    await expect.poll(() => standinLooks(customer)).toBeGreaterThan(benLooks);
+    expect(await submitAna()).toBe(303);
+    benGot = await benAsks;
+  } finally {
+    await standinControl("POST", "hold", { customer, ms: 0 });
+  }
+  expect(benGot.status, JSON.stringify(benGot.body)).toBe(200);
+  expect(benGot.body.url).toMatch(/\/portal\//);
+  expect((await charged(null)).asked).toBe(askedAgain);
   await expect.poll(async () => (await plan()).state).toBe("active");
   expect(await paymentsOf(customer)).toHaveLength(2);
   expect(await whoOpens(api, request, everyone, family)).toEqual(all);

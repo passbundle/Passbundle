@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import {
+  mailHttpPort,
   port as mainPort,
   stripeNoProviderServerPort,
   stripeOffServerPort,
@@ -141,6 +142,16 @@ class Stripe {
   /** A customer and a subscription, made as if in Stripe's dashboard, with no webhook sent. */
   async make(options: object): Promise<{ customer: { id: string }; subscription: Subscription | null }> {
     return this.control("POST", "make", options);
+  }
+
+  /** A card put on file `ago` seconds back by a setup Checkout Session that completed. */
+  async setupCard(customer: string, ago: number): Promise<string> {
+    return (await this.control("POST", "setup", { customer, ago })).payment_method;
+  }
+
+  /** The card taken off its customer, as in the customer portal. */
+  async detach(paymentMethod: string) {
+    await this.control("POST", "detach", { payment_method: paymentMethod });
   }
 
   /** Has the stand-in send a webhook, as Stripe would, to the server that pays for that customer. */
@@ -726,6 +737,69 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     // Over, they can pay again: a new checkout.
     const again = await api.call(person, "POST", "/api/keykeeper/plan/pay", { plan: "premium" });
     expect(again.body.url).toMatch(new RegExp(`^${pagesBase}/c/pay/`));
+  });
+
+  test("a former Business customer whose card was removed pays for Families, is refunded on day 3, and it ends on day 3, read on day 10 and after, with or without a newer attempt", async ({
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const api = new Api(request);
+    const start = secondsFromNow(-10 * DAY);
+    const end = start + 365 * 86_400;
+    const day = (n: number) => (start + n * 86_400) * SECOND;
+    const failureMail = async (address: string) => {
+      const messages: { subject: string }[] = await (
+        await fetch(`http://127.0.0.1:${mailHttpPort}/messages?to=${encodeURIComponent(address)}`)
+      ).json();
+      return messages.filter((m) => /didn't go through|unless it's paid|has ended/.test(m.subject)).length;
+    };
+    for (const [label, removed, attempt] of [
+      ["removed", true, false],
+      ["removed, then an attempt", true, true],
+      ["live card", false, false],
+    ] as const) {
+      const owner = await api.account(`stripe-former-business-${label.replaceAll(/[^a-z]+/g, "-")}`);
+      const orgId = await api.organization(owner, `Stripe Former Business ${label}`);
+      const plan = async () => planOf(api, owner, `?organization=${orgId}`);
+      // The server makes its customer when the owner first asks for a page.
+      const page = await api.call(owner, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "families" });
+      expect(page.status, JSON.stringify(page.body)).toBe(200);
+      const customer = await stripe.customerOf(`organization_${orgId}`);
+      // A card put on file for Business twenty days ago, and removed since.
+      const card = await stripe.setupCard(customer, 20 * 86_400);
+      if (removed) await stripe.detach(card);
+      // A year of Families paid ten days ago.
+      const { subscription } = await stripe.make({
+        customer,
+        subscription: { price: FAMILIES, start, end, metadata: { plan: "families", whose: `organization_${orgId}` } },
+      });
+      expect((await stripe.send({ type: "customer.subscription.created", subscription: subscription!.id })).status).toBe(200);
+      await expect.poll(async () => (await plan()).state).toBe("active");
+      expect((await plan()).plan).toBe("families");
+      expect(moment((await plan()).until)).toBe(day(365));
+      // Refunded and canceled on day 3, which the server first hears now, on day 10.
+      await stripe.change(subscription!.id, { status: "canceled", canceled_at: start + 3 * 86_400, ended_at: start + 3 * 86_400 });
+      if (attempt) {
+        const tried = await stripe.make({
+          customer,
+          subscription: { price: FAMILIES, status: "incomplete", start: start + 5 * 86_400, metadata: { plan: "families" } },
+        });
+        await stripe.change(tried.subscription!.id, { status: "incomplete_expired", ended_at: start + 6 * 86_400 });
+      }
+      for (let read = 0; read < 2; read++) {
+        expect((await stripe.send({ type: "customer.subscription.deleted", subscription: subscription!.id })).status).toBe(200);
+        if (removed) {
+          await expect.poll(async () => (await plan()).state).toBe("ended");
+          const ended = await plan();
+          expect(ended.plan).toBe("families");
+          expect([moment(ended.endsAt), moment(ended.ownersOnlyFrom)]).toEqual([day(3), day(33)]);
+        } else {
+          // The card on file is Business billed by the day.
+          await expect.poll(async () => (await plan()).plan).toBe("business");
+        }
+      }
+      expect(await failureMail(owner.email)).toBe(0);
+    }
   });
 
   test("each of a subscription's statuses, read by the design's table, and one the server doesn't know leaves the plan as it was", async ({

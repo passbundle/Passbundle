@@ -50,8 +50,8 @@
 // of call before or after it's done, forget the idempotency keys (as a day
 // passing does), read the calls made, the customers, the subscriptions, the
 // invoice items, and the invoices, change a subscription, make a customer and
-// a subscription directly, collect an invoice, take a card off a customer, and
-// send a webhook.
+// a subscription directly, put a card on file as a setup Checkout Session
+// did, collect an invoice, take a card off a customer, and send a webhook.
 import { execFileSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -371,6 +371,61 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
         return json(res, 404, { error: "no such invoice" });
       }
       return json(res, 200, await collect(invoice, !!fail));
+    }
+    if (path === "/control/setup" && req.method === "POST") {
+      // A card put on file through a setup Checkout Session that completed
+      // `ago` seconds back, as Checkout's setup mode does, with no webhook
+      // sent and the card not made the customer's default.
+      const { customer: customerId, ago } = await read();
+      if (!customers.has(customerId)) {
+        return json(res, 404, { error: "no such customer" });
+      }
+      const created = now() - (Number(ago) || 0);
+      const card = {
+        id: id("pm"),
+        object: "payment_method",
+        card: { brand: "visa", exp_month: 12, exp_year: 2030, last4: "4242" },
+        created,
+        customer: customerId,
+        livemode: false,
+        metadata: {},
+        type: "card",
+      };
+      paymentMethods.set(card.id, card);
+      const intent = {
+        id: id("seti"),
+        object: "setup_intent",
+        created,
+        customer: customerId,
+        livemode: false,
+        metadata: {},
+        payment_method: card.id,
+        status: "succeeded",
+        usage: "off_session",
+      };
+      setupIntents.set(intent.id, intent);
+      const sessionId = `cs_test_${randomBytes(24).toString("hex")}`;
+      sessions.set(sessionId, {
+        id: sessionId,
+        object: "checkout.session",
+        cancel_url: null,
+        client_reference_id: null,
+        created,
+        currency: "usd",
+        customer: customerId,
+        expires_at: created + DAY,
+        livemode: false,
+        metadata: {},
+        mode: "setup",
+        payment_status: "no_payment_required",
+        setup_intent: intent.id,
+        status: "complete",
+        subscription: null,
+        success_url: "https://127.0.0.1/",
+        ui_mode: "hosted_page",
+        url: null,
+      });
+      return json(res, 200, { session: sessionId, payment_method: card.id });
     }
     if (path === "/control/detach" && req.method === "POST") {
       // The card taken off its customer, as in the customer portal.

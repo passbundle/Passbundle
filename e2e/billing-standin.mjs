@@ -10,9 +10,11 @@
 // The server's calls, each with `Authorization: Bearer <KK_BILLING_API_KEY>`:
 //   POST /pay {whose, plan, customer, back, attempt} -> {url, customer, session,
 //        expiresAt}, a page to pay; the same page again for the same attempt
-//   POST /expire {session}                   -> {}, the page takes no payment after
-//   POST /page {session}                     -> {state}: open, complete (paid once,
-//        and never again), or expired (asked to, or past its date)
+//   POST /expire {session}                   -> {}, the page takes no payment after;
+//        a 400 for one that was paid, as Stripe answers
+//   POST /page {session}                     -> {state, subscription}: open, complete
+//        (paid once, and never again, with what it bought), or expired (asked
+//        to, or past its date)
 //   POST /manage {customer, back}            -> {url}, a page to manage
 //   POST /invoices {customer, month, lines, key} -> {id}, once for each key
 //   GET  /customers/<id>                     -> the customer's standing, or
@@ -34,8 +36,10 @@
 // asked), read the customers and the calls made, set a customer's standing,
 // send a webhook, lose the webhooks its pages send (as a provider's that
 // never arrive), read each payment taken (one of the plan, the period it's
-// paid through, and whether it was refunded), and refund the latest payment,
-// canceling what it bought.
+// paid through, and whether it was refunded), refund the latest payment,
+// canceling what it bought, turn down the next pages asked for (a 400, as
+// a provider that made nothing answers), and lose the answers to the next
+// pages asked for (made, and a 503 sent instead).
 import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -111,6 +115,9 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
   /** Every call the server made: { method, path, customer }. */
   const calls = [];
   let refuse = false;
+  /** How many of the next pages asked for are turned down, and how many made with their answers lost. */
+  let refusePages = 0;
+  let losePages = 0;
   /** customer -> how long an answer about their standing waits, in milliseconds */
   const holds = new Map();
   let next = 0;
@@ -162,6 +169,8 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       quiet = false;
       calls.length = 0;
       refuse = false;
+      refusePages = 0;
+      losePages = 0;
       holds.clear();
       return json(res, 200, {});
     }
@@ -175,6 +184,14 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
     if (path === "/control/refuse" && req.method === "POST") {
       refuse = !!(await readJson(req)).refuse;
       return json(res, 200, { refuse });
+    }
+    if (path === "/control/refuse-pages" && req.method === "POST") {
+      refusePages = Math.max(0, Number((await readJson(req)).times) || 0);
+      return json(res, 200, { refusePages });
+    }
+    if (path === "/control/lose-pages" && req.method === "POST") {
+      losePages = Math.max(0, Number((await readJson(req)).times) || 0);
+      return json(res, 200, { losePages });
     }
     if (path === "/control/hold" && req.method === "POST") {
       const { customer, ms } = await readJson(req);
@@ -238,6 +255,10 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       return json(res, 503, { error: "refusing every call" });
     }
     if (path === "/pay" && req.method === "POST") {
+      if (refusePages > 0) {
+        refusePages -= 1;
+        return json(res, 400, { error: "this page can't be made" });
+      }
       if (body.attempt && attempts.has(body.attempt)) {
         return json(res, 200, attempts.get(body.attempt));
       }
@@ -259,6 +280,10 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
         expiresAt: new Date(expiresAt).toISOString(),
       };
       if (body.attempt) attempts.set(body.attempt, page);
+      if (losePages > 0) {
+        losePages -= 1;
+        return json(res, 503, { error: "the answer was lost" });
+      }
       return json(res, 200, page);
     }
     if (path === "/expire" && req.method === "POST") {
@@ -266,7 +291,10 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       if (!checkout) {
         return json(res, 404, { error: "no such page" });
       }
-      if (!checkout.paid) checkout.expired = true;
+      if (checkout.paid) {
+        return json(res, 400, { error: "this page was paid" });
+      }
+      checkout.expired = true;
       return json(res, 200, {});
     }
     if (path === "/page" && req.method === "POST") {
@@ -275,7 +303,7 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
         return json(res, 404, { error: "no such page" });
       }
       const state = checkout.paid ? "complete" : checkout.expired || Date.now() > checkout.expiresAt ? "expired" : "open";
-      return json(res, 200, { state });
+      return json(res, 200, { state, subscription: checkout.paid ? checkout.subscription : null });
     }
     if (path === "/manage" && req.method === "POST") {
       if (!customers.has(body.customer)) {
@@ -347,8 +375,8 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
         return page(res, "This page has expired", "<p>Nothing can be paid here any more.</p>");
       }
       if (action === "pay" && req.method === "POST") {
-        checkouts.get(which).paid = true;
         const standing = paidStanding(plan);
+        Object.assign(checkouts.get(which), { paid: true, subscription: standing.subscription });
         customers.get(customer).standing = standing;
         // What's charged: one of the plan, for the period it's paid through.
         payments.push({ customer, page: which, plan, quantity: 1, subscription: standing.subscription, until: standing.until ?? null, refunded: false });
