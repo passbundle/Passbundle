@@ -213,7 +213,7 @@ test("a sign-in on a new device is emailed, and \"This wasn't me\" does nothing 
   const ids = await startRecovery(dev, recovering);
   const stranger = await signIn(dev);
   const told = await waitForMessage(dev.email, NEW_SIGN_IN);
-  expect(told.text).toContain("on a device it hasn't used before, with your master password.");
+  expect(told.text).toContain("Your PassBundle account was just signed in to on Web vault in Firefox, with your master password.");
   expect(told.text).toContain("* Device: Web vault in Firefox");
   const token = linkToken(told, "not-me");
 
@@ -340,11 +340,12 @@ test("the cancel email can't sign out a device that has shown the master passwor
   const byEmail = (token: string) =>
     server.api.call(null, "POST", "/api/keykeeper/recovery/sign-out-by-email", { token });
 
-  // It signs in with the master password after the request started.
+  // It cancels, then signs in with the master password, after the request
+  // started. Signing in again ends the session it canceled from.
   const laptop = await signIn(gus);
-  const cancel = await canceled(laptop);
+  const token = await (await canceled(laptop))();
   const proved = await signIn(gus, laptop.device);
-  const refused = await byEmail(await cancel());
+  const refused = await byEmail(token);
   expect([refused.status, said(refused)]).toEqual([
     400,
     "That device has shown your master password or your second step since this started, so it can't be signed out from an email. If it isn't yours, change your master password.",
@@ -353,12 +354,12 @@ test("the cancel email can't sign out a device that has shown the master passwor
 
   // Another device that hasn't is signed out.
   const other = await signIn(gus);
-  const token = await (await canceled(other))();
-  const out = await byEmail(token);
+  const otherToken = await (await canceled(other))();
+  const out = await byEmail(otherToken);
   expect(out.status, JSON.stringify(out.body)).toBe(200);
   expect(await live(other)).toBe(false);
   expect(await live(proved)).toBe(true);
-  expect((await byEmail(token)).status).toBe(404);
+  expect((await byEmail(otherToken)).status).toBe(404);
 });
 
 test("nor one that has since signed in with the master password and a second step", async () => {
@@ -540,4 +541,62 @@ test("a device signed out hears it, then its notifications close, and its token 
   const still = await hub(laptop.token);
   expect(typeof still).not.toBe("number");
   (still as import("node:stream").Duplex).destroy();
+});
+
+test("an API key's sign-in on a device keeps that device's own sign-in, a new sign-in ends the one before, and each token works only while its session does", async () => {
+  const rae = await server.person("history-rae");
+  const laptop = await signIn(rae);
+  const key = (await server.api.call(laptop, "POST", "/api/accounts/api-key", { masterPasswordHash: rae.password })).body
+    .apiKey as string;
+  const byKey = await server.grant(laptop.device, {
+    grant_type: "client_credentials",
+    scope: "api",
+    client_id: `user.${rae.userId}`,
+    client_secret: key,
+  });
+  expect(byKey.status, JSON.stringify(byKey.body)).toBe(200);
+  const script = { token: byKey.body.access_token as string };
+  expect(await live(laptop), "the sign-in's session is as it was").toBe(true);
+  expect(await live(script)).toBe(true);
+  expect((await refresh(laptop.refresh)).status).toBe(200);
+
+  // Signing in there again is a new session: the one before ends, its
+  // refresh token included, and the API key's goes on.
+  const again = await signIn(rae, laptop.device);
+  expect(await live(again)).toBe(true);
+  expect(await live(laptop)).toBe(false);
+  expect((await refresh(laptop.refresh)).status).toBe(400);
+  expect(await live(script)).toBe(true);
+
+  // Signed out, both end; signing in again there brings neither back.
+  const phone = await signIn(rae, newDevice("0"));
+  expect((await signOut(phone, laptop.device.id)).status).toBe(200);
+  const back = await signIn(rae, laptop.device);
+  expect(await live(back)).toBe(true);
+  expect(await live(again)).toBe(false);
+  expect(await live(script)).toBe(false);
+});
+
+test("a new master password closes the other devices' notifications, and their tokens open none again", async () => {
+  const quinn = await server.person("history-quinn");
+  const phone = await signIn(quinn, newDevice("0"));
+  const laptop = await signIn(quinn);
+  const socket = await hub(phone.token);
+  expect(typeof socket, "a session that goes on").not.toBe("number");
+  const open = socket as import("node:stream").Duplex;
+  let closed = false;
+  open.on("error", () => {});
+  open.on("data", () => {});
+  open.on("close", () => (closed = true));
+  open.on("end", () => (closed = true));
+  const next = masterKeys(quinn.email, "a new one for quinn");
+  const changed = await server.api.call(laptop, "POST", "/api/accounts/password", {
+    masterPasswordHash: quinn.password,
+    newMasterPasswordHash: next.passwordHash,
+    key: encrypt(next.stretched, quinn.userKey),
+  });
+  expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+  await expect.poll(() => closed, { timeout: 10_000 }).toBe(true);
+  expect(await hub(phone.token)).toBe(401);
+  expect(await live(phone)).toBe(false);
 });
