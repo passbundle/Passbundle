@@ -84,6 +84,13 @@ class Operator {
     expect(written.status, JSON.stringify(written.body)).toBe(200);
   }
 
+  /** Whether the server has an account for this address, invited or registered. */
+  async hasAccount(email: string): Promise<boolean> {
+    const found = await result(await this.http.get(`/admin/users/by-mail/${encodeURIComponent(email)}`));
+    expect([200, 404], JSON.stringify(found.body)).toContain(found.status);
+    return found.status === 200;
+  }
+
   async dispose() {
     await this.http.dispose();
   }
@@ -407,7 +414,9 @@ test.describe("where plans are enforced", () => {
     expect(otherPlan.body).toMatchObject({ plan: "business", state: "trial" });
   });
 
-  test("an invitation list with one address twice, or none, is refused before anything is saved or sent", async ({ request }) => {
+  test("an invitation list with one address twice, none, or a blank or malformed one is refused before anything is saved or sent", async ({
+    request,
+  }) => {
     const api = new Api(request);
     const owner = await api.account("families-list-owner");
     const orgId = await api.organization(owner, "Families List");
@@ -417,6 +426,16 @@ test.describe("where plans are enforced", () => {
       const refused = await invite(api, owner, orgId, emails);
       expect(refused.status, JSON.stringify(emails)).toBe(400);
     }
+    // A new address, then one that's blank, only spaces, or not an address:
+    // refused whole, before the first is saved or sent. No place, and no
+    // account made for the first. (This server sends no email, so an
+    // invitation saved would have left its account and its place.)
+    const first = nobody("families-first");
+    for (const second of ["", "   ", "not-an-address"]) {
+      const refused = await invite(api, owner, orgId, [first, second]);
+      expect(refused.status, JSON.stringify(second)).toBe(400);
+    }
+    expect(await operator.hasAccount(first)).toBe(false);
     expect(await seatsTaken(api, owner, orgId)).toBe(1);
     // Once each, it goes through: one place.
     expectOk(await invite(api, owner, orgId, [twice]));
