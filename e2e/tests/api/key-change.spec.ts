@@ -26,8 +26,11 @@ import {
   realOrganization,
   realPersonalLogin,
   type SymmetricKey,
+  openForRecovery,
+  openHybridPrivateForm,
   openOrganizationKey,
   standInHybridPublicKey,
+  wrapForRecovery,
   wrapOrganizationKey,
 } from "../support/vault-crypto";
 
@@ -147,10 +150,13 @@ test.describe("changing the key of a member of an organization that removes the 
     const policy = (type: number, data: unknown) =>
       ok(api.call(owner, "PUT", `/api/organizations/${org.id}/policies/${type}`, { policy: { enabled: true, data } }));
     await policy(RESET_PASSWORD, { autoEnrollEnabled: false });
-    const { publicKey } = await ok(api.call(member, "GET", `/api/organizations/${org.id}/keys`));
+    // The user key wrapped to the organization's quantum-safe key (purpose 2),
+    // as the member's app enrolls (DESIGN.md, "Account recovery (piece 2)").
+    const { keykeeperKemPublicKey } = await ok(api.call(member, "GET", `/api/organizations/${org.id}/keys`));
+    expect(keykeeperKemPublicKey).toBe(org.kem.publicKey.toString("base64"));
     await ok(
       api.call(member, "PUT", `${users}/${member.userId}/reset-password-enrollment`, {
-        resetPasswordKey: encryptTo(Buffer.from(publicKey, "base64"), member.userKey),
+        resetPasswordKey: wrapForRecovery(org, member.userId, member.userKey),
         masterPasswordHash: member.passwordHash,
       }),
     );
@@ -223,7 +229,6 @@ test.describe("changing the key of a member of an organization that removes the 
     const old = member.userKey;
     const again = (value: string | null) => (value == null ? null : encrypt(next, decrypt(old, value)));
     const { body: vault } = await api.call(member, "GET", "/api/sync?excludeDomains=true");
-    const { publicKey } = await ok(api.call(member, "GET", `/api/organizations/${who.org.id}/keys`));
     const { stretched } = masterKeys(member.email, member.password);
     // The hybrid key's private form: the same seed under the new key,
     // encrypted once, since the copy at the top and the one in accountKeys
@@ -247,7 +252,7 @@ test.describe("changing the key of a member of an organization that removes the 
         organizationAccountRecoveryUnlockData: [
           {
             organizationId: who.org.id,
-            resetPasswordKey: encryptTo(Buffer.from(publicKey, "base64"), next),
+            resetPasswordKey: wrapForRecovery(who.org, member.userId, next),
             masterPasswordHash: "ignored",
           },
         ],
@@ -325,7 +330,15 @@ test.describe("changing the key of a member of an organization that removes the 
     const details = await ok(
       api.call(owner, "GET", `/api/organizations/${org.id}/users/${who.membershipId}/reset-password-details`),
     );
-    const recovered = openSealed(details.resetPasswordKey, decrypt(org.key, details.encryptedPrivateKey));
+    // As an admin's Recover account opens it: the organization's quantum-safe
+    // private form, opened with the organization's key, opens the member's
+    // recovery key for this organization and member.
+    expect(details.keykeeperUserId).toBe(member.userId);
+    const recovered = openForRecovery(
+      { id: org.id, kem: openHybridPrivateForm(org.key, details.keykeeperKemPrivateKey) },
+      details.keykeeperUserId,
+      details.resetPasswordKey,
+    );
 
     // The contact asks, the member says yes, and the contact takes over.
     const contactProfile = await ok(api.call(contact, "GET", "/api/accounts/profile"));

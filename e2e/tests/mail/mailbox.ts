@@ -48,7 +48,6 @@ export async function joinByEmail(
   member: import("../api/support").Account,
   role: { type: number; permissions?: Record<string, boolean> },
 ): Promise<string> {
-  const { encString } = await import("../api/support");
   const invited = await api.call(
     owner,
     "POST",
@@ -72,7 +71,9 @@ export async function joinByEmail(
     `/api/organizations/${orgId}/users/${memberId}/accept`,
     {
       token: link.get("token"),
-      resetPasswordKey: encString(`recovery-key-${member.email}`),
+      // Keykeeper: their user key wrapped to the organization's quantum-safe
+      // key (purpose 2), as their app enrolls them.
+      resetPasswordKey: await api.recoveryKeyFor(owner, orgId),
     },
   );
   expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);

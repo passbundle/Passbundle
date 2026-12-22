@@ -509,7 +509,7 @@ test.describe("where plans are enforced", () => {
     // Account recovery: joining it, its details, and recovering someone.
     expectRefused(
       await api.call(owner, "PUT", `/api/organizations/${orgId}/users/${owner.userId}/reset-password-enrollment`, {
-        resetPasswordKey: encString(`recovery-key-${owner.email}`),
+        resetPasswordKey: await api.recoveryKeyFor(owner, orgId),
         masterPasswordHash: owner.password,
       }),
       BUSINESS_PLAN,

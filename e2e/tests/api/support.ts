@@ -224,6 +224,20 @@ export class Api {
   }
 
   /**
+   * A member's account recovery key, as their app wraps it (DESIGN.md,
+   * "Account recovery (piece 2)"): the one stand-in for a wrap, purpose 2,
+   * naming the organization's current hybrid public key, which the server
+   * checks. `caller` is anyone who may read the organization's keys (an owner
+   * or admin, or a member).
+   */
+  async recoveryKeyFor(caller: { token: string }, orgId: string): Promise<string> {
+    const keys = await this.call(caller, "GET", `/api/organizations/${orgId}/keys`);
+    expect(keys.status, JSON.stringify(keys.body)).toBe(200);
+    expect(keys.body.keykeeperKemPublicKey, `a hybrid public key for organization ${orgId}`).toBeTruthy();
+    return standInHybridWrap(keys.body.keykeeperKemPublicKey, "accountRecovery");
+  }
+
+  /**
    * What making an organization sends besides its name and folders, as the
    * browser makes it (DESIGN.md, "Formats"), in stand-ins: its id (a random
    * lowercase v4 UUID), the organization key for the owner (orgKeyFor), its
