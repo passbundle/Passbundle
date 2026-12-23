@@ -357,7 +357,7 @@ test("Settings, Getting back in: a new recovery code, a lowered wait shown with 
   });
 
   // Strict on: its warning and tick, then the master password; the code goes.
-  await page.getByTestId("getting-back-in-strict-switch").locator("input").click();
+  await page.getByText("Strict: no way back", { exact: true }).click();
   const strict = page.getByTestId("getting-back-in-turn-on-strict-dialog");
   await expect(strict.getByTestId("getting-back-in-strict-confirm")).toBeDisabled();
   await strict.getByRole("checkbox", { name: "I understand nobody can get me back in" }).check();
@@ -368,7 +368,7 @@ test("Settings, Getting back in: a new recovery code, a lowered wait shown with 
   expect(await server.read("SELECT strict FROM keykeeper_account_recovery WHERE user_uuid = ?", id)).toBe(1);
 
   // Turning it off waits 7 days, and can be canceled.
-  await page.getByTestId("getting-back-in-strict-switch").locator("input").click();
+  await page.getByText("Strict: no way back", { exact: true }).click();
   await confirmMasterPassword(page);
   await expect(page.getByTestId("getting-back-in-strict-turning-off")).toContainText(/Strict turns off on /, {
     timeout: 30_000,
@@ -392,10 +392,10 @@ test("the sign-in history signs another device out, and This wasn't me from the 
   await expect(page.getByText("Sign-ins are kept 90 days.")).toBeVisible();
   const signOut = page.getByRole("button", { name: "Sign out this device" });
   await expect(signOut.first()).toBeVisible();
-  const before = await signOut.count();
   await signOut.first().click();
   await page.getByRole("dialog").getByRole("button", { name: /Sign out|Yes/ }).first().click();
-  await expect(signOut).toHaveCount(before - 1, { timeout: 30_000 });
+  // Only this device is signed in now, and no row offers to sign anything out.
+  await expect(signOut).toHaveCount(0, { timeout: 30_000 });
 
   // The new-sign-in email's "This wasn't me", in a browser of its own.
   const told = await waitForMessage(email, /^New sign-in to your PassBundle account/);
