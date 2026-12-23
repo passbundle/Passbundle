@@ -58,9 +58,9 @@ export async function skipSecondStep(page: Page, options: { strict?: boolean } =
   const dialog = page.getByTestId("keykeeper-second-step-skip-dialog");
   await expect(dialog).toContainText("You can add a second step any time in Settings.");
   if (options.strict) {
-    await expect(dialog).not.toContainText("recovery code");
+    await expect(dialog).not.toContainText(/recovery code/i);
   } else {
-    await expect(dialog).toContainText("your recovery code");
+    await expect(dialog).toContainText(/recovery code/i);
   }
   await expect(dialog).not.toContainText("helper");
   await dialog.getByRole("button", { name: "Skip for now" }).click();

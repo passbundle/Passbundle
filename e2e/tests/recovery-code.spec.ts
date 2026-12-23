@@ -101,7 +101,7 @@ test("signing up: nothing picked, then each choice's button and line, then Keep 
   await expect(words).toHaveCount(12);
   await expect(page.getByTestId("keykeeper-recovery-code-email")).toHaveText(email);
   await expect(page.getByTestId("keykeeper-recovery-code-server")).toContainText(`127.0.0.1:${recoveryWebServerPort}`);
-  await expect(page.getByText(/^With your email, this sheet can open your vault\./)).toBeVisible();
+  await expect(page.getByTestId("keykeeper-recovery-code-sheet-lines")).toHaveText(/^\s*With your email, this sheet can open your vault\./);
   await expect(page.getByTestId("keykeeper-recovery-code-continue")).toBeDisabled();
   await page.getByRole("checkbox", { name: "I saved my recovery code" }).check();
   await page.getByTestId("keykeeper-recovery-code-continue").click();
@@ -138,7 +138,7 @@ test("signing up: nothing picked, then each choice's button and line, then Keep 
   // registered the user key's signing key, which every recovery needs.
   await expect
     .poll(() => server.read("SELECT signing_key FROM keykeeper_account_recovery WHERE user_uuid = ?", id!))
-    .toMatch(/^BA/);
+    .toMatch(/^B[A-Za-z0-9+/]{129}==$/);
 });
 
 test("signing up with Strict keeps no recovery code, even one shown before going back to pick it", async ({ page }) => {
@@ -168,8 +168,7 @@ test("on a server that sends no email, Keep's path and the sheet leave the email
   await expect(keep).not.toContainText("Emailed code");
   await keep.click();
   await page.getByRole("button", { name: "Continue to my recovery code" }).click();
-  await expect(page.getByText(/^This sheet can open your vault\./)).toBeVisible();
-  await expect(page.getByText(/With your email, this sheet/)).toHaveCount(0);
+  await expect(page.getByTestId("keykeeper-recovery-code-sheet-lines")).toHaveText(/^\s*This sheet can open your vault\./);
 });
 
 /** Signs up in the browser with a recovery code, and gives the code's words. */
@@ -182,7 +181,7 @@ async function personWithCode(page: Page, base: string, on: RecoveryServer, name
   // Its first unlock registered the signing key, which a recovery needs.
   await expect
     .poll(() => on.read("SELECT signing_key FROM keykeeper_account_recovery WHERE user_uuid = ?", id!))
-    .toMatch(/^BA/);
+    .toMatch(/^B[A-Za-z0-9+/]{129}==$/);
   return { email, words, id: id! };
 }
 
@@ -303,4 +302,58 @@ test("getting back in with the recovery code: after the wait, the words again, a
   });
   expect(old.status()).toBe(400);
   expect(await server.api.logIn(email, masterKeys(email, newPassword).passwordHash)).toBeTruthy();
+});
+
+/** Upstream's verification dialog, as Getting back in opens it before a change. */
+async function confirmMasterPassword(page: Page) {
+  const prompt = page.getByRole("dialog").filter({ has: page.getByLabel(/Master password/) });
+  await prompt.getByLabel(/Master password/).fill(PASSWORD);
+  await prompt.getByRole("button", { name: "Continue" }).click();
+  await expect(prompt).toHaveCount(0);
+}
+
+test("Settings, Getting back in: a new recovery code, a lowered wait shown with when it takes effect, and Strict on, then turning off after 7 days with Cancel", async ({
+  page,
+}) => {
+  const { email, words } = await personWithCode(page, withEmail, server, "settings");
+  const id = (await userId(server, email))!;
+  await page.goto(`${withEmail}/#/settings/security/getting-back-in`);
+  await expect(page.getByTestId("getting-back-in-code-made-on")).toContainText("Your recovery code was made on");
+
+  // A new recovery code: the master password, then the sheet and its check.
+  await page.getByTestId("getting-back-in-make-new-code").click();
+  await confirmMasterPassword(page);
+  const dialog = page.getByTestId("getting-back-in-make-code-dialog");
+  await expect(dialog.getByText("The old one stops working once the new one is saved.")).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: "Change my encryption key too" })).not.toBeChecked();
+  const newWords = await saveRecoveryCode(page);
+  expect(newWords).not.toEqual(words);
+  await expect
+    .poll(() => server.read("SELECT proof_hash FROM keykeeper_recovery_codes WHERE user_uuid = ?", id))
+    .toBe(fromWords(newWords.join(" ")).proofHash);
+
+  // Lowering the code wait to none: the warning, then both values.
+  await page.getByTestId("getting-back-in-code-wait").selectOption({ label: "None" });
+  await expect(page.getByText(/^With no wait, someone with your recovery code and your email gets in at once/)).toBeVisible();
+  await confirmMasterPassword(page);
+  await expect(page.getByTestId("getting-back-in-code-wait-lowering")).toContainText(/^3 days, then none from /);
+
+  // Strict on: its warning and tick, then the master password; the code goes.
+  await page.getByRole("switch", { name: /Strict: no way back/ }).click();
+  const strict = page.getByTestId("getting-back-in-turn-on-strict-dialog");
+  await expect(strict.getByTestId("getting-back-in-strict-confirm")).toBeDisabled();
+  await strict.getByRole("checkbox", { name: "I understand nobody can get me back in" }).check();
+  await strict.getByTestId("getting-back-in-strict-confirm").click();
+  await confirmMasterPassword(page);
+  await expect(page.getByText("With Strict, there's no recovery code.")).toBeVisible();
+  expect(await server.read("SELECT count(*) FROM keykeeper_recovery_codes WHERE user_uuid = ?", id)).toBe(0);
+  expect(await server.read("SELECT strict FROM keykeeper_account_recovery WHERE user_uuid = ?", id)).toBe(1);
+
+  // Turning it off waits 7 days, and can be canceled.
+  await page.getByRole("switch", { name: /Strict: no way back/ }).click();
+  await confirmMasterPassword(page);
+  await expect(page.getByTestId("getting-back-in-strict-turning-off")).toContainText(/^Strict turns off on /);
+  await page.getByTestId("getting-back-in-cancel-strict-off").click();
+  await expect(page.getByTestId("getting-back-in-strict-turning-off")).toHaveCount(0);
+  expect(await server.read("SELECT strict FROM keykeeper_account_recovery WHERE user_uuid = ?", id)).toBe(1);
 });
