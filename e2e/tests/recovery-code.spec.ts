@@ -13,7 +13,7 @@ import { noEmailRecoveryWebServerPort, recoveryWebServerPort } from "../paths.mj
 import { fromWords } from "./support/recovery-code";
 import { emailedCode, linkToken, RecoveryServer } from "./support/recovery-server";
 import { waitForMessage } from "./mail/mailbox";
-import { masterPasswordHash } from "./support/two-step";
+import { giveAuthenticator, masterPasswordHash } from "./support/two-step";
 import { keepAWayBack, saveRecoveryCode, skipImport, skipSecondStep } from "./support/web";
 
 // Each test signs up, and some go on through several pages and emails.
@@ -440,4 +440,62 @@ test("changing the encryption key shows a new recovery code to save first, and k
   expect(newKey).toMatch(/^B[A-Za-z0-9+/]{129}==$/);
   expect(newKey).not.toBe(oldKey);
   void email;
+});
+
+test("with Strict on, a recovery code is refused as any wrong code is, and nothing is sent by email", async ({ page, browser }) => {
+  const { email, words, id } = await personWithCode(page, withEmail, server, "strictcode");
+  // Strict on from Settings: the code goes.
+  await page.goto(`${withEmail}/#/settings/security/getting-back-in`);
+  await page.getByText("Strict: no way back", { exact: true }).click();
+  const strict = page.getByTestId("getting-back-in-turn-on-strict-dialog");
+  await strict.getByRole("checkbox", { name: "I understand nobody can get me back in" }).check();
+  await strict.getByTestId("getting-back-in-strict-confirm").click();
+  await confirmMasterPassword(page);
+  await expect
+    .poll(() => server.read("SELECT strict FROM keykeeper_account_recovery WHERE user_uuid = ?", id), { timeout: 30_000 })
+    .toBe(1);
+
+  const device = await anotherDevice(browser, withEmail, email);
+  await device.getByRole("button", { name: "Forgot your master password?" }).click();
+  await device.getByRole("button", { name: "Use my recovery code" }).click();
+  await device.getByTestId("keykeeper-recovery-code-words").fill(words.join(" "));
+  await device.getByRole("button", { name: "Continue" }).click();
+  await expect(device.getByText("That recovery code isn't right.")).toBeVisible({ timeout: 30_000 });
+  expect(await server.read("SELECT count(*) FROM keykeeper_recovery_requests WHERE user_uuid = ?", id)).toBe(0);
+});
+
+test("I lost my second step: the two-step recovery code offered first, a code by email, the wait, then a sign-in with two-step login off", async ({
+  page,
+  browser,
+}) => {
+  const { email, id } = await personWithCode(page, withEmail, server, "lost");
+  await giveAuthenticator(server.http, { email, password: PASSWORD });
+
+  const device = await anotherDevice(browser, withEmail, email);
+  await device.getByRole("textbox", { name: /Master password/ }).fill(PASSWORD);
+  await device.getByRole("button", { name: /Log in with master password|Continue/ }).first().click();
+  await device.getByRole("button", { name: "I lost my second step" }).click();
+  await expect(device.getByText("If you have your two-step recovery code, use it instead: it works at once.")).toBeVisible();
+  await device.getByTestId("keykeeper-lost-second-step-send").click();
+  await device.getByLabel("Code from the email").fill(await emailedCode(email));
+  await device.getByRole("button", { name: "Continue" }).click();
+  await expect(device.getByText(/Your vault opens on this device on/)).toBeVisible({ timeout: 30_000 });
+  await expect(device.getByText("When it opens, two-step login is turned off. Set it up again after.")).toBeVisible();
+
+  // Seven days pass.
+  const requestId = (await server.read(
+    "SELECT uuid FROM keykeeper_recovery_requests WHERE user_uuid = ? AND kind = 'second-step'",
+    id,
+  )) as string;
+  await server.age(requestId, 169);
+  await device.goto(`${withEmail}/#/login`);
+  await device.getByLabel(/Email address/).fill(email);
+  await device.getByRole("button", { name: "Continue" }).click();
+  await device.getByRole("button", { name: "Go to it" }).click();
+  await expect(device.getByText("Your wait is over.")).toBeVisible({ timeout: 30_000 });
+  await device.getByRole("button", { name: "Continue" }).click();
+  await device.getByTestId("keykeeper-recovery-master-password").fill(PASSWORD);
+  await device.getByTestId("keykeeper-recovery-sign-in").click();
+  await device.waitForURL(/#\/(vault|setup-import)/, { timeout: 60_000 });
+  expect(await server.read("SELECT count(*) FROM twofactor WHERE user_uuid = ? AND enabled = 1", id)).toBe(0);
 });
