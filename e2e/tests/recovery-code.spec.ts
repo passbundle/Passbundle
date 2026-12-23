@@ -11,7 +11,8 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 
 import { noEmailRecoveryWebServerPort, recoveryWebServerPort } from "../paths.mjs";
 import { fromWords } from "./support/recovery-code";
-import { emailedCode, RecoveryServer } from "./support/recovery-server";
+import { emailedCode, linkToken, RecoveryServer } from "./support/recovery-server";
+import { waitForMessage } from "./mail/mailbox";
 import { masterPasswordHash } from "./support/two-step";
 import { keepAWayBack, saveRecoveryCode, skipImport, skipSecondStep } from "./support/web";
 
@@ -230,12 +231,14 @@ test("forgetting the master password: the words, the code by email, the wait, an
   await device.getByRole("button", { name: "Continue" }).click();
   await expect(device.getByText(/You're getting back into this account\./)).toBeVisible();
 
-  // The person, signed in elsewhere, cancels it.
-  const token = await server.api.logIn(email, await masterPasswordHash(server.http, { email, password: PASSWORD }));
-  const waiting = await server.api.call({ token }, "GET", "/api/keykeeper/recovery/waiting");
-  expect(waiting.body.data).toHaveLength(1);
-  const canceled = await server.api.call({ token }, "POST", `/api/keykeeper/recovery/requests/${waiting.body.data[0].id}/cancel`);
-  expect(canceled.status, JSON.stringify(canceled.body)).toBe(200);
+  // The person's own web vault, still open, says so over the vault, and cancels it.
+  const prompt = page.getByTestId("keykeeper-recovery-prompt");
+  await expect(prompt).toBeVisible({ timeout: 30_000 });
+  await expect(prompt).toContainText("Someone is getting back into your account with your recovery code.");
+  await expect(prompt.getByTestId("keykeeper-recovery-prompt-device")).toContainText("Web vault");
+  await prompt.getByTestId("keykeeper-recovery-prompt-cancel").click();
+  // Then the fix for what it shows: the recovery code is someone else's now.
+  await expect(page.getByText("Someone has your recovery code. Make a new one.")).toBeVisible();
 
   await device.getByRole("button", { name: "Go to it" }).click();
   await expect(device.getByText("This was canceled from one of your devices or your email.")).toBeVisible();
@@ -276,7 +279,16 @@ test("getting back in with the recovery code: after the wait, the words again, a
 
   // A new master password, by the rules, then a new recovery code.
   const newPassword = "the second long walk home from the lighthouse";
-  await expect(device.getByText("Set a new master password").first()).toBeVisible();
+  await expect(device.getByText("Set a new master password").first())
+    .toBeVisible()
+    .catch(async (e: Error) => {
+      // What the server holds, to tell a cancel from a page that went elsewhere.
+      const states = await server.read(
+        "SELECT group_concat(uuid || ' ' || kind || ' ' || state || ' ' || coalesce(canceled_by, '-'), '; ') FROM keykeeper_recovery_requests WHERE user_uuid = (SELECT uuid FROM users WHERE email = ?)",
+        email,
+      );
+      throw new Error(`${e.message}\nThe account's requests: ${states}`);
+    });
   await device.getByRole("textbox", { name: /^New master password/ }).first().fill(newPassword);
   await device.getByRole("textbox", { name: /Confirm new master password/ }).fill(newPassword);
   await device.getByTestId("keykeeper-recovery-finish-password").getByRole("button", { name: "Continue" }).click();
@@ -344,7 +356,7 @@ test("Settings, Getting back in: a new recovery code, a lowered wait shown with 
   });
 
   // Strict on: its warning and tick, then the master password; the code goes.
-  await page.getByRole("switch", { name: /Strict: no way back/ }).click();
+  await page.getByTestId("getting-back-in-strict-switch").locator("input").click();
   const strict = page.getByTestId("getting-back-in-turn-on-strict-dialog");
   await expect(strict.getByTestId("getting-back-in-strict-confirm")).toBeDisabled();
   await strict.getByRole("checkbox", { name: "I understand nobody can get me back in" }).check();
@@ -355,7 +367,7 @@ test("Settings, Getting back in: a new recovery code, a lowered wait shown with 
   expect(await server.read("SELECT strict FROM keykeeper_account_recovery WHERE user_uuid = ?", id)).toBe(1);
 
   // Turning it off waits 7 days, and can be canceled.
-  await page.getByRole("switch", { name: /Strict: no way back/ }).click();
+  await page.getByTestId("getting-back-in-strict-switch").locator("input").click();
   await confirmMasterPassword(page);
   await expect(page.getByTestId("getting-back-in-strict-turning-off")).toContainText(/Strict turns off on /, {
     timeout: 30_000,
@@ -363,4 +375,68 @@ test("Settings, Getting back in: a new recovery code, a lowered wait shown with 
   await page.getByTestId("getting-back-in-cancel-strict-off").click();
   await expect(page.getByTestId("getting-back-in-strict-turning-off")).toHaveCount(0, { timeout: 30_000 });
   expect(await server.read("SELECT strict FROM keykeeper_account_recovery WHERE user_uuid = ?", id)).toBe(1);
+});
+
+test("the sign-in history signs another device out, and This wasn't me from the new sign-in email signs a device out and asks for a new master password", async ({
+  page,
+  browser,
+}) => {
+  const { email, id } = await personWithCode(page, withEmail, server, "history");
+  // Another device signs in.
+  await server.api.logIn(email, await masterPasswordHash(server.http, { email, password: PASSWORD }));
+
+  await page.goto(`${withEmail}/#/settings/security/sign-in-history`);
+  await expect(page.getByText("This device")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/with your master password/).first()).toBeVisible();
+  await expect(page.getByText("Sign-ins are kept 90 days.")).toBeVisible();
+  const signOut = page.getByRole("button", { name: "Sign out this device" });
+  await expect(signOut.first()).toBeVisible();
+  const before = await signOut.count();
+  await signOut.first().click();
+  await page.getByRole("dialog").getByRole("button", { name: /Sign out|Yes/ }).first().click();
+  await expect(signOut).toHaveCount(before - 1, { timeout: 30_000 });
+
+  // The new-sign-in email's "This wasn't me", in a browser of its own.
+  const told = await waitForMessage(email, /^New sign-in to your PassBundle account/);
+  const token = linkToken(told, "not-me");
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  const link = await context.newPage();
+  await link.goto(`${withEmail}/#/not-me?t=${token}`);
+  await expect(link.getByText(/Sign out .+ and change your master password\?/)).toBeVisible({ timeout: 30_000 });
+  // Nothing happens until the person says yes.
+  expect(await server.read("SELECT must_change_password FROM keykeeper_account_recovery WHERE user_uuid = ?", id)).toBe(0);
+  await link.getByRole("button", { name: "Sign it out" }).click();
+  await expect(link.getByText(/was signed out\./)).toBeVisible({ timeout: 30_000 });
+  expect(await server.read("SELECT must_change_password FROM keykeeper_account_recovery WHERE user_uuid = ?", id)).toBe(1);
+  // The link works once.
+  await link.reload();
+  await expect(link.getByText("This link doesn't work any more. It works once, for 7 days.")).toBeVisible({ timeout: 30_000 });
+});
+
+test("changing the encryption key shows a new recovery code to save first, and keeps it and the new signing key", async ({
+  page,
+}) => {
+  const { email, words, id } = await personWithCode(page, withEmail, server, "rotate");
+  const oldKey = await server.read("SELECT signing_key FROM keykeeper_account_recovery WHERE user_uuid = ?", id);
+  await page.goto(`${withEmail}/#/settings/security/getting-back-in`);
+  await page.getByTestId("getting-back-in-make-new-code").click();
+  await confirmMasterPassword(page);
+  // Asked first, so the key change makes the one new sheet.
+  await page.getByRole("checkbox", { name: "Change my encryption key too" }).check();
+  await page.getByTestId("getting-back-in-make-code-go-on").click();
+  // The key change's own dialog: the master password, then the new sheet.
+  const rotate = page.getByRole("dialog").last();
+  await rotate.getByLabel(/Master password/).fill(PASSWORD);
+  await rotate.getByRole("button", { name: /Rotate|Change|Continue/ }).first().click();
+  await expect(page.getByText("Changing your encryption key replaces your recovery code. Save the new one: your old sheet stops working once this is saved.")).toBeVisible({ timeout: 60_000 });
+  const newWords = await saveRecoveryCode(page);
+  expect(newWords).not.toEqual(words);
+  // A key change signs this browser out; the server kept the new code and signing key.
+  await expect
+    .poll(() => server.read("SELECT proof_hash FROM keykeeper_recovery_codes WHERE user_uuid = ?", id), { timeout: 60_000 })
+    .toBe(fromWords(newWords.join(" ")).proofHash);
+  const newKey = await server.read("SELECT signing_key FROM keykeeper_account_recovery WHERE user_uuid = ?", id);
+  expect(newKey).toMatch(/^B[A-Za-z0-9+/]{129}==$/);
+  expect(newKey).not.toBe(oldKey);
+  void email;
 });
