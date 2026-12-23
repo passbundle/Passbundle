@@ -473,7 +473,7 @@ test("I lost my second step: the two-step recovery code offered first, a code by
 
   const device = await anotherDevice(browser, withEmail, email);
   await device.getByRole("textbox", { name: /Master password/ }).fill(PASSWORD);
-  await device.getByRole("button", { name: /Log in with master password|Continue/ }).first().click();
+  await device.getByRole("button", { name: "Sign in", exact: true }).click();
   await device.getByRole("button", { name: "I lost my second step" }).click();
   await expect(device.getByText("If you have your two-step recovery code, use it instead: it works at once.")).toBeVisible();
   await device.getByTestId("keykeeper-lost-second-step-send").click();
