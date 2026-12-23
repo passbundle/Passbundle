@@ -1043,6 +1043,150 @@ test.describe("where plans are enforced and the stand-in is the payment provider
       } finally {
         await standin.hold(customer3, 0);
       }
+
+      // The remaining owner has the Families page open, with its hold on six;
+      // the co-owner asks for Business instead and is demoted meanwhile:
+      // nothing of theirs is done, so the Families page stays payable and the
+      // hold stays.
+      const owner4 = await api.account("billing-cross-plan-owner4");
+      const leaving4 = await api.account("billing-cross-plan-leaving4");
+      const orgId4 = await api.organization(owner4, "Billing Cross Plan Demoted");
+      const leaving4Id = await api.addMember(owner4, orgId4, leaving4, "owner");
+      const made4 = await api.call(owner4, "POST", `/api/keykeeper/organizations/${orgId4}/provisioning/token`, {
+        masterPasswordHash: owner4.password,
+      });
+      expect(made4.status, JSON.stringify(made4.body)).toBe(200);
+      const provision4 = (name: string) =>
+        scim(request, made4.body.newToken, "POST", `/scim/v2/${orgId4}/Users`, scimUser(`billing-cross4-${name}-${randomUUID().slice(0, 8)}@api.example.test`));
+      for (let n = 0; n < 4; n++) expect((await provision4(`${n}`)).status).toBe(201);
+      const familiesPage = await api.call(owner4, "POST", "/api/keykeeper/plan/pay", { organization: orgId4, plan: "families" });
+      expect(familiesPage.status, JSON.stringify(familiesPage.body)).toBe(200);
+      expect((await provision4("seventh-blocked")).status).toBe(400);
+      const customer4 = await standin.customerOf(`organization:${orgId4}`);
+      await standin.hold(customer4, 3000);
+      try {
+        const leavingBusiness = api.call(leaving4, "POST", "/api/keykeeper/plan/pay", { organization: orgId4, plan: "business" });
+        await wait(500);
+        expect((await demote(owner4, orgId4, leaving4Id)).status).toBe(200);
+        expect((await leavingBusiness).status).toBe(404);
+      } finally {
+        await standin.hold(customer4, 0);
+      }
+      expect((await provision4("seventh-still-blocked")).status).toBe(400);
+      expect((await planOf(api, owner4, `?organization=${orgId4}`)).familiesPending).toBe(true);
+      expect(await pressPay(browser, familiesPage.body.url)).toBe(true);
+    } finally {
+      await browser.dispose();
+    }
+  });
+
+  test("a Business trial with a Families payment under way adds nobody past six through the directory import or the install command", async ({
+    playwright,
+    request,
+  }) => {
+    test.setTimeout(150_000);
+    const api = new Api(request);
+    const browser = await playwright.request.newContext({ ignoreHTTPSErrors: true });
+    const members = async (owner: Account, orgId: string) =>
+      ((await api.call(owner, "GET", `/api/organizations/${orgId}/users`)).body.data as unknown[]).length;
+    try {
+      // The directory's import, with the organization's API key.
+      const owner = await api.account("billing-import-hold-owner");
+      const orgId = await api.organization(owner, "Billing Import Hold");
+      for (let n = 0; n < 5; n++) await api.addMember(owner, orgId, await api.account(`billing-import-hold-${n}`), "user");
+      const key = await api.call(owner, "POST", `/api/organizations/${orgId}/api-key`, { masterPasswordHash: owner.password });
+      expect(key.status, JSON.stringify(key.body)).toBe(200);
+      const signedIn = await request.post("/identity/connect/token", {
+        form: {
+          grant_type: "client_credentials",
+          scope: "api.organization",
+          client_id: `organization.${orgId}`,
+          client_secret: key.body.apiKey,
+          deviceType: "10",
+          deviceIdentifier: randomUUID(),
+          deviceName: "api-test",
+        },
+      });
+      expect(signedIn.status(), await signedIn.text()).toBe(200);
+      const directory = (await signedIn.json()).access_token as string;
+      const page = await api.call(owner, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "families" });
+      expect(page.status, JSON.stringify(page.body)).toBe(200);
+      expect((await planOf(api, owner, `?organization=${orgId}`)).familiesPending).toBe(true);
+      const imported = await result(
+        await request.post("/api/public/organization/import", {
+          headers: { Authorization: `Bearer ${directory}` },
+          data: {
+            groups: [],
+            members: [
+              { email: `billing-dir-7-${randomUUID().slice(0, 8)}@api.example.test`, externalId: randomUUID(), deleted: false },
+              { email: `billing-dir-8-${randomUUID().slice(0, 8)}@api.example.test`, externalId: randomUUID(), deleted: false },
+            ],
+            overwriteExisting: false,
+          },
+        }),
+      );
+      expect(imported.status, JSON.stringify(imported.body)).toBe(400);
+      expect(await members(owner, orgId)).toBe(6);
+
+      // The install command.
+      const owner2 = await api.account("billing-enroll-hold-owner");
+      const orgId2 = await api.organization(owner2, "Billing Enroll Hold");
+      for (let n = 0; n < 5; n++) await api.addMember(owner2, orgId2, await api.account(`billing-enroll-hold-${n}`), "user");
+      const command = await api.call(owner2, "POST", `/api/keykeeper/organizations/${orgId2}/enrollment`);
+      expect(command.status, JSON.stringify(command.body)).toBe(200);
+      expect(command.body.token).toBeTruthy();
+      const page2 = await api.call(owner2, "POST", "/api/keykeeper/plan/pay", { organization: orgId2, plan: "families" });
+      expect(page2.status, JSON.stringify(page2.body)).toBe(200);
+      const seventh = await api.account("billing-enroll-seventh");
+      const joined = await api.call(seventh, "POST", "/api/keykeeper/enrollment/join", { token: command.body.token });
+      expect(joined.status, JSON.stringify(joined.body)).toBe(400);
+      expect(joined.body.message).toBe(familiesPending(6));
+      expect(await members(owner2, orgId2)).toBe(6);
+      expect(await pressPay(browser, page2.body.url)).toBe(true);
+      await expect.poll(async () => (await planOf(api, owner2, `?organization=${orgId2}`)).plan).toBe("families");
+      expect(await members(owner2, orgId2)).toBe(6);
+    } finally {
+      await browser.dispose();
+    }
+  });
+
+  test("a completed Families page whose first payment is still under way past three days keeps its hold until the provider says how it went", async ({
+    playwright,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    const api = new Api(request);
+    const browser = await playwright.request.newContext({ ignoreHTTPSErrors: true });
+    const db = await database(server!);
+    try {
+      const six = await sixOnBusinessTrial(api, request, "under-way-past-three-days");
+      const page = await six.pay("families");
+      expect(page.status, JSON.stringify(page.body)).toBe(200);
+      await standin.quiet(true);
+      try {
+        expect(await pressPay(browser, page.body.url)).toBe(true);
+      } finally {
+        await standin.quiet(false);
+      }
+      const customer = await standin.customerOf(`organization:${six.orgId}`);
+      const [{ subscription }] = await standin.payments(customer);
+      // Its first payment still clearing (a bank debit, say), four days after
+      // the page opened: the provider names it as still under way.
+      await standin.setStanding(customer, { plan: null, collectible: true, underWay: [subscription] });
+      const looks = await standin.looksAt(customer);
+      db.write(
+        `UPDATE billing_checkouts SET created_at = strftime('%Y-%m-%d %H:%M:%f', created_at, '-4 days'), looked_at = NULL WHERE customer = ?`,
+        customer,
+      );
+      await expect.poll(() => standin.looksAt(customer), { timeout: 20_000 }).toBeGreaterThan(looks);
+      await wait(1500);
+      expect((await six.plan()).familiesPending).toBe(true);
+      await six.seventh(false);
+      // It clears: Families, held to six until then.
+      await standin.setStanding(customer, { ...paidThrough("families", fromNow(365 * DAY)), subscription });
+      await standin.send(billingServerPort, { customer });
+      await expect.poll(async () => (await six.plan()).plan).toBe("families");
+      await expect.poll(async () => (await six.plan()).familiesPending).toBe(false);
     } finally {
       await browser.dispose();
     }
