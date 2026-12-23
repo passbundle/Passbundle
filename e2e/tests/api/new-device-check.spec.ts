@@ -115,19 +115,6 @@ const ageDevices = (email: string, days: number) =>
     email.toLowerCase(),
   );
 
-/**
- * As if the account's sessions had last all ended `days` earlier than they
- * did (`sessions_ended`), so its devices used since then count as signed in.
- */
-const ageSessionsEnded = (email: string, days: number) =>
-  sql(
-    `UPDATE sessions_ended
-       SET ended_at = strftime('%Y-%m-%d %H:%M:%f', ended_at, ?)
-     WHERE user_uuid = ${accountUuid}`,
-    `-${days} days`,
-    email.toLowerCase(),
-  );
-
 type Device = { id: string; type: string; ip: string; token?: string };
 
 const device = (ip = BERLIN, type = FIREFOX): Device => ({ id: randomUUID(), type, ip });
@@ -514,23 +501,10 @@ test("an admin two-step login is required of gets no code by email", async () =>
 
   // Turning it on signed them out everywhere ("Two-step login for admins":
   // they set up a method at their next sign-in, on a device they've used
-  // before), so none of their devices can approve, and a new device can't get
-  // in at all: no number to approve, and no code by email.
-  const now = await signIn(who, device(BERLIN));
-  expect(now.status).toBe(400);
-  expect(now.body.KeykeeperNewDeviceCheck).toBeUndefined();
-  expect(JSON.stringify(now.body)).toMatch(/Sign in on a device you've used before/);
-
-  // Had a device of theirs been used since (as if they'd been signed out the
-  // day before), it could approve (the check comes before the setup session),
-  // but there's still no email.
-  expect(await ageSessionsEnded(who.email, 1)).toBe(1);
-  const check = await held(who, device(BERLIN));
-  expect(check.email).toBe("never");
-  expect((await email(check)).status).toBe(400);
-
-  // With no device that can approve, a new device can't get in at all.
-  await ageDevices(who.email, 31);
+  // before), so none of their devices is signed in to approve, and a new
+  // device can't get in at all: no number to approve, and no code by email.
+  // A device approves only while it's signed in, so no setting back of when
+  // their sessions ended makes one approve.
   const refused = await signIn(who, device(BERLIN));
   expect(refused.status).toBe(400);
   expect(refused.body.KeykeeperNewDeviceCheck).toBeUndefined();

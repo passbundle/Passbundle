@@ -421,6 +421,7 @@ ${kind === "doc" ? `<div class="paper">\n${expand(body.trim(), file)}\n</div>` :
       <a href="/partners/">Partners</a>
       <a href="/privacy/">Privacy</a>
       <a href="/terms/">Terms</a>
+      <a href="/sms/">Text messages</a>
     </nav>
   </div>
   <div class="bar legal">
