@@ -5,9 +5,10 @@
 // sign-in on a new device, whose link does nothing until the page sends its
 // token, then signs that device out, cancels every request to get back in,
 // and has the next unlock ask for a new master password, once; the same link
-// after someone else's recovery; and the cancel email's "sign that device
+// after someone else's recovery, and the same from a signed-in device for the
+// recovery its sign-in told of; and the cancel email's "sign that device
 // out", refused for a device that has shown the master password since.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import https from "node:https";
 
 import { expect, test } from "@playwright/test";
@@ -284,19 +285,22 @@ test("the link works for 7 days", async () => {
   expect(await live(eli)).toBe(true);
 });
 
-test("after someone else finished a recovery, the \"finished\" email's link signs that device out and says a new password was set", async () => {
-  const fay = await server.person("history-fay");
-  const thief = newDevice();
-  const ids = await startRecovery(fay, thief);
+/**
+ * Someone else gets back in with the code on `device`, all the way: the wait,
+ * the release, and a new master password and code. The finish's answer, and
+ * the new password and code.
+ */
+async function recoveredOn(who: Person & { code: { proof: string } }, device: Device) {
+  const ids = await startRecovery(who, device);
   await server.age(ids.keykeeperRecoveryId, 73);
-  const released = await server.codeGrant(thief, fay.email, fay.code.proof, ids);
+  const released = await server.codeGrant(device, who.email, who.code.proof, ids);
   expect(released.status, JSON.stringify(released.body)).toBe(200);
-  const next = masterKeys(fay.email, "a password the thief made");
-  const code = newRecoveryCode(fay.userKey);
+  const next = masterKeys(who.email, "a password the thief made");
+  const code = newRecoveryCode(who.userKey);
   const values = {
     requestId: ids.keykeeperRecoveryId,
     masterPasswordHash: next.passwordHash,
-    key: encrypt(next.stretched, fay.userKey),
+    key: encrypt(next.stretched, who.userKey),
     kdf: "0:600000::",
     recoveryCodeProofHash: code.proofHash,
     recoveryCodeWrap: code.wrap,
@@ -311,11 +315,18 @@ test("after someone else finished a recovery, the \"finished\" email's link sign
       kdf: { kdfType: 0, iterations: 600_000 },
       recoveryCodeProofHash: code.proofHash,
       recoveryCodeWrap: code.wrap,
-      signature: signFinish(fay.userKey, fay.userId, released.body.KeykeeperRecovery.challenge, values),
+      signature: signFinish(who.userKey, who.userId, released.body.KeykeeperRecovery.challenge, values),
       clientId: "web",
     },
   );
   expect(done.status, JSON.stringify(done.body)).toBe(200);
+  return { done, password: next.passwordHash, code };
+}
+
+test("after someone else finished a recovery, the \"finished\" email's link signs that device out and says a new password was set", async () => {
+  const fay = await server.person("history-fay");
+  const thief = newDevice();
+  const { done } = await recoveredOn(fay, thief);
   const session = { token: done.body.access_token as string };
   expect((await history(session))[0]).toMatchObject({ how: "recovery", deviceIdentifier: thief.id });
 
@@ -325,6 +336,74 @@ test("after someone else finished a recovery, the \"finished\" email's link sign
   expect(out.body, JSON.stringify(out.body)).toMatchObject({ newPasswordSet: true, mustChangePassword: true });
   expect(await live(session)).toBe(false);
   expect((await refresh(done.body.refresh_token)).status).toBe(400);
+});
+
+test("a signed-in device's \"This wasn't me\" for the recovery its sign-in told of does what the email's link does, from no other device or account", async () => {
+  const ida = await server.person("history-ida");
+  const thief = newDevice();
+  const { done, password, code } = await recoveredOn(ida, thief);
+  const thiefs = { token: done.body.access_token as string };
+
+  // Her laptop signs in, and its answer tells of the recovery.
+  const signedIn = await server.passwordGrant(newDevice(), { email: ida.email, password });
+  expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+  const recovered = signedIn.body.KeykeeperRecovered;
+  expect(recovered).toMatchObject({ Kind: "code", Device: "Web vault in Firefox", DeviceIdentifier: thief.id });
+  const laptop = { token: signedIn.body.access_token as string };
+  // And something else of hers is waiting, from another device.
+  await startRecovery({ ...ida, code }, newDevice());
+  expect((await server.waiting(laptop)).data).toHaveLength(1);
+
+  const answer = (as: { token: string } | null, id: string) =>
+    server.api.call(as, "POST", `/api/keykeeper/recovered/${id}/not-me`);
+  const NOT_ANSWERABLE = "That recovery isn't one this can answer.";
+  expect((await answer(null, recovered.Id)).status, "nobody without a session").toBe(401);
+  for (const [who, as, id] of [
+    ["the device that recovered", thiefs, recovered.Id],
+    ["another account", await server.person("history-hana"), recovered.Id],
+    ["an id that isn't one", laptop, randomUUID()],
+  ] as const) {
+    const refused = await answer(as, id);
+    expect([refused.status, said(refused)], who).toEqual([404, NOT_ANSWERABLE]);
+  }
+  expect(await live(thiefs), "nothing changed").toBe(true);
+  expect((await profile(laptop)).keykeeperMustChangePassword).toBe(false);
+
+  const out = await answer(laptop, recovered.Id);
+  expect(out.status, JSON.stringify(out.body)).toBe(200);
+  expect(out.body).toEqual({
+    signedOut: "Web vault in Firefox",
+    mustChangePassword: true,
+    newPasswordSet: true,
+    object: "keykeeperNotMe",
+  });
+  expect(await live(thiefs)).toBe(false);
+  expect((await refresh(done.body.refresh_token)).status).toBe(400);
+  expect(await live(laptop), "the device that answered stays").toBe(true);
+  expect((await profile(laptop)).keykeeperMustChangePassword).toBe(true);
+  const waiting = await server.waiting(laptop);
+  expect(waiting.data).toEqual([]);
+  expect(waiting.recent).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ what: "canceled", canceledBy: { by: "not-me", device: null } }),
+    ]),
+  );
+  const told = await waitForMessage(ida.email, /^A device was signed out of your PassBundle account/);
+  expect(told.text).toContain("Web vault in Firefox was signed out of your PassBundle account");
+
+  // Again: it does the same again.
+  const again = await answer(laptop, recovered.Id);
+  expect([again.status, again.body]).toEqual([200, out.body]);
+
+  // Not 90 days after it finished.
+  const aged = await server.sql(
+    `UPDATE keykeeper_recovery_requests SET finished_at = strftime('%Y-%m-%d %H:%M:%f', finished_at, '-90 days')
+     WHERE uuid = ?`,
+    recovered.Id,
+  );
+  expect(aged).toBe(1);
+  const old = await answer(laptop, recovered.Id);
+  expect([old.status, said(old)]).toEqual([404, NOT_ANSWERABLE]);
 });
 
 test("the cancel email can't sign out a device that has shown the master password since the request started", async () => {
