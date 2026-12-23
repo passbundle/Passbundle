@@ -344,6 +344,9 @@ test("Ben checks in and hands his half to Ana's new device, which finishes with 
   stage(await back(), "email");
   const released = ok(await enter());
   expect(released).not.toHaveProperty("Key");
+  // What the new master password has to meet, as a sign-in's answer says:
+  // Ana is in no organization with a policy, so it asks for nothing.
+  expect(released.MasterPasswordPolicy).toEqual({ Object: "masterPasswordPolicy" });
   const values = released.KeykeeperRecovery;
   expect(values.kind).toBe("helper");
   const userKey = recover(shown, request.pair, values);
