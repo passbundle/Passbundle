@@ -279,7 +279,7 @@ test("getting back in with the recovery code: after the wait, the words again, a
 
   // A new master password, by the rules, then a new recovery code.
   const newPassword = "the second long walk home from the lighthouse";
-  await expect(device.getByText("Set a new master password").first())
+  await expect(device.getByRole("heading", { name: "Set a new master password" }))
     .toBeVisible()
     .catch(async (e: Error) => {
       // What the server holds, to tell a cancel from a page that went elsewhere.
@@ -341,6 +341,7 @@ test("Settings, Getting back in: a new recovery code, a lowered wait shown with 
   const dialog = page.getByTestId("getting-back-in-make-code-dialog");
   await expect(dialog.getByText("The old one stops working once the new one is saved.")).toBeVisible();
   await expect(dialog.getByRole("checkbox", { name: "Change my encryption key too" })).not.toBeChecked();
+  await dialog.getByTestId("getting-back-in-make-code-go-on").click();
   const newWords = await saveRecoveryCode(page);
   expect(newWords).not.toEqual(words);
   await expect
@@ -386,7 +387,7 @@ test("the sign-in history signs another device out, and This wasn't me from the 
   await server.api.logIn(email, await masterPasswordHash(server.http, { email, password: PASSWORD }));
 
   await page.goto(`${withEmail}/#/settings/security/sign-in-history`);
-  await expect(page.getByText("This device")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("This device").first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(/with your master password/).first()).toBeVisible();
   await expect(page.getByText("Sign-ins are kept 90 days.")).toBeVisible();
   const signOut = page.getByRole("button", { name: "Sign out this device" });
