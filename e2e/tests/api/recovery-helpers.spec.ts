@@ -334,6 +334,11 @@ test("Ben checks in and hands his half to Ana's new device, which finishes with 
   const approval = { ...message(id, 1, "approval", hash), handOff: handOff(heard, ben.half) };
   refused(await send(helper, "approve", { ...approval, mac: randomBytes(32).toString("base64") }), "helper key");
   ok(await send(helper, "approve", approval));
+  // Stopping would cancel the request Ben approved, so while it's going on
+  // a session alone can't: it takes his master password.
+  const stop = (data?: object) => api.call(helper, "DELETE", helping + "/" + checked.id, data);
+  refused(await stop(), "You approved a request that's still going on. Type your master password to stop helping.");
+  refused(await stop({ masterPasswordHash: ana.password }), "Invalid password");
   stage(await back(), "waiting");
   await server.age(id, 25);
   stage(await back(), "email");
@@ -422,6 +427,19 @@ test("five named helpers, Strict, MSP staff and servers without a seal or email"
     expect((await waitForMessage(email, /invitation to help/)).text).toContain("wants you as a helper");
   }
   refused(await invite(ana, strict.email), "five helpers");
+  // A seal key file that doesn't open what's stored is a wrong file as often
+  // as a lost one: helpers are off for that run and nothing is cleared, so
+  // the right file brings them back as they were.
+  await confirmHelper(await extension(await server.person("zoe")), "Yan");
+  const sealed = "SELECT COUNT(*) FROM keykeeper_recovery_helpers WHERE server_half_sealed IS NOT NULL";
+  const stored = await server.read(sealed);
+  expect(stored).toBeGreaterThan(0);
+  const wrong = path.join(folder, "wrong");
+  fs.writeFileSync(wrong, randomBytes(32).toString("base64") + "\n", { mode: 0o600 });
+  await server.stop();
+  await server.start({ KK_RECOVERY_SEAL_KEY_FILE: wrong });
+  refused(await invite(ana, strict.email), "Helpers aren't set up on this server.");
+  expect(await server.read(sealed)).toBe(stored);
   await server.stop();
   await server.start({ KK_RECOVERY_SEAL_KEY_FILE: "" });
   refused(await invite(ana, strict.email), "Helpers aren't set up on this server.");
@@ -431,6 +449,8 @@ test("five named helpers, Strict, MSP staff and servers without a seal or email"
   // The tests after this one need the server as it was.
   await server.stop();
   await server.start({ KK_RECOVERY_SEAL_KEY_FILE: file });
+  expect(await server.read(sealed)).toBe(stored);
+  refused(await invite(ana, strict.email), "five helpers");
 });
 
 /** Waits until the newest notice about someone's helpers says `words`. */
