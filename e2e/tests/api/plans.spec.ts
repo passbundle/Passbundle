@@ -1243,10 +1243,12 @@ test.describe("where plans are enforced", () => {
       expect(org.enabled).toBe(true);
       expect(org.keykeeperPlan).toEqual(covered);
     }
+    // Waiting to be let in: a seat, and nothing from it until they're
+    // confirmed.
     let profile = await profileOf(api, waiting);
     expect(profile.premium).toBe(false);
-    expect(profile.premiumFromOrganization).toBe(true);
-    expect(profile.keykeeperPlan).toEqual({ ...noPlan("free", true), storageGb: 5 });
+    expect(profile.premiumFromOrganization).toBe(false);
+    expect(profile.keykeeperPlan).toEqual(noPlan("free", true));
     profile = await profileOf(api, revoked);
     expect(profile.premium).toBe(false);
     expect(profile.premiumFromOrganization).toBe(false);
