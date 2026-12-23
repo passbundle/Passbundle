@@ -140,6 +140,12 @@ const withByte = (key, offset, value) => {
 };
 const format2 = withByte(acmePublic, 0, 2);
 const short = acmePublic.subarray(0, 1667);
+// A key whose halves aren't keys, each with the pin of exactly its bytes: an
+// ML-KEM-1024 coefficient that isn't below q (3,329; FIPS 203's modulus
+// check), and a P-384 point off the curve (its y's last bit changed).
+const badMlKem = Buffer.from(acmePublic);
+badMlKem.set([0xff, 0xff, 0xff], 3);
+const offCurve = withByte(acmePublic, 1667, acmePublic[1667] ^ 0x01);
 const rsaAnswer = { publicKey: b64(oldRsaPublicKey) };
 const answer = (keykeeperKemPublicKey) => ({ ...rsaAnswer, keykeeperKemPublicKey });
 
@@ -191,6 +197,18 @@ const checks = [
   },
   { why: "a key of format 2, with the pin of exactly its bytes", answer: answer(b64(format2)), pin: pinOf(format2), takes: false },
   { why: "1,667 bytes, with the pin of exactly those bytes", answer: answer(b64(short)), pin: pinOf(short), takes: false },
+  {
+    why: "an ML-KEM half with a coefficient not below q, with the pin of exactly its bytes",
+    answer: answer(b64(badMlKem)),
+    pin: pinOf(badMlKem),
+    takes: false,
+  },
+  {
+    why: "a P-384 point off the curve, with the pin of exactly its bytes",
+    answer: answer(b64(offCurve)),
+    pin: pinOf(offCurve),
+    takes: false,
+  },
   { why: "no hybrid key from the server", answer: rsaAnswer, pin, takes: false },
   { why: "an empty hybrid key", answer: answer(""), pin, takes: false },
   { why: "a hybrid key that isn't base64", answer: answer("not base64!"), pin, takes: false },
@@ -241,7 +259,12 @@ const opening = [
   { name: "the member's id in capitals", wrap: resetPasswordKey, context: [organizationId, userId.toUpperCase()], refusedAt: "open" },
   { name: "the organization's id alone", wrap: resetPasswordKey, context: [organizationId], refusedAt: "open" },
   { name: "the tag with one bit changed", wrap: changed(raw.length - 1, raw[raw.length - 1] ^ 1), context, refusedAt: "open" },
-].map((r) => ({ ...r, outcome: "damaged" }));
+  // A format or suite this version doesn't know: made by a newer app, still
+  // refused.
+  { name: "format 2", wrap: changed(0, 2), context, refusedAt: "format" },
+  { name: "KEM MLKEM768-X25519 (0x647a)", wrap: changedU16(1, 0x647a), context, refusedAt: "suite" },
+  { name: "AEAD ChaCha20Poly1305 (0x0003)", wrap: changedU16(5, 0x0003), context, refusedAt: "suite" },
+].map((r) => ({ ...r, outcome: r.refusedAt === "format" || r.refusedAt === "suite" ? "newer" : "damaged" }));
 
 // What the server takes as a membership's `resetPasswordKey` in Acme
 // (enrolling, accepting an invitation, the install command's join, single
@@ -263,9 +286,11 @@ const serverForms = [
   { name: "PQ1. in capitals", value: `PQ1.${resetPasswordKey.slice(4)}`, refused: "form" },
   { name: "a line break in the base64", value: `pq1.${resetPasswordKey.slice(4, 80)}\n${resetPasswordKey.slice(80)}`, refused: "form" },
   { name: "1,784 bytes", value: `pq1.${b64(raw.subarray(0, raw.length - 1))}`, refused: "form" },
+  { name: "1,786 bytes", value: `pq1.${b64(Buffer.concat([raw, Buffer.from([0])]))}`, refused: "form" },
   { name: "format 2", value: changed(0, 2), refused: "form" },
   { name: "KEM MLKEM768-X25519 (0x647a)", value: changedU16(1, 0x647a), refused: "form" },
   { name: "KDF HKDF-SHA256 (0x0001)", value: changedU16(3, 0x0001), refused: "form" },
+  { name: "AEAD ChaCha20Poly1305 (0x0003)", value: changedU16(5, 0x0003), refused: "form" },
   { name: "the purpose byte says organization key", value: changed(7, 1), refused: "purpose" },
   { name: "a member's organization key (Acme's for Ben, purpose 1)", value: acmeForBen, refused: "purpose" },
   { name: "another organization's recovery key (Dev's, to Fabrikam)", value: devForFabrikam, refused: "recipient" },

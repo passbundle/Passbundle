@@ -261,8 +261,12 @@ func checkRecovery(dir string, v vectorsFile) {
 		if !isRefused {
 			fail("recovery: opening %q: opened", o.Name)
 		}
-		if why.at != o.RefusedAt || o.Outcome != "damaged" {
-			fail("recovery: opening %q: refused at %s, not %s", o.Name, why.at, o.RefusedAt)
+		outcome := "damaged"
+		if why.at == "format" || why.at == "suite" {
+			outcome = "newer"
+		}
+		if why.at != o.RefusedAt || o.Outcome != outcome {
+			fail("recovery: opening %q: refused at %s (%s), not %s (%s)", o.Name, why.at, outcome, o.RefusedAt, o.Outcome)
 		}
 		checks++
 	}

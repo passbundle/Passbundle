@@ -334,6 +334,8 @@ test.describe("changing the key of a member of an organization that removes the 
     // private form, opened with the organization's key, opens the member's
     // recovery key for this organization and member.
     expect(details.keykeeperUserId).toBe(member.userId);
+    // Never upstream's RSA private key, which opens nothing a recovery uses.
+    expect(details).not.toHaveProperty("encryptedPrivateKey");
     const recovered = openForRecovery(
       { id: org.id, kem: openHybridPrivateForm(org.key, details.keykeeperKemPrivateKey) },
       details.keykeeperUserId,
