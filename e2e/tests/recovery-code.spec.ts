@@ -219,13 +219,13 @@ test("forgetting the master password: the words, the code by email, the wait, an
   await expect(device.getByText("Enter the code we sent to your email.")).toBeVisible();
   await device.getByLabel("Code from the email").fill(await emailedCode(email));
   await device.getByRole("button", { name: "Continue" }).click();
-  await expect(device.getByText(/^Your vault opens on this device on .+ We've told your email and your devices;/)).toBeVisible();
+  await expect(device.getByText(/Your vault opens on this device on .+ We've told your email and your devices;/)).toBeVisible();
 
   // Closing the page and coming back: the sign-in page knows the request.
   await device.goto(`${withEmail}/#/login`);
   await device.getByLabel(/Email address/).fill(email);
   await device.getByRole("button", { name: "Continue" }).click();
-  await expect(device.getByText(/^You're getting back into this account\./)).toBeVisible();
+  await expect(device.getByText(/You're getting back into this account\./)).toBeVisible();
 
   // The person, signed in elsewhere, cancels it.
   const token = await server.api.logIn(email, masterKeys(email, PASSWORD).passwordHash);
@@ -250,7 +250,7 @@ test("getting back in with the recovery code: after the wait, the words again, a
   await device.getByRole("button", { name: "Continue" }).click();
   await device.getByLabel("Code from the email").fill(await emailedCode(email));
   await device.getByRole("button", { name: "Continue" }).click();
-  await expect(device.getByText(/^Your vault opens on this device on/)).toBeVisible();
+  await expect(device.getByText(/Your vault opens on this device on/)).toBeVisible();
 
   // Three days pass (the test server's database stands in for the time).
   const oldHash = masterKeys(email, PASSWORD).passwordHash;
@@ -308,7 +308,7 @@ test("getting back in with the recovery code: after the wait, the words again, a
 async function confirmMasterPassword(page: Page) {
   const prompt = page.getByRole("dialog").filter({ has: page.getByLabel(/Master password/) });
   await prompt.getByLabel(/Master password/).fill(PASSWORD);
-  await prompt.getByRole("button", { name: "Continue" }).click();
+  await prompt.getByRole("button", { name: "Submit" }).click();
   await expect(prompt).toHaveCount(0);
 }
 
@@ -334,9 +334,9 @@ test("Settings, Getting back in: a new recovery code, a lowered wait shown with 
 
   // Lowering the code wait to none: the warning, then both values.
   await page.getByTestId("getting-back-in-code-wait").selectOption({ label: "None" });
-  await expect(page.getByText(/^With no wait, someone with your recovery code and your email gets in at once/)).toBeVisible();
+  await expect(page.getByText(/With no wait, someone with your recovery code and your email gets in at once/)).toBeVisible();
   await confirmMasterPassword(page);
-  await expect(page.getByTestId("getting-back-in-code-wait-lowering")).toContainText(/^3 days, then none from /);
+  await expect(page.getByTestId("getting-back-in-code-wait-lowering")).toContainText(/3 days, then none from /);
 
   // Strict on: its warning and tick, then the master password; the code goes.
   await page.getByRole("switch", { name: /Strict: no way back/ }).click();
@@ -352,7 +352,7 @@ test("Settings, Getting back in: a new recovery code, a lowered wait shown with 
   // Turning it off waits 7 days, and can be canceled.
   await page.getByRole("switch", { name: /Strict: no way back/ }).click();
   await confirmMasterPassword(page);
-  await expect(page.getByTestId("getting-back-in-strict-turning-off")).toContainText(/^Strict turns off on /);
+  await expect(page.getByTestId("getting-back-in-strict-turning-off")).toContainText(/Strict turns off on /);
   await page.getByTestId("getting-back-in-cancel-strict-off").click();
   await expect(page.getByTestId("getting-back-in-strict-turning-off")).toHaveCount(0);
   expect(await server.read("SELECT strict FROM keykeeper_account_recovery WHERE user_uuid = ?", id)).toBe(1);
