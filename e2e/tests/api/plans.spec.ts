@@ -1530,8 +1530,9 @@ test.describe("where plans are enforced", () => {
     expect((await api.call(admin, "GET", `/api/keykeeper/plan?organization=${clientId}`)).status).toBe(404);
     const ownNow = (await operator.read("organizations", clientId)).body;
     expect(ownNow).toMatchObject({ state: "trial", coveredBy: null });
-    // Its own row, long ended, is the one it has: with the 30 days on it.
-    expect(ownNow.plan).toMatchObject({ plan: "business", standing: "until", freeWhy: "trial", setBy: "server" });
+    // Its own row, long ended, is the one it has: with the 30 days on it,
+    // and still the operator's, since the operator set it.
+    expect(ownNow.plan).toMatchObject({ plan: "business", standing: "until", freeWhy: "trial", setBy: "operator" });
     // The MSP's staff are still the pool's.
     expect((await profileOf(api, tech)).premiumFromOrganization).toBe(true);
     expect((await profileOf(api, admin)).premiumFromOrganization).toBe(true);
