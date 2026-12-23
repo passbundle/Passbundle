@@ -254,6 +254,9 @@ const child = spawn(paths.serverBin, [], {
   env: {
     PATH: process.env.PATH,
     DATA_FOLDER: data,
+    ...(keptData && process.env.KK_RECOVERY_SEAL_KEY_FILE
+      ? { RECOVERY_SEAL_KEY_FILE: process.env.KK_RECOVERY_SEAL_KEY_FILE }
+      : {}),
     // PostgreSQL, or another server's SQLite file, instead of a fresh SQLite
     // file in this server's data folder (databaseUrl, above).
     ...(database ? { DATABASE_URL: database } : {}),
