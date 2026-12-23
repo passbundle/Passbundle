@@ -13,6 +13,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -249,7 +250,33 @@ func checkLegacyContacts(dir string, words []string, readers map[string]reader, 
 		}
 	}
 
+	// A refusal of the context (another entry, grantor, or contact, or the
+	// ids in another form) must carry a valid wrap's exact bytes: one that
+	// changed them too would test nothing about the context.
+	trueContext := func(context []string) bool {
+		for _, w := range lc.Wraps {
+			if slices.Equal(context, w.Context) {
+				return true
+			}
+		}
+		return false
+	}
+	validWrap := func(text string) bool {
+		for _, w := range lc.Wraps {
+			if text == w.Wrap {
+				return true
+			}
+		}
+		return false
+	}
+	contextRefusals := 0
 	for _, r := range lc.Refusals {
+		if r.RefusedAt == "open" && !trueContext(r.Context) {
+			if !validWrap(r.Wrap) {
+				fail("legacy contacts: %s: refused for its context, but its bytes aren't a valid wrap's", r.Name)
+			}
+			contextRefusals++
+		}
 		me, ok := readers[r.Reader]
 		if !ok {
 			fail("legacy contacts: %s: no key %q", r.Name, r.Reader)
@@ -283,5 +310,9 @@ func checkLegacyContacts(dir string, words []string, readers map[string]reader, 
 		}
 		checks++
 	}
-	fmt.Printf("Legacy contacts: %d wraps, %d refusals, %d server checks.\n", len(lc.Wraps), len(lc.Refusals), len(lc.ServerChecks))
+	if contextRefusals == 0 {
+		fail("legacy contacts: no refusal of the context")
+	}
+	fmt.Printf("Legacy contacts: %d wraps, %d refusals (%d of the context), %d server checks.\n",
+		len(lc.Wraps), len(lc.Refusals), contextRefusals, len(lc.ServerChecks))
 }

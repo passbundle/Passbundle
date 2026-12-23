@@ -205,6 +205,16 @@ export class Api {
   }
 
   /**
+   * A legacy contact's key as the grantor's web vault would store it: the one
+   * stand-in for a wrap (standInHybridWrap), of purpose 3, naming the
+   * contact's current hybrid public key, which is what the server checks
+   * (DESIGN.md, "Legacy contacts", "On the hybrid wrap").
+   */
+  async legacyContactKeyFor(caller: { token: string }, contactUserId: string): Promise<string> {
+    return standInHybridWrap(await this.kemPublicKey(caller, contactUserId), "legacyContact");
+  }
+
+  /**
    * The organization key an owner's or admin's app would store for someone:
    * the one stand-in for it (standInHybridWrap), naming their current hybrid
    * public key, which the server checks. Pass the person, their user id, or

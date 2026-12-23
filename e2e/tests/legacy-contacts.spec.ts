@@ -34,6 +34,18 @@ async function legacyContactsPage(page: Page) {
   await expect(page.getByTestId("keykeeper-add-legacy-contact")).toBeVisible({ timeout: 30_000 });
 }
 
+/**
+ * The phrase the account's own Settings, My account, shows: over its
+ * quantum-safe key, which its browser makes from its own seed, so it never
+ * comes from the server.
+ */
+async function ownPhrase(page: Page): Promise<string> {
+  await page.goto("/#/settings/account");
+  const phrase = page.locator("app-account-fingerprint code");
+  await expect(phrase).toHaveText(hybridFingerprintPhrase, { timeout: 30_000 });
+  return (await phrase.textContent())!.trim();
+}
+
 /** The row of someone in one of the page's two lists. */
 const rowOf = (page: Page, email: string) => page.getByRole("row").filter({ hasText: email });
 
@@ -77,14 +89,19 @@ test("a legacy contact confirmed after an 8-word phrase views the grantor's item
   await expect(saved).toBeHidden();
 
   // The grantor names both, and confirms each after reading its phrase:
-  // eight words, over the contact's quantum-safe key.
+  // eight words, over the contact's quantum-safe key, the same phrase the
+  // contact's own Settings shows.
+  const phrases = new Map<string, string>();
+  for (const contact of [viewer, heir]) {
+    phrases.set(contact.user.email, await ownPhrase(contact.page));
+  }
   await legacyContactsPage(grantor.page);
   await name(grantor.page, viewer.user.email, "View");
   await name(grantor.page, heir.user.email, "Takeover");
   for (const contact of [viewer, heir]) {
     await option(grantor.page, contact.user.email, "Confirm");
     const confirm = grantor.page.getByRole("dialog");
-    await expect(confirm.locator("code")).toHaveText(hybridFingerprintPhrase);
+    await expect(confirm.locator("code")).toHaveText(phrases.get(contact.user.email)!);
     await confirm.getByRole("button", { name: "Confirm" }).click();
     await expect(confirm).toBeHidden();
     await expect(rowOf(grantor.page, contact.user.email)).not.toContainText("Needs confirmation");

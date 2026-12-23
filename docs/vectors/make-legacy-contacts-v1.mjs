@@ -317,6 +317,7 @@ const serverChecks = [
   { name: "the wrap after the key change", wrap: afterKeyChange.wrap, taken: true, refusal: null },
   { name: "the old type 4 (RSA-OAEP with SHA-1)", wrap: oldRsaWrap, taken: false, refusal: "rsa" },
   { name: "type 3 (RSA-OAEP with SHA-256)", wrap: `3.${oldRsaWrap.slice(2)}`, taken: false, refusal: "rsa" },
+  { name: "type 5 (RSA-OAEP with SHA-256 and a MAC)", wrap: `5.${oldRsaWrap.slice(2)}|AAAA`, taken: false, refusal: "rsa" },
   { name: "type 6 (RSA-OAEP with SHA-1 and a MAC)", wrap: `6.${oldRsaWrap.slice(2)}|AAAA`, taken: false, refusal: "rsa" },
   { name: "a type 2 string", wrap: cleo.privateFormType2, taken: false, refusal: "form" },
   { name: "empty", wrap: "", taken: false, refusal: "form" },
