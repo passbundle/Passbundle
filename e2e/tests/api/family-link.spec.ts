@@ -564,4 +564,68 @@ test.describe("on a server that doesn't enforce plans", () => {
     const view = await api.call(owner, "GET", linkPath(orgId));
     expect(view.body.joins.length).toBe(7);
   });
+
+  // Someone who left, or whom the family removed, back with a link they kept
+  // (DESIGN.md, "A family's invite link", automatic; "Offboarding").
+  test("someone who left the family and someone it removed, back with its automatic link, each wait for a tap", async ({
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const api = new Api(request);
+    const dan = await api.account("rejoin-dan");
+    const sofia = await api.account("rejoin-sofia");
+    const cousin = await api.account("rejoin-cousin");
+    const orgId = await newOrganization(api, dan, "Rivera Family", "family");
+    // "Anyone who has the link gets in without you."
+    const token = await makeLink(api, dan, orgId, { automatic: true });
+    const confirm = async (who: Account) => {
+      const entry = await waitingEntry(api, dan, who.email);
+      expectOk(
+        await api.call(dan, "POST", `/api/organizations/${orgId}/users/${entry.memberId}/confirm`, {
+          key: await api.orgKeyFor(dan, who),
+        }),
+      );
+      return entry.memberId as string;
+    };
+
+    // Both join with the link and are let in, as automatic says.
+    for (const [who, n] of [
+      [sofia, 1],
+      [cousin, 2],
+    ] as const) {
+      const joined = await join(api, who, orgId, token, n);
+      expectOk(joined);
+      expect(joined.body.automatic).toBe(true);
+      expect((await waitingEntry(api, dan, who.email)).autoConfirm).toBe(true);
+    }
+    await confirm(sofia);
+    const cousinId = await confirm(cousin);
+
+    // Sofia leaves on her own; Dan removes the cousin. Each time, the link
+    // goes to one tap, until Dan turns automatic on again.
+    const automaticAgain = async () => {
+      const view = await api.call(dan, "GET", linkPath(orgId));
+      expect(view.body.automatic).toBe(false);
+      expectOk(await api.call(dan, "PUT", `${linkPath(orgId)}/approval`, { automatic: true, sealed: encString("again") }));
+    };
+    expectOk(await api.call(sofia, "POST", `/api/organizations/${orgId}/leave`));
+    await automaticAgain();
+    expectOk(await api.call(dan, "DELETE", `/api/organizations/${orgId}/users/${cousinId}`));
+    await automaticAgain();
+
+    // The link they kept still lets them ask, but nobody's app lets them back
+    // in on its own, with automatic on again: each waits for Dan's tap.
+    for (const [who, n] of [
+      [sofia, 3],
+      [cousin, 4],
+    ] as const) {
+      const joined = await join(api, who, orgId, token, n);
+      expectOk(joined);
+      expect(joined.body).toMatchObject({ status: 1, automatic: false });
+      expect((await waitingEntry(api, dan, who.email)).autoConfirm, `${who.email} back with the link`).toBe(false);
+    }
+    // Dan's tap lets them back in.
+    await confirm(sofia);
+    expect((await api.members(dan, orgId)).find((m) => m.email === sofia.email)?.status).toBe(2);
+  });
 });

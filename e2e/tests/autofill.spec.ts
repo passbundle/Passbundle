@@ -525,6 +525,75 @@ for (const codePage of codePages) {
   });
 }
 
+/** The code the menu inside the focused field shows now ("123 456"), or null. */
+async function menuCode(context: BrowserContext, page: Page): Promise<string | null> {
+  const list = page.frames().find((f) => f.url().endsWith("menu-list.html"));
+  if (!list) return null;
+  const cdp = await context.newCDPSession(list);
+  try {
+    const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
+    const stack: DeepNode[] = [root];
+    while (stack.length) {
+      const node = stack.pop()! as DeepNode & { children?: DeepNode[]; shadowRoots?: DeepNode[] };
+      if (isTotpCode(node)) return node.children?.[0]?.nodeValue ?? null;
+      stack.push(...(node.children ?? []), ...(node.shadowRoots ?? []));
+    }
+    return null;
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
+}
+
+// A code that runs out while the person is in the menu. Every 30 seconds
+// the menu shows the login's next code. It used to draw the whole list
+// again to do that, so the button the keyboard was on went away, and an
+// Enter pressed just then filled nothing: the code box tests above failed
+// now and then for it. Now the list changes the code in place, and the
+// pick fills the code it shows (DESIGN.md, "One-time codes never become
+// passwords"). This one waits for a code to run out with the keyboard on
+// the login's button, then picks it.
+test("a login's code that runs out while the menu is open still fills when picked", async ({
+  context,
+  extensionId,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  const user = userFor("code-runs-out", testInfo.repeatEachIndex);
+  const web = await createAccount(context, user);
+  await addLogin(web, withKey);
+  await web.close();
+  await logInPopup(await openPopup(context, extensionId), user);
+
+  const page = await context.newPage();
+  await page.goto(`${withKey.uri}/otp-tagged.html`);
+  await waitForExtensionScan(context, page, "code");
+  await page.bringToFront();
+  await page.locator("#code").click();
+
+  // Into the menu, onto the login's code, as a person does with the keyboard.
+  await expect.poll(() => menuCode(context, page), { timeout: 15_000 }).not.toBeNull();
+  const focusLeftThePage = () => page.evaluate(() => document.activeElement?.tagName !== "INPUT");
+  await expect(async () => {
+    if (!(await focusLeftThePage())) {
+      await page.keyboard.press("ArrowDown");
+    }
+    await expect.poll(focusLeftThePage, { timeout: 1000 }).toBe(true);
+  }).toPass({ timeout: 10_000 });
+
+  // The code it shows runs out, and the menu shows the next one.
+  const first = await menuCode(context, page);
+  await expect.poll(() => menuCode(context, page), { timeout: 40_000 }).not.toBe(first);
+
+  // Enter, with nothing else pressed: the login's button still has the keyboard.
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => page.locator("#code").inputValue(), {
+      timeout: 5_000,
+      message: "the code box after Enter on the menu's code, just after the code changed",
+    })
+    .toBe(totp(withKey.totp, Date.now()));
+  await page.close();
+});
+
 // A masked box the page calls only "Verification", six characters long,
 // beside the password: what's typed there is never the password to save.
 // Up to three tries, like the calibration: upstream's detector sometimes

@@ -51,6 +51,24 @@ export class Operator {
     return found!.id;
   }
 
+  /**
+   * Invites an address from the admin page, as the operator lets someone in
+   * on a server that isn't taking new accounts.
+   */
+  async invite(email: string) {
+    const invited = await this.http.post("/admin/invite", { data: { email } });
+    expect(invited.status(), await invited.text()).toBe(200);
+  }
+
+  /** Whether the server has an account, or an invitation's place, for this address. */
+  async hasAccount(email: string): Promise<boolean> {
+    const users = await this.http.get("/admin/users");
+    expect(users.status(), "the admin page's list of accounts").toBe(200);
+    return ((await users.json()) as { email: string }[]).some(
+      (user) => user.email.toLowerCase() === email.toLowerCase(),
+    );
+  }
+
   /** Gives a person Premium, paid for a month ahead. */
   async givePremium(email: string) {
     const id = await this.userId(email);
