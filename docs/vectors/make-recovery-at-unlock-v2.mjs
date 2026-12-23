@@ -222,6 +222,10 @@ const checks = [
 const pinForms = [
   { why: "the install command's pin", value: pin, pin },
   { why: "with spaces around it", value: ` ${pin} `, pin },
+  // Only spaces are trimmed: any other white space around it is no pin.
+  { why: "with a tab before it", value: `\t${pin}`, pin: null },
+  { why: "with a line break after it", value: `${pin}\n`, pin: null },
+  { why: "with a no-break space before it", value: `\u00a0${pin}`, pin: null },
   { why: "an install command's pin from before, of its RSA key: a pin, which matches nothing", value: oldPin, pin: oldPin },
   { why: "with base64's padding", value: `${pin}=`, pin: null },
   { why: "one character short", value: pin.slice(0, 42), pin: null },

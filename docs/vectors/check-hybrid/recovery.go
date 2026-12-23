@@ -95,7 +95,8 @@ func pinOf(publicKey []byte) string {
 }
 
 // pinForm is a pin as an administrator set it, if it is one: 43 base64url
-// characters, with spaces around them trimmed.
+// characters, with spaces around them trimmed, and only spaces (U+0020): any
+// other white space around it is no pin.
 func pinForm(value string) (string, bool) {
 	trimmed := strings.Trim(value, " ")
 	return trimmed, pinRe.MatchString(trimmed)
