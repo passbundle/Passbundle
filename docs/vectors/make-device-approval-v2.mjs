@@ -154,7 +154,7 @@ if (hybridV1.keys.find((k) => k.name === "request").publicKey !== b64(requestPub
 
 // The approval: the account's user key (64 bytes, version 1's), wrapped to
 // the request's public key, purpose 4, context the request's id and the
-// account's email in lower case.
+// account's email, trimmed and in lower case.
 const userKey = bytes(0x40, 64);
 const context = [REQUEST_ID, EMAIL];
 const wrap = hybridWrap(requestPart, PURPOSE, context, userKey);
@@ -227,7 +227,7 @@ try {
 
 const out = {
   description:
-    "Approving a sign-in from another device, the approving side, version 2: DESIGN.md, \"Approving a sign-in from another device\", \"Quantum-safe requests\". The request's hybrid key pair (MLKEM1024-P384, an official vector's seed), the fingerprint phrase both devices show (5 words), the user key wrapped to the request's public key (purpose 4, \"sign-in approval\"; context the request's id and the account's email in lower case), and public keys the approving devices refuse, with whether the server refuses each too. Made by docs/vectors/make-device-approval-v2.mjs with Node's crypto and EFF's long word list; checked by check-hybrid (Go).",
+    "Approving a sign-in from another device, the approving side, version 2: DESIGN.md, \"Approving a sign-in from another device\", \"Quantum-safe requests\". The request's hybrid key pair (MLKEM1024-P384, an official vector's seed), the fingerprint phrase both devices show (5 words), the user key wrapped to the request's public key (purpose 4, \"sign-in approval\"; context the request's id and the account's email, trimmed and in lower case), and public keys the approving devices refuse, with whether the server refuses each too. Made by docs/vectors/make-device-approval-v2.mjs with Node's crypto and EFF's long word list; checked by check-hybrid (Go).",
   email: EMAIL,
   request: keyOf(REQUEST_ID, requestPart, requestPublic),
   otherRequest: keyOf(OTHER_REQUEST_ID, otherPart, otherPublic),

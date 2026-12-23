@@ -132,6 +132,12 @@ func requestPhrase(words []string, email string, publicKey []byte) (expanded []b
 	return expanded, indices, phrase
 }
 
+// The email as a sign-in approval's context names it: trimmed and in lower
+// case. (The phrase is upstream's: the email in lower case.)
+func contextEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
 // HPKE's key schedule (RFC 9180, 5.1), base mode, for MLKEM1024-P384,
 // HKDF-SHA384, AES-256-GCM, written with crypto/hkdf apart from crypto/hpke:
 // the AEAD key and the base nonce.
@@ -208,8 +214,10 @@ func checkApproval(what string, me reader, purpose int, context []string, part k
 func checkDeviceApproval(dir string, words []string, v vectorsFile) {
 	var a deviceApprovalFile
 	readJSON(filepath.Join(dir, "device-approval-v2.json"), &a)
-	if a.Email != strings.ToLower(a.Email) {
-		fail("device approval: the account's email isn't in lower case")
+	// A sign-in approval's context names the account's email trimmed and in
+	// lower case (DESIGN.md, "Formats", purpose 4).
+	if a.Email != contextEmail(a.Email) {
+		fail("device approval: the account's email isn't trimmed and in lower case")
 	}
 	request := checkRequestKey("device approval: the request", a.Request)
 	other := checkRequestKey("device approval: the other request", a.OtherRequest)
@@ -306,7 +314,7 @@ func checkDeviceSignIn(dir string, words []string, a deviceApprovalFile, approva
 	// This request is device-approval-v2.json's other request, and that file's
 	// own request is the other request here.
 	same("device sign-in: the request is device-approval-v2.json's other request", me.publicKey, approvalsOther.publicKey)
-	if s.Request.ID != a.OtherRequest.ID || s.Email != a.Email {
+	if s.Request.ID != a.OtherRequest.ID || s.Email != a.Email || s.Email != contextEmail(s.Email) {
 		fail("device sign-in: the request's id or the email isn't device-approval-v2.json's")
 	}
 

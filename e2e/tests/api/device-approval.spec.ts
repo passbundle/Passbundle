@@ -414,7 +414,7 @@ test("an approval carries only the quantum-safe wrap to its request's key: never
   for (const [key, said] of [
     [encString("user-key"), "isn't a quantum-safe shared key this server takes"],
     [short, "isn't a quantum-safe shared key this server takes"],
-    [toAnother, "isn't for this person's current key"],
+    [toAnother, "was made for another sign-in request, so nothing was kept"],
     [asOrganizationKey, "was made for something else"],
   ]) {
     const refused = await answer(api, laptop, laptop.device, a, true, key);

@@ -8,7 +8,8 @@
 // vault, the extension, and the command-line tool do when they ask. The
 // request's hybrid key pair (MLKEM1024-P384) and the fingerprint phrase shown
 // for it; the user key an approving device wraps to it (purpose 4, "sign-in
-// approval", context the request's id and the account's email in lower case);
+// approval", context the request's id and the account's email, trimmed and in
+// lower case);
 // the account's private key that user key must open before our apps keep
 // anything, and another account's that it doesn't; and the approvals the
 // asking device refuses, each named by where opening refuses it, as
@@ -121,6 +122,15 @@ if (approvalV2.approval.userKey !== hex(userKey) || hex(Buffer.from(signinV1.app
 }
 const context = [REQUEST_ID, EMAIL];
 const wrap = hybridWrap(requestPart, PURPOSE, context, userKey);
+// An approval made by a device that didn't put the email in lower case, read
+// here as every asking device reads it (lower case). It reuses the request's
+// one official encapsulation, so its ciphertext is the approval's and only the
+// tag differs: test data, which protects nothing, and the refusal then depends
+// on the context alone.
+const madeWithCapitals = hybridWrap(requestPart, PURPOSE, [REQUEST_ID, "Dana@Example.TEST"], userKey);
+if (madeWithCapitals.slice(0, -24) !== wrap.slice(0, -24) || madeWithCapitals === wrap) {
+  throw new Error("the approval made with capitals isn't the approval with another tag");
+}
 
 // The account's keys as the server's sign-in answer carries them
 // (`PrivateKey`, the RSA private key every account keeps for upstream's SDK,
@@ -166,18 +176,18 @@ const refused = [
   { why: "the purpose byte says organization key", key: changed(7, 1), refusedAt: "purpose" },
   { why: "the purpose byte says legacy contact", key: changed(7, 3), refusedAt: "purpose" },
   { why: "wrapped to another request's key (device-approval-v2.json's approval)", key: approvalV2.approval.key, refusedAt: "recipient" },
-  { why: "for another request: read as this request, made for the other", key: wrap, context: [OTHER_REQUEST_ID, EMAIL], refusedAt: "open" },
-  { why: "for another account's email", key: wrap, context: [REQUEST_ID, "lee@example.test"], refusedAt: "open" },
-  { why: "read with the email in capitals, as a device that didn't lower-case it would", key: wrap, context: [REQUEST_ID, "Dana@Example.TEST"], refusedAt: "open" },
-  { why: "the request's id in capitals", key: wrap, context: [REQUEST_ID.toUpperCase(), EMAIL], refusedAt: "open" },
-  { why: "the ids swapped", key: wrap, context: [EMAIL, REQUEST_ID], refusedAt: "open" },
+  { why: "made for this request, read as the other request", key: wrap, context: [OTHER_REQUEST_ID, EMAIL], refusedAt: "open" },
+  { why: "made for this request, read for another account's email", key: wrap, context: [REQUEST_ID, "lee@example.test"], refusedAt: "open" },
+  { why: "made by an approving device that didn't put the email in lower case", key: madeWithCapitals, refusedAt: "open" },
+  { why: "made for this request, read with its id in capitals", key: wrap, context: [REQUEST_ID.toUpperCase(), EMAIL], refusedAt: "open" },
+  { why: "made for this request, read with the context's fields swapped", key: wrap, context: [EMAIL, REQUEST_ID], refusedAt: "open" },
   { why: "the ciphertext with one bit changed", key: changed(40 + 1665, (b) => b ^ 1), refusedAt: "open" },
   { why: "the tag with one bit changed", key: changed(WRAP_LEN - 1, (b) => b ^ 1), refusedAt: "open" },
 ].map((r) => ({ ...r, outcome: r.refusedAt === "format" || r.refusedAt === "suite" ? "newer" : "damaged" }));
 
 const out = {
   description:
-    "Signing in with a device, the asking side, version 2: DESIGN.md, \"Approving a sign-in from another device\", \"Quantum-safe requests\". The request's hybrid key pair (MLKEM1024-P384, an official vector's seed) and its fingerprint phrase (5 words), the user key an approving device wraps to it (purpose 4, \"sign-in approval\"; context the request's id and the account's email in lower case), the account's private key that user key opens and another account's it doesn't, and the approvals the asking device refuses, with where. Made by docs/vectors/make-device-signin-v2.mjs with Node's crypto and EFF's long word list; checked by check-hybrid (Go).",
+    "Signing in with a device, the asking side, version 2: DESIGN.md, \"Approving a sign-in from another device\", \"Quantum-safe requests\". The request's hybrid key pair (MLKEM1024-P384, an official vector's seed) and its fingerprint phrase (5 words), the user key an approving device wraps to it (purpose 4, \"sign-in approval\"; context the request's id and the account's email, trimmed and in lower case), the account's private key that user key opens and another account's it doesn't, and the approvals the asking device refuses, with where. Made by docs/vectors/make-device-signin-v2.mjs with Node's crypto and EFF's long word list; checked by check-hybrid (Go).",
   // The access code: this many characters from these, at random (upstream's
   // generator's letters and digits without look-alikes), as version 1.
   accessCode: signinV1.accessCode,
