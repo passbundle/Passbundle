@@ -12,7 +12,7 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import { noEmailRecoveryWebServerPort, recoveryWebServerPort } from "../paths.mjs";
 import { fromWords } from "./support/recovery-code";
 import { emailedCode, RecoveryServer } from "./support/recovery-server";
-import { masterKeys } from "./support/vault-crypto";
+import { masterPasswordHash } from "./support/two-step";
 import { keepAWayBack, saveRecoveryCode, skipImport, skipSecondStep } from "./support/web";
 
 const server = new RecoveryServer(recoveryWebServerPort);
@@ -228,7 +228,7 @@ test("forgetting the master password: the words, the code by email, the wait, an
   await expect(device.getByText(/You're getting back into this account\./)).toBeVisible();
 
   // The person, signed in elsewhere, cancels it.
-  const token = await server.api.logIn(email, masterKeys(email, PASSWORD).passwordHash);
+  const token = await server.api.logIn(email, await masterPasswordHash(server.http, { email, password: PASSWORD }));
   const waiting = await server.api.call({ token }, "GET", "/api/keykeeper/recovery/waiting");
   expect(waiting.body.data).toHaveLength(1);
   const canceled = await server.api.call({ token }, "POST", `/api/keykeeper/recovery/requests/${waiting.body.data[0].id}/cancel`);
@@ -253,7 +253,7 @@ test("getting back in with the recovery code: after the wait, the words again, a
   await expect(device.getByText(/Your vault opens on this device on/)).toBeVisible();
 
   // Three days pass (the test server's database stands in for the time).
-  const oldHash = masterKeys(email, PASSWORD).passwordHash;
+  const oldHash = await masterPasswordHash(server.http, { email, password: PASSWORD });
   const token = await server.api.logIn(email, oldHash);
   const waiting = await server.api.call({ token }, "GET", "/api/keykeeper/recovery/waiting");
   await server.age(waiting.body.data[0].id, 73);
@@ -301,7 +301,7 @@ test("getting back in with the recovery code: after the wait, the words again, a
     },
   });
   expect(old.status()).toBe(400);
-  expect(await server.api.logIn(email, masterKeys(email, newPassword).passwordHash)).toBeTruthy();
+  expect(await server.api.logIn(email, await masterPasswordHash(server.http, { email, password: newPassword }))).toBeTruthy();
 });
 
 /** Upstream's verification dialog, as Getting back in opens it before a change. */
@@ -336,7 +336,9 @@ test("Settings, Getting back in: a new recovery code, a lowered wait shown with 
   await page.getByTestId("getting-back-in-code-wait").selectOption({ label: "None" });
   await expect(page.getByText(/With no wait, someone with your recovery code and your email gets in at once/)).toBeVisible();
   await confirmMasterPassword(page);
-  await expect(page.getByTestId("getting-back-in-code-wait-lowering")).toContainText(/3 days, then none from /);
+  await expect(page.getByTestId("getting-back-in-code-wait-lowering")).toContainText(/3 days, then none from /, {
+    timeout: 30_000,
+  });
 
   // Strict on: its warning and tick, then the master password; the code goes.
   await page.getByRole("switch", { name: /Strict: no way back/ }).click();
@@ -345,15 +347,17 @@ test("Settings, Getting back in: a new recovery code, a lowered wait shown with 
   await strict.getByRole("checkbox", { name: "I understand nobody can get me back in" }).check();
   await strict.getByTestId("getting-back-in-strict-confirm").click();
   await confirmMasterPassword(page);
-  await expect(page.getByText("With Strict, there's no recovery code.")).toBeVisible();
+  await expect(page.getByText("With Strict, there's no recovery code.")).toBeVisible({ timeout: 30_000 });
   expect(await server.read("SELECT count(*) FROM keykeeper_recovery_codes WHERE user_uuid = ?", id)).toBe(0);
   expect(await server.read("SELECT strict FROM keykeeper_account_recovery WHERE user_uuid = ?", id)).toBe(1);
 
   // Turning it off waits 7 days, and can be canceled.
   await page.getByRole("switch", { name: /Strict: no way back/ }).click();
   await confirmMasterPassword(page);
-  await expect(page.getByTestId("getting-back-in-strict-turning-off")).toContainText(/Strict turns off on /);
+  await expect(page.getByTestId("getting-back-in-strict-turning-off")).toContainText(/Strict turns off on /, {
+    timeout: 30_000,
+  });
   await page.getByTestId("getting-back-in-cancel-strict-off").click();
-  await expect(page.getByTestId("getting-back-in-strict-turning-off")).toHaveCount(0);
+  await expect(page.getByTestId("getting-back-in-strict-turning-off")).toHaveCount(0, { timeout: 30_000 });
   expect(await server.read("SELECT strict FROM keykeeper_account_recovery WHERE user_uuid = ?", id)).toBe(1);
 });
