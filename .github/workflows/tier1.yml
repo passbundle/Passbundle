@@ -666,6 +666,21 @@ jobs:
           node meta/docs/vectors/make-device-signin-v1.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - meta/docs/vectors/device-signin-v1.json
           node meta/docs/vectors/check-device-signin-vectors.mjs meta/docs/vectors/device-signin-v1.json .
           cmp meta/docs/vectors/device-signin-v1.json passbundle-apps/core/tests/vectors/device-signin-v1.json
+      # Enrolling in account recovery at unlock in our apps, version 1 (RSA,
+      # before piece 2): the vectors as their generator makes them, checked
+      # with upstream's own crypto, and the apps' copy. Nothing reads them
+      # since piece 2; they stay until the apps' copy goes (DESIGN.md,
+      # "Enrolling at unlock", "Vectors"). A meta branch without them has
+      # nothing to compare.
+      - name: The apps' account recovery at unlock test vectors, as their generator makes them and as upstream's crypto opens them
+        run: |
+          if [ ! -e meta/docs/vectors/recovery-at-unlock-v1.json ]; then
+            echo "No account recovery at unlock vectors on this meta branch."
+            exit 0
+          fi
+          node meta/docs/vectors/make-recovery-at-unlock-v1.mjs | cmp - meta/docs/vectors/recovery-at-unlock-v1.json
+          node meta/docs/vectors/check-recovery-at-unlock-vectors.mjs meta/docs/vectors/recovery-at-unlock-v1.json .
+          cmp meta/docs/vectors/recovery-at-unlock-v1.json passbundle-apps/core/tests/vectors/recovery-at-unlock-v1.json
       # Account recovery, quantum-safe (DESIGN.md, "Account recovery (piece
       # 2)"): the web clients' copy of the vectors, which their unit test
       # (account-recovery.spec.ts, run below) reads, and the apps' copy,
