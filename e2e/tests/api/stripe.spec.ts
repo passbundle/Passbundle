@@ -247,6 +247,12 @@ async function stopServer(server: StripeServer | undefined) {
   const exited = new Promise((resolve) => server.process.once("exit", resolve));
   server.process.kill("SIGTERM");
   await exited;
+  // Where the servers' logs are kept (KK_SERVER_LOG, as CI keeps them on a
+  // failure), this server's goes with them, named for its port.
+  if (process.env.KK_SERVER_LOG && fs.existsSync(server.log)) {
+    const kept = path.join(path.dirname(process.env.KK_SERVER_LOG), `stripe-${server.port}-${path.basename(server.log)}`);
+    fs.copyFileSync(server.log, kept);
+  }
   fs.rmSync(server.dataDir, { recursive: true, force: true });
 }
 
@@ -465,7 +471,7 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     const paid = await api.call(person, "POST", "/api/keykeeper/plan/pay", { plan: "premium" });
     expect(paid.status, JSON.stringify(paid.body)).toBe(200);
     expect(Object.keys(paid.body)).toEqual(["url"]);
-    expect(paid.body.url).toMatch(new RegExp(`^${pagesBase}/c/pay/cs_test_`));
+    expect(paid.body.url, JSON.stringify(paid)).toMatch(new RegExp(`^${pagesBase}/c/pay/cs_test_`));
 
     // A customer, then a Checkout Session, and nothing else: form-encoded,
     // with the key as a bearer and the pinned version.
@@ -552,7 +558,7 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     const portalBefore = (await stripe.calls()).length;
     const managed = await api.call(person, "POST", "/api/keykeeper/plan/manage", {});
     expect(managed.status, JSON.stringify(managed.body)).toBe(200);
-    expect(managed.body.url).toMatch(new RegExp(`^${pagesBase}/p/session/`));
+    expect(managed.body.url, JSON.stringify(managed)).toMatch(new RegExp(`^${pagesBase}/p/session/`));
     const portal = await stripe.callsSince(portalBefore);
     expect(portal.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /v1/billing_portal/sessions"]);
     expect(portal[0]).toMatchObject({
@@ -631,7 +637,7 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     for (const plan of ["premium", "premium"]) {
       const again = await api.call(person, "POST", "/api/keykeeper/plan/pay", { plan });
       expect(again.status, JSON.stringify(again.body)).toBe(200);
-      expect(again.body.url).toMatch(new RegExp(`^${pagesBase}/p/session/`));
+      expect(again.body.url, JSON.stringify(again)).toMatch(new RegExp(`^${pagesBase}/p/session/`));
     }
     const calls = await stripe.callsSince(before);
     expect(calls.filter((c) => c.path === "/v1/checkout/sessions")).toEqual([]);
@@ -649,7 +655,7 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     const sessions = (await stripe.calls()).filter((c) => c.path === "/v1/checkout/sessions").length;
     const second = await api.call(early, "POST", "/api/keykeeper/plan/pay", { plan: "premium" });
     expect(second.status, JSON.stringify(second.body)).toBe(200);
-    expect(second.body.url).toMatch(new RegExp(`^${pagesBase}/p/session/`));
+    expect(second.body.url, JSON.stringify(second)).toMatch(new RegExp(`^${pagesBase}/p/session/`));
     expect((await stripe.calls()).filter((c) => c.path === "/v1/checkout/sessions").length).toBe(sessions);
     expect(await planOf(api, early)).toMatchObject({ plan: "premium", state: "active" });
 
@@ -657,7 +663,7 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     const { owner, orgId } = await paidFamily(api, "stripe-twice-family");
     const other = await api.call(owner, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "business" });
     expect(other.status, JSON.stringify(other.body)).toBe(200);
-    expect(other.body.url).toMatch(new RegExp(`^${pagesBase}/p/session/`));
+    expect(other.body.url, JSON.stringify(other)).toMatch(new RegExp(`^${pagesBase}/p/session/`));
   });
 
   test("eight days past due, two presses of Pay at once both get the portal, never a second subscription, and paying the old one brings it back", async ({
@@ -681,7 +687,7 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     );
     for (const answer of answers) {
       expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-      expect(answer.body.url).toMatch(new RegExp(`^${pagesBase}/p/session/`));
+      expect(answer.body.url, JSON.stringify(answer)).toMatch(new RegExp(`^${pagesBase}/p/session/`));
     }
     const calls = await stripe.callsSince(before);
     expect(calls.filter((c) => c.path === "/v1/checkout/sessions" && c.method === "POST")).toEqual([]);
@@ -693,7 +699,7 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     // next look (asking to pay looks first, and still sends them to manage it).
     await stripe.change(subscription.id, { status: "active", current_period_start: now, current_period_end: now + 365 * 86_400 });
     const again = await api.call(owner, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "families" });
-    expect(again.body.url).toMatch(new RegExp(`^${pagesBase}/p/session/`));
+    expect(again.body.url, JSON.stringify(again)).toMatch(new RegExp(`^${pagesBase}/p/session/`));
     expect(await planOf(api, owner, `?organization=${orgId}`)).toMatchObject({ plan: "families", state: "active" });
     expect(await stripe.subscriptionsOf(customer)).toHaveLength(1);
   });
@@ -718,7 +724,7 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     expect((await api.call(person, "GET", "/api/sync?excludeDomains=true")).body.profile.premium).toBe(true);
     // In grace, paying again is the portal, to fix the card.
     const again = await api.call(person, "POST", "/api/keykeeper/plan/pay", { plan: "premium" });
-    expect(again.body.url).toMatch(new RegExp(`^${pagesBase}/p/session/`));
+    expect(again.body.url, JSON.stringify(again)).toMatch(new RegExp(`^${pagesBase}/p/session/`));
 
     // The retry worked.
     await stripe.change(subscription.id, { status: "active" });
@@ -749,7 +755,7 @@ test.describe("where plans are enforced and Stripe is the payment provider", () 
     expect((await api.call(person, "GET", "/api/sync?excludeDomains=true")).body.profile.premium).toBe(false);
     // Over, they can pay again: a new checkout.
     const again = await api.call(person, "POST", "/api/keykeeper/plan/pay", { plan: "premium" });
-    expect(again.body.url).toMatch(new RegExp(`^${pagesBase}/c/pay/`));
+    expect(again.body.url, JSON.stringify(again)).toMatch(new RegExp(`^${pagesBase}/c/pay/`));
   });
 
   test("a former Business customer whose card was removed pays for Families, is refunded on day 3, and it ends on day 3, read on day 10 and after, with or without a newer attempt", async ({
