@@ -4,9 +4,10 @@
 // the sign-up form's first step is turned down in plain words with its
 // reason, the same for an address that has an account and one that doesn't,
 // with no email to either; the allowed email domains are never sent; the last
-// step keeps upstream's one answer for both; and a person invited to an
-// organization or as a legacy contact still makes their account, from the
-// emailed link, or from the form on a server that sends no email.
+// step keeps upstream's one answer for both; a person invited to an
+// organization still makes their account, from the emailed link, or from the
+// form on a server that sends no email, while the invitation is still there;
+// and a legacy contact's invitation reaches only someone with an account.
 import { randomUUID } from "node:crypto";
 
 import { type APIRequestContext, expect, request as apiRequest, test } from "@playwright/test";
@@ -29,6 +30,9 @@ const withAccount = at("has-account", "elsewhere.example.test");
 const noAccount = at("no-account", "elsewhere.example.test");
 
 const CLOSED = "This server isn't taking new accounts.";
+const CANCELED = "This invitation was canceled. Ask whoever sent it for a new one.";
+const NO_ACCOUNT_HERE =
+  "Your legacy contact needs an account here first, and this server isn't taking new accounts. Name someone who has one.";
 const NOT_THAT_ADDRESS = "New accounts aren't open for that address.";
 const UPSTREAM = "Registration not allowed or user already exists";
 
@@ -213,35 +217,69 @@ test("while sign-ups are closed, a person invited to an organization makes their
   expect(borrowed.status).toBe(400);
 });
 
-test("while sign-ups are closed, a person invited as a legacy contact makes their account from the emailed link", async () => {
+test("while sign-ups are closed, an organization's invitation its owner canceled makes no account", async () => {
   await server.start("closed", { mail: true });
+  const email = at("canceled", "elsewhere.example.test");
+  await invite(email);
+  const link = inviteParams(await waitForMessage(email, /Join Closed Co/));
+  const removed = await api.call(owner, "DELETE", `/api/organizations/${orgId}/users/${link.get("organizationUserId")}`);
+  expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+
+  const made = await lastStep(email, {
+    organizationUserId: link.get("organizationUserId")!,
+    orgInviteToken: link.get("token")!,
+  });
+  expect(made.status).toBe(400);
+  expect(JSON.parse(made.text).message).toBe(CANCELED);
+  const signIn = await http.post("/identity/connect/token", {
+    form: {
+      grant_type: "password",
+      username: email,
+      password: passwordOf(email),
+      scope: "api offline_access",
+      client_id: "web",
+      deviceType: "10",
+      deviceIdentifier: randomUUID(),
+      deviceName: "api-test",
+    },
+  });
+  expect(signIn.status(), "no account to sign in to").toBe(400);
+});
+
+test("while sign-ups are closed, a legacy contact's invitation reaches only someone with an account", async () => {
+  await server.start("closed", { mail: true });
+  // An address with no account here: turned down, and no email goes.
   const email = at("contact", "elsewhere.example.test");
-  const invited = await api.call(owner, "POST", "/api/emergency-access/invite", {
+  const refused = await api.call(owner, "POST", "/api/emergency-access/invite", {
     email,
     type: 1,
     waitTimeDays: 1,
   });
+  expect(refused.status).toBe(400);
+  expect(refused.body.message).toBe(NO_ACCOUNT_HERE);
+
+  // Someone with an account gets it, and accepts it signed in.
+  const invited = await api.call(owner, "POST", "/api/emergency-access/invite", {
+    email: withAccount,
+    type: 1,
+    waitTimeDays: 1,
+  });
   expect(invited.status, JSON.stringify(invited.body)).toBe(200);
-  const message = await waitForMessage(email, /Emergency access for Closed Owner/);
+  const message = await waitForMessage(withAccount, /Emergency access for Closed Owner/);
   const address = /https?:\/\/\S*accept-emergency\S*/.exec(message.text)?.[0];
   expect(address, message.text).toBeTruthy();
   const link = new URLSearchParams(address!.slice(address!.indexOf("?") + 1));
-  expect(link.get("email")).toBe(email);
-
-  const made = await lastStep(email, {
-    acceptEmergencyAccessId: link.get("id")!,
-    acceptEmergencyAccessInviteToken: link.get("token")!,
-  });
-  expect(made.status, made.text).toBe(200);
-
-  const token = await api.logIn(email, passwordOf(email));
+  const token = await api.logIn(withAccount, passwordOf(withAccount));
   const accepted = await api.call({ token }, "POST", `/api/emergency-access/${link.get("id")}/accept`, {
     token: link.get("token"),
   });
   expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
   const trusted = await api.call(owner, "GET", "/api/emergency-access/trusted");
   expect(trusted.status, JSON.stringify(trusted.body)).toBe(200);
-  expect(trusted.body.data.map((contact: { email: string }) => contact.email)).toContain(email);
+  const named = trusted.body.data.map((contact: { email: string }) => contact.email);
+  expect(named).toContain(withAccount);
+  expect(named).not.toContain(email);
+  expect(await messagesTo(email)).toEqual([]);
 });
 
 test("a server that takes new accounts at some email domains never says which, and turns other addresses down the same with or without an account", async () => {

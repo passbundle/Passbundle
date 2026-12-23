@@ -198,6 +198,16 @@ test("a family's owner shares the link: one person gets in with one tap, the nex
   await ben.page.waitForLoadState("networkidle");
   await expect(ben.page.getByTestId("legacy-contact-suggestion")).toHaveCount(0);
 
+  // The legacy contacts page tells the owner whether Takeover includes the
+  // family's shared folders, and suggests a second owner.
+  await owner.page.goto("/#/settings/emergency-access");
+  await expect(owner.page.getByTestId("keykeeper-takeover-and-families")).toContainText(
+    "In a family where you're the only owner, it includes the family's shared folders, and your contact becomes its owner.",
+  );
+  await expect(owner.page.getByTestId("keykeeper-takeover-and-families")).toContainText(
+    "Make a second adult in your family an owner too.",
+  );
+
   for (const someone of [owner, ben, cy]) {
     await someone.context.close();
   }

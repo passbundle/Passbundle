@@ -466,8 +466,9 @@ test("a link ticket works only in the browser it was issued to, and only the ses
   // A pending link waits for the session that asked: not another account's,
   // and not another session of Bo's own.
   const other = await api.account("bind-other", `other-${randomUUID().slice(0, 8)}@${domain}`);
-  const secondSession = await api.logIn(member.email, member.password);
-  for (const confirmAs of [other.token, secondSession]) {
+  const sessions = [async () => other.token, async () => api.logIn(member.email, member.password)];
+  for (const sessionOf of sessions) {
+    const confirmAs = await sessionOf();
     await tenant.next(bo);
     const refused = await linkFromSession(request, origin, member, identifier, { confirmAs });
     expect(refused.pending?.status).toBe(400);
@@ -480,6 +481,8 @@ test("a link ticket works only in the browser it was issued to, and only the ses
     // A code works once.
     expect((await confirmLink(request, origin, member.token, refused.code!)).status).toBe(400);
     expect((await api.call(owner, "DELETE", `/api/keykeeper/organizations/${orgId}/sso/links/${member.userId}`)).status).toBe(200);
+    // Unlinked, Bo's sessions end, this one's included: Bo signs in again.
+    member.token = await api.logIn(member.email, member.password);
   }
 
   // A link's code is never redeemed as a sign-in.

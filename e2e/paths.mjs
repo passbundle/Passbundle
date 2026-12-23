@@ -138,6 +138,11 @@ export const streamingSecondServerPort = process.env.KK_STREAMING_SECOND_SERVER_
 // start themselves.
 export const familyLinkServerPort = process.env.KK_FAMILY_LINK_SERVER_PORT ?? "8180";
 export const familyLinkUiServerPort = process.env.KK_FAMILY_LINK_UI_SERVER_PORT ?? "8181";
+// A server that enforces plans and isn't taking new accounts, as the hosted
+// service is while it's invite-only, with the admin page on, which the tests
+// of signing up with a family's invite link start themselves (tests/api/
+// family-sign-up.spec.ts).
+export const familySignUpServerPort = process.env.KK_FAMILY_SIGN_UP_SERVER_PORT ?? "8182";
 // A server that may push to phones' endpoints on 127.0.0.1, trusting the
 // stand-in push service's certificate, with the new-device check on, which
 // the push tests start themselves (tests/api/unified-push.spec.ts).
@@ -157,6 +162,20 @@ export const serverSecretServerPort = process.env.KK_SERVER_SECRET_SERVER_PORT ?
 // start themselves to show the page can't turn anyone's two-step login off
 // (tests/api/two-step-recovery-code.spec.ts).
 export const twoStepAdminServerPort = process.env.KK_TWO_STEP_ADMIN_SERVER_PORT ?? "8225";
+// The servers the tests of getting back into an account start themselves
+// (tests/support/recovery-server.ts; DESIGN.md, "Getting back into a personal
+// account"), each with the job that finishes requests running every second:
+// for the recovery code, a lost second step, deleting by the emailed link, a
+// server that sends no email (with the admin page on), and Strict.
+export const recoveryCodeServerPort = process.env.KK_RECOVERY_CODE_SERVER_PORT ?? "8240";
+export const lostSecondStepServerPort = process.env.KK_LOST_SECOND_STEP_SERVER_PORT ?? "8241";
+export const deleteByEmailServerPort = process.env.KK_DELETE_BY_EMAIL_SERVER_PORT ?? "8242";
+export const noEmailRecoveryServerPort = process.env.KK_NO_EMAIL_RECOVERY_SERVER_PORT ?? "8243";
+export const strictServerPort = process.env.KK_STRICT_SERVER_PORT ?? "8244";
+// And for the sign-in history with "This wasn't me", and a new master password
+// from a device that still unlocks.
+export const signInHistoryServerPort = process.env.KK_SIGN_IN_HISTORY_SERVER_PORT ?? "8245";
+export const unlockedResetServerPort = process.env.KK_UNLOCKED_RESET_SERVER_PORT ?? "8246";
 // The site rules tests (tests/site-rules.spec.ts): a feed of their own, over
 // plain HTTP on 127.0.0.1, signed with the test vectors' key, and two servers
 // of their own that mirror it as an operator's feed (SITE_RULES_FEED): one
@@ -182,6 +201,18 @@ export const billingChoiceStandinPort = process.env.KK_BILLING_CHOICE_STANDIN_PO
 export const billingChoiceUiServerPort = process.env.KK_BILLING_CHOICE_UI_SERVER_PORT ?? "8233";
 export const billingChoiceUiStandinPort = process.env.KK_BILLING_CHOICE_UI_STANDIN_PORT ?? "8234";
 export const billingChoiceUiStandinPagesPort = process.env.KK_BILLING_CHOICE_UI_STANDIN_PAGES_PORT ?? "8235";
+// A family's first week (tests/family-week.spec.ts, tests/api/family-week.spec.ts):
+// a server of their own set up as the first family's is, invite-only (no
+// sign-ups), sending email, with plans enforced and the admin page on, which
+// they start themselves and start again over the same data.
+export const familyWeekServerPort = process.env.KK_FAMILY_WEEK_SERVER_PORT ?? "8270";
+// And a server that enforces plans with the billing stand-in as its provider,
+// with the stand-in's API and pages, for a family paying for Families.
+export const familyWeekPlansServerPort = process.env.KK_FAMILY_WEEK_PLANS_SERVER_PORT ?? "8271";
+export const familyWeekStandinPort = process.env.KK_FAMILY_WEEK_STANDIN_PORT ?? "8272";
+export const familyWeekStandinPagesPort = process.env.KK_FAMILY_WEEK_STANDIN_PAGES_PORT ?? "8273";
+// And one with the new-device check on (KK_NEW_DEVICE), for the API tests.
+export const familyWeekNewDeviceServerPort = process.env.KK_FAMILY_WEEK_NEW_DEVICE_SERVER_PORT ?? "8274";
 // Tier 2 in Google Chrome (chrome/, playwright.chrome.config.ts): the site
 // with passkeys whose checks we didn't write (chrome/relying-party.mjs),
 // which Chrome reaches as www.harbor-books.test over HTTPS.
@@ -229,3 +260,6 @@ export const hostResolverRules = `--host-resolver-rules=MAP *.example.test 127.0
 // commands show vault.passbundle.com, and everything else fails to resolve.
 export const siteHost = new URL(brand.urls.webVault).host;
 export const siteHostRules = `--host-resolver-rules=MAP ${siteHost} 127.0.0.1:${port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`;
+// The same for the store listings' screenshots (store-shots/), and two made-up
+// sites' sign-in pages on the fixture server (store-sign-in.html).
+export const storeHostRules = `--host-resolver-rules=MAP ${siteHost} 127.0.0.1:${port}, MAP bank.example 127.0.0.1:${fixturePort}, MAP library.example 127.0.0.1:${fixturePort}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`;
