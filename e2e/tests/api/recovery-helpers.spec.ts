@@ -20,7 +20,7 @@ import path from "node:path";
 import { expect, test } from "@playwright/test";
 
 import { recoveryHelpersServerPort } from "../../paths.mjs";
-import { waitForMessage } from "../mail/mailbox";
+import { joinByEmail, waitForMessage } from "../mail/mailbox";
 import { signFinish } from "../support/recovery-code";
 import {
   type Approval, approvalNumber, commitment, type Comparison, halves, handOff, list, numberOnScreen, openHalf,
@@ -427,6 +427,9 @@ test("five named helpers, Strict, MSP staff and servers without a seal or email"
   await server.stop();
   await server.start({ KK_RECOVERY_SEAL_KEY_FILE: file, KK_MAIL: "0" });
   refused(await invite(ana, strict.email), "can't send email");
+  // The tests after this one need the server as it was.
+  await server.stop();
+  await server.start({ KK_RECOVERY_SEAL_KEY_FILE: file });
 });
 
 /** Waits until the newest notice about someone's helpers says `words`. */
@@ -449,10 +452,10 @@ async function newFamily(owner: Person, name: string): Promise<string> {
 }
 
 test("a family's owner helps its member once they check each other, and stops when no longer an owner", async () => {
-  const ana = await helperWithKey("Ana");
-  const ben = await extension(await server.person("Ben"));
+  const ana = await helperWithKey("ana-family");
+  const ben = await extension(await server.person("ben-family"));
   const orgId = await newFamily(ana, "Rivera family");
-  await server.api.addMember(ana, orgId, ben, "user");
+  await joinByEmail(server.api, ana, orgId, "Rivera family", ben, { type: 2 });
   const offered = ok(await server.api.call(ben, "GET", `/api/keykeeper/organizations/${orgId}/owner-helpers`));
   expect(offered.optedOut).toBe(false);
   expect(offered.owners).toEqual([expect.objectContaining({ id: ana.userId, email: ana.email })]);
@@ -466,8 +469,8 @@ test("a family's owner helps its member once they check each other, and stops wh
 
   // Ana made an admin instead: she's no longer Ben's family helper.
   const membership = (await server.api.members(ana, orgId)).find((m) => m.email === ana.email)!;
-  const second = await extension(await server.person("Cleo"));
-  await server.api.addMember(ana, orgId, second, "owner");
+  const second = await extension(await server.person("cleo-family"));
+  await joinByEmail(server.api, ana, orgId, "Rivera family", second, { type: 0 });
   ok(await server.api.call(second, "PUT", `/api/organizations/${orgId}/users/${membership.id}`, {
     type: 1, collections: [], groups: [], permissions: {},
   }));
