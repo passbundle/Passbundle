@@ -186,8 +186,9 @@ test("a helper accepts, reads six digits, pins the person and opens only the hel
   expect(await entry(ana, helpers)).toMatchObject({ helperKey: replacement, status: "checkAgain", needsNewHalves: true });
   expect(await entry(ben, helping)).toMatchObject({ pin: null, helperHalfWrap: null });
   refused(await confirm(list(ana, 3, [checked])));
-  refused(await api.call(ana, "DELETE", own, list(ana, 2, [])));
-  ok(await api.call(ana, "DELETE", own, list(ana, 3, [])));
+  refused(await api.call(ana, "DELETE", own, list(ana, 3, [])), "Invalid password");
+  refused(await api.call(ana, "DELETE", own, { ...list(ana, 2, []), masterPasswordHash: ana.password }));
+  ok(await api.call(ana, "DELETE", own, { ...list(ana, 3, []), masterPasswordHash: ana.password }));
   expect(ok(await api.call(ben, "GET", helping)).entries).toEqual([]);
   expect(ok(await api.call(ana, "GET", recovery)).helperListCounter).toBe(3);
 

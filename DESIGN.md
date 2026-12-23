@@ -4245,6 +4245,12 @@ A helper is someone with a PassBundle account whom the person names, a son for a
 - **Deleting an account:** its own entries, requests, and settings go; entries where it's the helper go too, and each person is told "Ben's account was deleted, so Ben is no longer your helper.", with a key change offered.
 - **Leaving a family:** "When it ends", above.
 
+**Settled while building it** (December 22, 2026, with the server's part):
+
+- **Every write of the person's list takes the master password typed then:** `PUT /api/keykeeper/recovery/helper-list`, confirming a helper, removing one that's on the list, and opting out of a family's owners with the list sent; the server refuses one without it. When an unlock without the master password (a fingerprint, a face, or a PIN) finds the list needs writing again (a helper stopped, an owner left or stopped being one, or Strict emptied it), the app asks once: "Ben stopped helping you. Type your master password to update your helpers." The old list stays until then; the server already deleted those entries, so nothing waits on it. A list that only drops entries is taken under Strict too, and without email or the seal key.
+- **Helping takes a session that signed in with the master password or single sign-on,** as the recovery settings do. A phone signed in only by another device's approval asks for the master password before it can help.
+- **A request no helper approves ends** 24 hours after it started if no helper ever opened it, or 24 hours after its last round ran out, so a helper who opens a request and walks away can't keep the person from asking again.
+
 ### At a key change, an email change, deleting an account, and leaving a family
 
 "Canceled" below means waiting and released requests alike: each is canceled under its row lock, its recovery sessions end, and the person is told; a released one also gets the key change offered, as "Release and Cancel" says.
