@@ -252,7 +252,7 @@ test("an admin's account recovery puts the member's approved legacy contact back
     expect(answer.status, `${path}: ${JSON.stringify(answer.body)}`).toBe(200);
   };
   await step(contact, "accept", { token: link.get("token") });
-  await step(member, "confirm", { key: encString("member-key-for-contact") });
+  await step(member, "confirm", { key: await api.legacyContactKeyFor(member, contact.userId) });
   await step(contact, "initiate");
   await step(member, "approve");
   const status = async () => {
