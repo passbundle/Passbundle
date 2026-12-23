@@ -317,6 +317,20 @@ test("getting back in with the recovery code: after the wait, the words again, a
   });
   expect(old.status()).toBe(400);
   expect(await server.api.logIn(email, await masterPasswordHash(server.http, { email, password: newPassword }))).toBeTruthy();
+
+  // The first device, its session ended by the recovery, signs in with the new
+  // master password and is told, with This wasn't me right there.
+  await page.goto(`${withEmail}/#/login`);
+  await page.getByLabel(/Email address/).fill(email);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("textbox", { name: /Master password/ }).fill(newPassword);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByText(/Your account was recovered on .+ at /).first()).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "This wasn't me" }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: /Sign it out|Sign out|Yes/ }).first().click();
+  await expect
+    .poll(() => server.read("SELECT must_change_password FROM keykeeper_account_recovery WHERE user_uuid = ?", id), { timeout: 30_000 })
+    .toBe(1);
 });
 
 /** Upstream's verification dialog, as Getting back in opens it before a change. */
@@ -498,4 +512,46 @@ test("I lost my second step: the two-step recovery code offered first, a code by
   await device.getByTestId("keykeeper-recovery-sign-in").click();
   await device.waitForURL(/#\/(vault|setup-import)/, { timeout: 60_000 });
   expect(await server.read("SELECT count(*) FROM twofactor WHERE user_uuid = ? AND enabled = 1", id)).toBe(0);
+});
+
+test("the cancel email's link asks what it cancels before the yes, then cancels it", async ({ page, browser }) => {
+  const { email, words, id } = await personWithCode(page, withEmail, server, "cancellink");
+  const device = await anotherDevice(browser, withEmail, email);
+  await device.getByRole("button", { name: "Forgot your master password?" }).click();
+  await device.getByRole("button", { name: "Use my recovery code" }).click();
+  await device.getByTestId("keykeeper-recovery-code-words").fill(words.join(" "));
+  await device.getByRole("button", { name: "Continue" }).click();
+  await device.getByLabel("Code from the email").fill(await emailedCode(email));
+  await device.getByRole("button", { name: "Continue" }).click();
+  await expect(device.getByText(/Your vault opens on this device on/)).toBeVisible({ timeout: 30_000 });
+
+  const token = linkToken(await waitForMessage(email, /Someone is getting back into your PassBundle account/), "recovery-cancel");
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  const link = await context.newPage();
+  await link.goto(`${withEmail}/#/recovery-cancel?t=${token}`);
+  await expect(link.getByText("Cancel this request to get into your account?")).toBeVisible({ timeout: 30_000 });
+  // Nothing is canceled before the yes.
+  expect(await server.read("SELECT state FROM keykeeper_recovery_requests WHERE user_uuid = ?", id)).toBe("waiting");
+  await link.getByRole("button", { name: "Cancel it" }).click();
+  await expect(link.getByText("It's canceled.")).toBeVisible({ timeout: 30_000 });
+  await expect(link.getByText("Someone has your recovery code. Make a new one.")).toBeVisible();
+  expect(await server.read("SELECT state FROM keykeeper_recovery_requests WHERE user_uuid = ?", id)).toBe("canceled");
+});
+
+test("in the web vault, a copied recovery code leaves the clipboard at the next step, and the page says to clear it", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await createAccount(page, withEmail, "clipboard");
+  await page.getByRole("radio", { name: /Keep a way back/ }).click();
+  await page.getByRole("button", { name: "Continue to my recovery code" }).click();
+  await expect(page.getByTestId("keykeeper-recovery-code-word")).toHaveCount(12);
+  await page.getByTestId("keykeeper-recovery-code-copy").click();
+  await expect(page.getByText("Copied. Clear your clipboard when you're done.")).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied.split(" ")).toHaveLength(12);
+  // The next step on the sheet clears it.
+  await page.getByRole("checkbox", { name: "I saved my recovery code" }).check();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).not.toContain(copied.split(" ")[0]);
 });
