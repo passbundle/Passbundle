@@ -70,19 +70,21 @@ param(
   # Leaves the extension unpinned: no ExtensionSettings entry of ours, and
   # the one an earlier run added is taken back.
   [switch] $NoPin,
-  # The server the extension signs in to. HTTPS only.
-  [ValidatePattern('^https://[^\s/?#]+(/[^\s?#]*)?$')]
+  # The server the extension signs in to. HTTPS only, with no user name, and
+  # the characters the Mac and Linux scripts take. \z, not $, which would let
+  # a line break through at the end.
+  [ValidatePattern('^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?\z')]
   [string] $ServerUrl,
   # The client's enrollment token, from the MSP console.
-  [ValidatePattern('^[A-Za-z0-9_-]{43}$')]
+  [ValidatePattern('^[A-Za-z0-9_-]{43}\z')]
   [string] $EnrollmentToken,
   # The install command's join secret, which the server never sees: joins
   # prove they know it. See DESIGN.md, "Joins a hacked server can't forge".
-  [ValidatePattern('^[A-Za-z0-9_-]{43}$')]
+  [ValidatePattern('^[A-Za-z0-9_-]{43}\z')]
   [string] $JoinSecret,
   # The fingerprint of the client's organization key, which the extension
   # and the app check before they escrow anything for account recovery.
-  [ValidatePattern('^[A-Za-z0-9_-]{43}$')]
+  [ValidatePattern('^[A-Za-z0-9_-]{43}\z')]
   [string] $OrgKey,
   # People may make vaults that are only on this computer, which the server
   # never sees: without it, the app doesn't allow them wherever the server
@@ -129,9 +131,9 @@ $FirefoxRoot = "HKLM:\SOFTWARE\Policies\Mozilla\Firefox"
 # Firefox's own password manager: PasswordManagerEnabled (also takes away
 # about:logins and the passwords settings) and OfferToSaveLogins.
 $FirefoxPasswordPolicies = @("PasswordManagerEnabled", "OfferToSaveLogins")
-# The card and address policies this script set itself, and Firefox's
-# password policies, so a run without their options takes back only those,
-# never another vendor's. Each value is named "<browser>.<policy>". See
+# The browser policies this script set itself, so -Remove, and a run without
+# the card and address options, take back only those, never another vendor's
+# or a group policy's. Each value is named "<browser>.<policy>". See
 # DESIGN.md, "Addresses and cards".
 $OwnPolicies = "HKLM:\SOFTWARE\PassBundle\BrowserPolicies"
 
@@ -169,9 +171,10 @@ function Set-Dword([string] $Path, [string] $Name, [int] $Value) {
   New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType DWord -Force | Out-Null
 }
 
-# Turns a card or address autofill policy (or a Firefox password policy) off
-# and records that this script did, unless it was off already by someone
-# else's choice, which stays theirs.
+# Turns a browser policy off (password saving, card and address autofill, or
+# native-messaging hosts from the person's own registry) and records that this
+# script did, unless it was off already by someone else's choice, which stays
+# theirs.
 function Set-OwnAutofillPolicy([string] $Browser, [string] $Root, [string] $Name) {
   $record = "$Browser.$Name"
   $ours = (Test-Path $OwnPolicies) -and ((Get-Item $OwnPolicies).GetValueNames() -contains $record)
@@ -180,9 +183,8 @@ function Set-OwnAutofillPolicy([string] $Browser, [string] $Root, [string] $Name
   Set-Dword $OwnPolicies $record 1
 }
 
-# Takes back a card or address autofill policy (or a Firefox password policy)
-# this script set, if it's still as the script left it, and forgets it.
-# Anyone else's stays.
+# Takes back a policy this script set, if it's still as the script left it,
+# and forgets it. Anyone else's stays.
 function Remove-OwnAutofillPolicy([string] $Browser, [string] $Root, [string] $Name) {
   $record = "$Browser.$Name"
   if (-not ((Test-Path $OwnPolicies) -and ((Get-Item $OwnPolicies).GetValueNames() -contains $record))) { return }
@@ -692,9 +694,7 @@ function Remove-Agent {
   Write-Output "Removed the PassBundle desktop agent and app"
 }
 
-if ($Remove) {
-  Remove-Agent
-} else {
+if (-not $Remove) {
   $withAgent = Test-AgentSource
   $withApp = Test-AppSource
   if ($withAgent) {
@@ -723,10 +723,10 @@ foreach ($browser in $Browsers) {
     Remove-ToolbarPin $browser
     Remove-ManagedSettings $browser
     foreach ($name in "PasswordManagerEnabled", "AutofillCreditCardEnabled", "AutofillAddressEnabled", "NativeMessagingUserLevelHosts") {
-      if ((Test-Path $root) -and ((Get-Item $root).GetValueNames() -contains $name)) {
-        Remove-ItemProperty -Path $root -Name $name
-      }
+      Remove-OwnAutofillPolicy $browser $root $name
     }
+    $hostKey = Join-Path $HostRoots[$browser] $HostName
+    if (Test-Path $hostKey) { Remove-Item -Path $hostKey -Recurse -Force }
     Write-Output "Removed PassBundle policies for $browser"
     continue
   }
@@ -737,21 +737,41 @@ foreach ($browser in $Browsers) {
   # Native-messaging hosts from the machine only: Chrome and Edge look in
   # HKCU before HKLM, so a program running as the person could otherwise
   # register its own com.passbundle.agent, which enrollment hands the user key.
-  Set-Dword $root "NativeMessagingUserLevelHosts" 0
-  if (-not $KeepBrowserPasswordManager) { Set-Dword $root "PasswordManagerEnabled" 0 }
+  Set-OwnAutofillPolicy $browser $root "NativeMessagingUserLevelHosts"
+  if (-not $KeepBrowserPasswordManager) { Set-OwnAutofillPolicy $browser $root "PasswordManagerEnabled" }
   Set-AutofillPolicies $browser $root
   Write-Output "Applied PassBundle policies for $browser"
+}
+
+# -Remove for some browsers takes away only theirs. The desktop agent, the
+# app, the machine's PassBundle policy, and Firefox's policies are for every
+# browser, so they go only once no other browser has our extension forced.
+$keptIn = @(if ($Remove) {
+    foreach ($browser in @($PolicyRoots.Keys | Where-Object { $Browsers -notcontains $_ })) {
+      $ext = $Extensions[$browser]
+      $forced = @(Get-ForcelistEntries (Join-Path $PolicyRoots[$browser] "ExtensionInstallForcelist")) |
+        Where-Object { $_.Value -like "$($ext.Id);*" -or $_.Value -eq $ext.Id }
+      if ($forced) { $browser }
+    }
+  })
+if ($Remove -and $keptIn) {
+  Write-Output "PassBundle stays in $($keptIn -join ' and '), so the desktop agent, the app, and Firefox's policies stay too. Run -Remove for every browser to remove them."
+} elseif ($Remove) {
+  Remove-Agent
 }
 
 # Firefox: its password manager, and card and address autofill, as the
 # options say. A run with -KeepBrowserPasswordManager takes back the password
 # policies this script set before, as a run without the card and address
 # options takes those back.
-if ($Remove) {
+if ($Remove -and $keptIn) {
+  # Left as they are (above).
+} elseif ($Remove) {
   foreach ($name in $FirefoxPasswordPolicies + @("AutofillCreditCardEnabled", "AutofillAddressEnabled")) {
     Remove-OwnAutofillPolicy "Firefox" $FirefoxRoot $name
   }
-  if (Test-Path $OwnPolicies) { Remove-Item -Path $OwnPolicies -Recurse -Force }
+  # A browser this run wasn't for keeps its record, for a -Remove that is.
+  if ((Test-Path $OwnPolicies) -and -not (Get-Item $OwnPolicies).GetValueNames()) { Remove-Item -Path $OwnPolicies -Force }
   $ownRoot = Split-Path $OwnPolicies -Parent
   if ((Test-Path $ownRoot) -and -not (Get-ChildItem $ownRoot) -and -not (Get-Item $ownRoot).GetValueNames()) {
     Remove-Item -Path $ownRoot -Force
