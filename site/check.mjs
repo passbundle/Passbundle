@@ -122,6 +122,10 @@ const hash = crypto.createHash("sha256").update(THEME_SCRIPT).digest("base64");
 if (!fs.readFileSync(path.join(dist, "_headers"), "utf8").includes(`script-src 'self' 'sha256-${hash}';`)) {
   problems.push("_headers: the CSP doesn't allow the theme script by its hash");
 }
+// Once a browser has been here over HTTPS, it never tries plain HTTP.
+if (!/^\/\*\n(?:[ \t]+.*\n)*?[ \t]+Strict-Transport-Security: max-age=31536000$/m.test(fs.readFileSync(path.join(dist, "_headers"), "utf8"))) {
+  problems.push("_headers: the block for every path has no Strict-Transport-Security for a year");
+}
 
 const site = JSON.parse(fs.readFileSync(path.join(here, "site.json"), "utf8"));
 

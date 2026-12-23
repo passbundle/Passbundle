@@ -8,7 +8,8 @@
 // checks every value in the official vectors (official/), every key,
 // wrap, refusal, and form in hybrid-wrap-v1.json, opening each wrap with
 // crypto/hpke under the opening rules written here from DESIGN.md, and every
-// proof, refusal, and form in join-proofs-v2.json.
+// proof, refusal, and form in join-proofs-v2.json, and every value in
+// legacy-contacts-v1.json (legacy_contacts.go).
 //
 //	go run . fresh <docs/vectors/hybrid-wrap-v1.json> <out.json>
 //
@@ -572,6 +573,7 @@ func check(dir, wordList string) {
 		checks++
 	}
 	checkJoinProofs(dir, v)
+	checkLegacyContacts(dir, words, readers, v)
 
 	for _, f := range v.Forms.PrivateForms {
 		if privateFormForm(f.Value) != f.Valid {

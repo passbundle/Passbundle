@@ -293,6 +293,34 @@ test("with email codes as the only second step, the reset's own code stands for 
   expect(taken.status, JSON.stringify(taken.body)).toBe(200);
 });
 
+test("beside an authenticator, email codes to the account's own address aren't its second step: the reset's own code goes to that mailbox", async () => {
+  const kim = await server.person("reset-kim");
+  await server.api.giveAuthenticator(kim);
+  // As turning email codes on keeps it: to the account's own address.
+  const method = JSON.stringify({ email: kim.email, last_token: null, token_sent: 0, attempts: 0 });
+  await server.sql(
+    "INSERT INTO twofactor (uuid, user_uuid, atype, enabled, data, last_used) VALUES (?, ?, 1, 1, ?, 0)",
+    "reset-kim-email-codes",
+    kim.userId,
+    method,
+  );
+  const phone = await phoneOf(kim, { twoFactorProvider: "0", twoFactorToken: await nextTotp(kim.email) });
+  const asked = await ask(phone);
+  expect(asked.body.TwoFactorProviders, JSON.stringify(asked.body)).toEqual(["0"]);
+  const emailCode = await emailedCode(kim.email, CODE);
+  // Picking email codes, with no code or with the reset's own, asks for the authenticator.
+  for (const second of [{ twoFactorProvider: 1 }, { twoFactorProvider: 1, twoFactorToken: emailCode }]) {
+    const refused = await send(phone, reset(kim, asked.body.challenge, { emailCode, ...second }));
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    expect(refused.body.TwoFactorProviders, JSON.stringify(refused.body)).toEqual(["0"]);
+  }
+  expect((await server.waiting(kim)).data).toEqual([]);
+  const second = { twoFactorProvider: 0, twoFactorToken: await nextTotp(kim.email) };
+  const began = await send(phone, reset(kim, asked.body.challenge, { emailCode, ...second }));
+  expect(began.status, JSON.stringify(began.body)).toBe(200);
+  expect(began.body).toMatchObject({ kind: "pin-reset", stage: "waiting" });
+});
+
 test("only a session that proved who it is starts one, with a signing key on the account", async () => {
   const fay = await server.person("reset-fay");
   const key = (await server.api.call(fay, "POST", "/api/accounts/api-key", { masterPasswordHash: fay.password })).body
