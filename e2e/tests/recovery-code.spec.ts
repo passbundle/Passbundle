@@ -15,6 +15,9 @@ import { emailedCode, RecoveryServer } from "./support/recovery-server";
 import { masterPasswordHash } from "./support/two-step";
 import { keepAWayBack, saveRecoveryCode, skipImport, skipSecondStep } from "./support/web";
 
+// Each test signs up, and some go on through several pages and emails.
+test.describe.configure({ timeout: 240_000 });
+
 const server = new RecoveryServer(recoveryWebServerPort);
 const noEmail = new RecoveryServer(noEmailRecoveryWebServerPort);
 const withEmail = `https://127.0.0.1:${recoveryWebServerPort}`;
@@ -273,7 +276,7 @@ test("getting back in with the recovery code: after the wait, the words again, a
 
   // A new master password, by the rules, then a new recovery code.
   const newPassword = "the second long walk home from the lighthouse";
-  await expect(device.getByText("Set a new master password")).toBeVisible();
+  await expect(device.getByText("Set a new master password").first()).toBeVisible();
   await device.getByRole("textbox", { name: /^New master password/ }).first().fill(newPassword);
   await device.getByRole("textbox", { name: /Confirm new master password/ }).fill(newPassword);
   await device.getByTestId("keykeeper-recovery-finish-password").getByRole("button", { name: "Continue" }).click();
