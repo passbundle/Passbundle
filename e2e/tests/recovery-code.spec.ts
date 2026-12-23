@@ -13,7 +13,7 @@ import { noEmailRecoveryWebServerPort, recoveryWebServerPort } from "../paths.mj
 import { fromWords } from "./support/recovery-code";
 import { emailedCode, RecoveryServer } from "./support/recovery-server";
 import { masterKeys } from "./support/vault-crypto";
-import { keepAWayBack, skipImport, skipSecondStep } from "./support/web";
+import { keepAWayBack, saveRecoveryCode, skipImport, skipSecondStep } from "./support/web";
 
 const server = new RecoveryServer(recoveryWebServerPort);
 const noEmail = new RecoveryServer(noEmailRecoveryWebServerPort);
@@ -237,4 +237,70 @@ test("forgetting the master password: the words, the code by email, the wait, an
 
   await device.getByRole("button", { name: "Go to it" }).click();
   await expect(device.getByText("This was canceled from one of your devices or your email.")).toBeVisible();
+});
+
+test("getting back in with the recovery code: after the wait, the words again, a new master password and a new recovery code, then signed in", async ({
+  page,
+  browser,
+}) => {
+  const { email, words } = await personWithCode(page, withEmail, server, "back");
+  const device = await anotherDevice(browser, withEmail, email);
+  await device.getByRole("button", { name: "Forgot your master password?" }).click();
+  await device.getByRole("button", { name: "Use my recovery code" }).click();
+  await device.getByTestId("keykeeper-recovery-code-words").fill(words.join(" "));
+  await device.getByRole("button", { name: "Continue" }).click();
+  await device.getByLabel("Code from the email").fill(await emailedCode(email));
+  await device.getByRole("button", { name: "Continue" }).click();
+  await expect(device.getByText(/^Your vault opens on this device on/)).toBeVisible();
+
+  // Three days pass (the test server's database stands in for the time).
+  const oldHash = masterKeys(email, PASSWORD).passwordHash;
+  const token = await server.api.logIn(email, oldHash);
+  const waiting = await server.api.call({ token }, "GET", "/api/keykeeper/recovery/waiting");
+  await server.age(waiting.body.data[0].id, 73);
+
+  // Coming back to the page: the wait is over by the server's end.
+  await device.goto(`${withEmail}/#/login`);
+  await device.getByLabel(/Email address/).fill(email);
+  await device.getByRole("button", { name: "Continue" }).click();
+  await device.getByRole("button", { name: "Go to it" }).click();
+  await expect(device.getByText("Your wait is over.")).toBeVisible();
+  await device.getByRole("button", { name: "Continue" }).click();
+
+  // The words again: this device didn't keep them.
+  await expect(device.getByText("Enter your 12 words again to open your vault. This device didn't keep them.")).toBeVisible();
+  await device.getByTestId("keykeeper-recovery-finish-words").fill(words.join(" "));
+  await device.getByTestId("keykeeper-recovery-finish-open").click();
+
+  // A new master password, by the rules, then a new recovery code.
+  const newPassword = "the second long walk home from the lighthouse";
+  await expect(device.getByText("Set a new master password")).toBeVisible();
+  await device.getByRole("textbox", { name: /^New master password/ }).first().fill(newPassword);
+  await device.getByRole("textbox", { name: /Confirm new master password/ }).fill(newPassword);
+  await device.getByTestId("keykeeper-recovery-finish-password").getByRole("button", { name: "Continue" }).click();
+  const newWords = await saveRecoveryCode(device);
+  expect(newWords).not.toEqual(words);
+
+  // Signed in, in the vault.
+  await device.waitForURL(/#\/vault/);
+
+  // The server kept the new code, and only the new master password signs in.
+  const id = await userId(server, email);
+  expect(await server.read("SELECT proof_hash FROM keykeeper_recovery_codes WHERE user_uuid = ?", id!)).toBe(
+    fromWords(newWords.join(" ")).proofHash,
+  );
+  const old = await server.http.post("/identity/connect/token", {
+    form: {
+      grant_type: "password",
+      username: email,
+      password: oldHash,
+      scope: "api offline_access",
+      client_id: "web",
+      deviceType: "10",
+      deviceIdentifier: randomUUID(),
+      deviceName: "api-test",
+    },
+  });
+  expect(old.status()).toBe(400);
+  expect(await server.api.logIn(email, masterKeys(email, newPassword).passwordHash)).toBeTruthy();
 });

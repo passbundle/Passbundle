@@ -75,6 +75,15 @@ export async function skipSecondStep(page: Page, options: { strict?: boolean } =
 export async function keepAWayBack(page: Page): Promise<string[]> {
   await page.getByRole("radio", { name: /Keep a way back/ }).click();
   await page.getByRole("button", { name: "Continue to my recovery code" }).click();
+  return await saveRecoveryCode(page);
+}
+
+/**
+ * The recovery code's sheet, wherever one is made (sign-up, the end of a
+ * recovery): reads the 12 words, ticks "I saved my recovery code", and types
+ * back the two words it asks for. Returns the words, in order.
+ */
+export async function saveRecoveryCode(page: Page): Promise<string[]> {
   const shown = page.getByTestId("keykeeper-recovery-code-word");
   await expect(shown).toHaveCount(12);
   const words = (await shown.allInnerTexts()).map((text) => text.replace(/^\s*\d+\.\s*/, "").trim());
