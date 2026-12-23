@@ -543,7 +543,7 @@ test("a device signed out hears it, then its notifications close, and its token 
   (still as import("node:stream").Duplex).destroy();
 });
 
-test("an API key's sign-in on a device keeps that device's own sign-in, a new sign-in ends the one before, and each token works only while its session does", async () => {
+test("an API key's sign-in on a device keeps that device's own sign-in, a new sign-in keeps the one before, and each token works only while its session does", async () => {
   const rae = await server.person("history-rae");
   const laptop = await signIn(rae);
   const key = (await server.api.call(laptop, "POST", "/api/accounts/api-key", { masterPasswordHash: rae.password })).body
@@ -560,20 +560,23 @@ test("an API key's sign-in on a device keeps that device's own sign-in, a new si
   expect(await live(script)).toBe(true);
   expect((await refresh(laptop.refresh)).status).toBe(200);
 
-  // Signing in there again is a new session: the one before ends, its
-  // refresh token included, and the API key's goes on.
+  // Signing in there again is a session of its own, beside the one before
+  // (a second tab of the web vault is the same device), which goes on, its
+  // refresh token included, as does the API key's.
   const again = await signIn(rae, laptop.device);
   expect(await live(again)).toBe(true);
-  expect(await live(laptop)).toBe(false);
-  expect((await refresh(laptop.refresh)).status).toBe(400);
+  expect(await live(laptop)).toBe(true);
+  expect((await refresh(laptop.refresh)).status).toBe(200);
   expect(await live(script)).toBe(true);
 
-  // Signed out, both end; signing in again there brings neither back.
+  // Signed out, all of them end; signing in again there brings none back.
   const phone = await signIn(rae, newDevice("0"));
   expect((await signOut(phone, laptop.device.id)).status).toBe(200);
   const back = await signIn(rae, laptop.device);
   expect(await live(back)).toBe(true);
   expect(await live(again)).toBe(false);
+  expect(await live(laptop)).toBe(false);
+  expect((await refresh(laptop.refresh)).status).toBe(400);
   expect(await live(script)).toBe(false);
 });
 
@@ -599,4 +602,75 @@ test("a new master password closes the other devices' notifications, and their t
   await expect.poll(() => closed, { timeout: 10_000 }).toBe(true);
   expect(await hub(phone.token)).toBe(401);
   expect(await live(phone)).toBe(false);
+});
+
+test("a second sign-in on a device, as a second tab of the web vault, keeps the first one's session, and each tab refreshes its own", async () => {
+  const tess = await server.person("history-tess");
+  const first = await signIn(tess);
+  const second = await signIn(tess, first.device);
+  for (const [tab, session] of [
+    ["first", first],
+    ["second", second],
+  ] as const) {
+    expect(await live(session), `the ${tab} tab`).toBe(true);
+    const again = await refresh(session.refresh);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(await live({ token: again.body.access_token }), `the ${tab} tab, refreshed`).toBe(true);
+    expect((await refresh(again.body.refresh_token)).status, `the ${tab} tab refreshes again`).toBe(200);
+  }
+  expect(await live(first), "the second tab's refresh left the first's").toBe(true);
+  expect(await live(second)).toBe(true);
+  expect((await signedInNow(first)).filter((id) => id === first.device.id), "listed once").toHaveLength(1);
+});
+
+test("\"This wasn't me\" for one tab's sign-in, and \"Deauthorize sessions\", end every tab's session, and neither refreshes after", async () => {
+  // "This wasn't me" for the first tab's sign-in, the one emailed: the
+  // device is in doubt, so the second tab's session ends too.
+  const uma = await server.person("history-uma");
+  const before = await newSignIns(uma.email);
+  const first = await signIn(uma);
+  await expect.poll(() => newSignIns(uma.email)).toBe(before + 1);
+  const token = linkToken(await waitForMessage(uma.email, NEW_SIGN_IN), "not-me");
+  const second = await signIn(uma, first.device);
+  expect(await live(first)).toBe(true);
+  const done = await notMe(token);
+  expect(done.status, JSON.stringify(done.body)).toBe(200);
+  for (const [tab, session] of [
+    ["first", first],
+    ["second", second],
+  ] as const) {
+    expect(await live(session), `the ${tab} tab`).toBe(false);
+    expect((await refresh(session.refresh)).status, `the ${tab} tab's refresh`).toBe(400);
+  }
+  expect(await live(uma), "another device goes on").toBe(true);
+
+  // "Deauthorize sessions" from the second tab ends both.
+  const vic = await server.person("history-vic");
+  const tabs = [await signIn(vic)];
+  tabs.push(await signIn(vic, tabs[0].device));
+  const ended = await server.api.call(tabs[1], "POST", "/api/accounts/security-stamp", {
+    masterPasswordHash: vic.password,
+  });
+  expect(ended.status, JSON.stringify(ended.body)).toBe(200);
+  for (const [i, session] of tabs.entries()) {
+    expect(await live(session), `tab ${i + 1}`).toBe(false);
+    expect((await refresh(session.refresh)).status, `tab ${i + 1}'s refresh`).toBe(400);
+  }
+});
+
+test("a device keeps at most 10 sign-in sessions: an 11th ends the one that started first", async () => {
+  const wes = await server.person("history-wes");
+  const device = newDevice();
+  const sessions: (Session & { refresh: string })[] = [];
+  for (let i = 0; i < 11; i++) {
+    sessions.push(await signIn(wes, device));
+  }
+  expect(await live(sessions[0]), "the first").toBe(false);
+  expect((await refresh(sessions[0].refresh)).status).toBe(400);
+  for (const [i, session] of sessions.slice(1).entries()) {
+    expect(await live(session), `sign-in ${i + 2}`).toBe(true);
+    expect((await refresh(session.refresh)).status, `sign-in ${i + 2}'s refresh`).toBe(200);
+  }
+  const kept = await server.read("SELECT count(*) FROM keykeeper_device_sessions WHERE device_uuid = ?", device.id);
+  expect(kept).toBe(10);
 });
