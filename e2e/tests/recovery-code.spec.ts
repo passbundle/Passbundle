@@ -6,13 +6,21 @@
 // the job that ends waits every second, and reads what the server kept from its
 // database.
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 
-import { type Browser, expect, type Page, test } from "@playwright/test";
+import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
 
-import { noEmailRecoveryWebServerPort, recoveryWebServerPort } from "../paths.mjs";
+import { mailHttpPort, noEmailRecoveryWebServerPort, recoveryWebServerPort } from "../paths.mjs";
+import {
+  createAccount as createExtensionAccount,
+  extensionIdOf,
+  launchWithExtension,
+  logInPopup,
+  openPopup,
+} from "./support/extension";
 import { fromWords } from "./support/recovery-code";
 import { emailedCode, linkToken, RecoveryServer } from "./support/recovery-server";
-import { waitForMessage } from "./mail/mailbox";
+import { joinByEmail, waitForMessage } from "./mail/mailbox";
 import { giveAuthenticator, masterPasswordHash } from "./support/two-step";
 import { keepAWayBack, saveRecoveryCode, skipImport, skipSecondStep } from "./support/web";
 
@@ -52,6 +60,29 @@ async function createAccount(page: Page, base: string, name: string) {
 
 const userId = (on: RecoveryServer, email: string) =>
   on.read("SELECT uuid FROM users WHERE email = ?", email) as Promise<string | null>;
+
+/** What every unlock shows after "This wasn't me", until a new master password is set. */
+const MUST_CHANGE = `Someone used "This wasn't me" for this account, so set a new master password before you go on.`;
+
+/** Unlocks a web vault tab from its lock screen with the master password. */
+async function unlockTab(page: Page) {
+  const masterPassword = page.getByRole("textbox", { name: /^Master password/ });
+  await expect(masterPassword).toBeVisible({ timeout: 30_000 });
+  await masterPassword.fill(PASSWORD);
+  await page.getByRole("button", { name: "Unlock", exact: true }).click();
+  await expect(masterPassword).toHaveCount(0, { timeout: 30_000 });
+}
+
+/** Whether the tab keeps a reload key's record ("Staying unlocked across a reload"). */
+const reloadKeyKept = (page: Page) =>
+  page.evaluate(() => Object.keys(sessionStorage).some((key) => key.endsWith("_keykeeperReloadKey_reloadKey")));
+
+/** How many new-sign-in emails went to `email`. */
+async function newSignIns(email: string): Promise<number> {
+  const response = await fetch(`http://127.0.0.1:${mailHttpPort}/messages?to=${encodeURIComponent(email)}`);
+  const messages: { subject: string }[] = await response.json();
+  return messages.filter((m) => /^New sign-in to your PassBundle account/.test(m.subject)).length;
+}
 
 test("signing up: nothing picked, then each choice's button and line, then Keep a way back and the recovery code it keeps", async ({
   page,
@@ -410,6 +441,16 @@ test("the sign-in history signs another device out, and This wasn't me from the 
   await page.getByRole("dialog").getByRole("button", { name: /Sign out|Yes/ }).first().click();
   // Only this device is signed in now, and no row offers to sign anything out.
   await expect(signOut).toHaveCount(0, { timeout: 30_000 });
+  // Signing a device out ends the account's reload keys too, so this tab's
+  // next reload asks once. Unlocking keeps a new one, and the reload after
+  // that stays unlocked.
+  await page.reload();
+  await unlockTab(page);
+  await expect(page.getByText("Sign-ins are kept 90 days.")).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => reloadKeyKept(page), { timeout: 30_000 }).toBe(true);
+  await page.reload();
+  await expect(page.getByText("Sign-ins are kept 90 days.")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("textbox", { name: /^Master password/ })).toHaveCount(0);
 
   // The new-sign-in email's "This wasn't me", in a browser of its own.
   const told = await waitForMessage(email, /^New sign-in to your PassBundle account/);
@@ -426,6 +467,81 @@ test("the sign-in history signs another device out, and This wasn't me from the 
   // The link works once.
   await link.reload();
   await expect(link.getByText("This link doesn't work any more. It works once, for 7 days.")).toBeVisible({ timeout: 30_000 });
+
+  // It ended every reload key of the account, so this tab, still signed in,
+  // finds its vault locked at its next reload, and unlocking asks for a new
+  // master password before the vault opens.
+  await page.reload();
+  await unlockTab(page);
+  await expect(page.getByText(MUST_CHANGE)).toBeVisible({ timeout: 30_000 });
+});
+
+test("with Never as its timeout, the extension asks for a new master password at its next start after This wasn't me, before the vault opens", async () => {
+  // Never keeps the vault's key on the device, so the extension's start opens
+  // the vault with no lock screen to ask.
+  const user = { email: `neverlock-${randomUUID().slice(0, 8)}@recovery.example.test`, name: "neverlock", password: PASSWORD };
+  const { context, profile } = await launchWithExtension();
+  let again: BrowserContext | undefined;
+  try {
+    const id = await extensionIdOf(context);
+    await (await createExtensionAccount(context, user, withEmail)).close();
+    const popup = await openPopup(context, id);
+    await logInPopup(popup, user, withEmail);
+    const worker = context.serviceWorkers()[0];
+    await worker.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const main = (self as any).bitwardenMain;
+      const account = await new Promise<{ id: string }>((resolve) => {
+        const watch = main.accountService.activeAccount$.subscribe((a: { id: string } | null) => {
+          if (a != null) {
+            resolve(a);
+            setTimeout(() => watch.unsubscribe());
+          }
+        });
+      });
+      await main.vaultTimeoutSettingsService.setVaultTimeoutOptions(account.id, "never", "lock");
+    });
+    await expect
+      .poll(() =>
+        worker.evaluate(async () => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const main = (self as any).bitwardenMain;
+          const ids = Object.keys(await new Promise<Record<string, unknown>>((resolve) => {
+            const watch = main.accountService.accounts$.subscribe((all: Record<string, unknown>) => {
+              resolve(all);
+              setTimeout(() => watch.unsubscribe());
+            });
+          }));
+          return (await main.stateService.getUserKeyAutoUnlock({ userId: ids[0] })) != null;
+        }),
+      )
+      .toBe(true);
+
+    // Another device signs in, and its new-sign-in email's "This wasn't me" is used.
+    const before = await newSignIns(user.email);
+    await server.api.logIn(user.email, await masterPasswordHash(server.http, { email: user.email, password: PASSWORD }));
+    await expect.poll(() => newSignIns(user.email)).toBe(before + 1);
+    const token = linkToken(await waitForMessage(user.email, /^New sign-in/), "not-me");
+    const done = await server.api.call(null, "POST", "/api/keykeeper/not-me", { token });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(done.body.mustChangePassword).toBe(true);
+
+    // The browser starts again, on the same profile.
+    await context.close();
+    again = (await launchWithExtension(undefined, undefined, profile)).context;
+    expect(await extensionIdOf(again)).toBe(id);
+    let shown: Page | undefined;
+    await expect(async () => {
+      await shown?.close().catch(() => {});
+      shown = await openPopup(again!, id);
+      await expect(shown.getByText(MUST_CHANGE)).toBeVisible({ timeout: 5_000 });
+    }).toPass({ timeout: 60_000, intervals: [1_000] });
+    await expect(shown!.getByRole("heading", { name: "Your vault is locked" })).toHaveCount(0);
+  } finally {
+    await again?.close().catch(() => {});
+    await context.close().catch(() => {});
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
 });
 
 test("changing the encryption key shows a new recovery code to save first, and keeps it and the new signing key", async ({
@@ -536,6 +652,37 @@ test("the cancel email's link asks what it cancels before the yes, then cancels 
   await expect(link.getByText("It's canceled.")).toBeVisible({ timeout: 30_000 });
   await expect(link.getByText("Someone has your recovery code. Make a new one.")).toBeVisible();
   expect(await server.read("SELECT state FROM keykeeper_recovery_requests WHERE user_uuid = ?", id)).toBe("canceled");
+});
+
+test("the cancel email's link to a request the organization's policy took over says it can't cancel it, with nothing to press", async ({
+  page,
+}) => {
+  const owner = await server.person("cancel-policy-owner");
+  const ana = await server.strictPerson("cancel-policy-ana");
+  const name = `Acme Dental ${owner.userId.slice(0, 4)}`;
+  const org = await server.api.organization(owner, name);
+  await joinByEmail(server.api, owner, org, name, ana, { type: 2 });
+  // She starts turning Strict off herself, and the email's link could cancel it.
+  const off = await server.api.call(ana, "POST", "/api/keykeeper/recovery/strict/off", {
+    masterPasswordHash: ana.password,
+  });
+  expect(off.status, JSON.stringify(off.body)).toBe(200);
+  const token = linkToken(await waitForMessage(ana.email, /Strict is turning off/), "recovery-cancel");
+  // Then her organization's policy turns Strict off, and takes her request over.
+  const policy = await server.api.call(owner, "PUT", `/api/organizations/${org}/policies/1005`, {
+    policy: { enabled: true, data: { strict: "off" } },
+  });
+  expect(policy.status, JSON.stringify(policy.body)).toBe(200);
+
+  await page.goto(`${withEmail}/#/recovery-cancel?t=${token}`);
+  await expect(page.getByText("Your organization's policy started this, so it can't be canceled.")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByText(/^Strict turns off on .+ at .+\.$/)).toBeVisible();
+  await expect(page.getByText("You can leave the organization before it ends.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancel it" })).toHaveCount(0);
+  const id = off.body.strict.turningOff.id as string;
+  expect(await server.read("SELECT state FROM keykeeper_recovery_requests WHERE uuid = ?", id)).toBe("waiting");
 });
 
 test("in the web vault, a copied recovery code leaves the clipboard at the next step, and the page says to clear it", async ({

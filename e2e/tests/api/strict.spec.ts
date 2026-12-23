@@ -156,6 +156,37 @@ test("turning it off waits 7 days, and Cancel keeps it on", async () => {
   stage(await server.codeGrant(newDevice(), dev.email, code.proof), "email");
 });
 
+test("once the policy takes over her own turning off, the cancel email's link says it can't cancel it, and Cancel refuses it", async () => {
+  const owner = await server.person("strict-link-owner");
+  const fay = await server.strictPerson("strict-fay");
+  const name = `Acme Dental ${owner.userId.slice(0, 4)}`;
+  const org = await server.api.organization(owner, name);
+  await joinByEmail(server.api, owner, org, name, fay, { type: 2 });
+  const started = await turnOff(fay);
+  expect(started.status, JSON.stringify(started.body)).toBe(200);
+  const link = linkToken(await waitForMessage(fay.email, /Strict is turning off/), "recovery-cancel");
+  const about = (token: string) =>
+    server.api.call(null, "POST", "/api/keykeeper/recovery/cancel-by-email/about", { token });
+  const cancel = (token: string) => server.api.call(null, "POST", "/api/keykeeper/recovery/cancel-by-email", { token });
+  expect((await about(link)).body).toMatchObject({ kind: "strict-off", mayCancel: true });
+
+  const policy = await server.api.call(owner, "PUT", `/api/organizations/${org}/policies/${STRICT_POLICY}`, {
+    policy: { enabled: true, data: { strict: "off" } },
+  });
+  expect(policy.status, JSON.stringify(policy.body)).toBe(200);
+  const [taken] = (await server.waiting(fay)).data;
+  expect(taken).toMatchObject({ id: started.body.strict.turningOff.id, kind: "strict-off", mayCancel: false });
+  const asked = await about(link);
+  expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+  expect(asked.body).toMatchObject({ kind: "strict-off", endsAt: taken.endsAt, mayCancel: false });
+  const refused = await cancel(link);
+  expect([refused.status, said(refused)]).toEqual([
+    400,
+    "Your organization's policy started this, so it can't be canceled. You can leave the organization before it ends.",
+  ]);
+  expect((await server.waiting(fay)).data).toEqual([expect.objectContaining({ id: taken.id, stage: "waiting" })]);
+});
+
 test("an organization's policy forces it on at once, and off after 7 days that a member can't cancel", async () => {
   const owner = await server.person("strict-owner");
   const eve = await server.person("strict-eve");

@@ -316,6 +316,7 @@ test("the cancel email's page learns what its link is about first, and asking ch
     device: "Web vault in Firefox",
     startedAt: started.startedAt,
     endsAt: started.endsAt,
+    mayCancel: true,
     object: "keykeeperCancelLink",
   });
   expect((await about(link)).body, "as often as the page asks").toEqual(asked.body);

@@ -25,13 +25,15 @@ export const serverUrl = `https://127.0.0.1:${port}`;
  * close it, then remove the folder. Extensions need the full Chromium build,
  * not the headless shell, so this uses channel "chromium". `rules` replaces
  * the host resolver rules, for a test with hosts of its own; `extension`
- * loads another build (upstream's, for the autofill scoreboard).
+ * loads another build (upstream's, for the autofill scoreboard); `profile`
+ * starts the browser again on a profile closed before, as a computer's
+ * restart does.
  */
 export async function launchWithExtension(
   rules = hostResolverRules,
   extension = paths.extension,
+  profile = fs.mkdtempSync(path.join(os.tmpdir(), "keykeeper-ext-")),
 ): Promise<{ context: BrowserContext; profile: string }> {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "keykeeper-ext-"));
   const context = await chromium.launchPersistentContext(profile, {
     channel: "chromium",
     locale: "en-US",

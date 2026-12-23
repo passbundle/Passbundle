@@ -406,6 +406,54 @@ test("a signed-in device's \"This wasn't me\" for the recovery its sign-in told 
   expect([old.status, said(old)]).toEqual([404, NOT_ANSWERABLE]);
 });
 
+test("once her sessions end after the recovery, a signed-in device's \"This wasn't me\" for it is refused with what happened, and asks for no new master password again", async () => {
+  const jo = await server.person("history-jo");
+  const thief = newDevice();
+  const { password } = await recoveredOn(jo, thief);
+  const answer = (as: { token: string }, id: string) =>
+    server.api.call(as, "POST", `/api/keykeeper/recovered/${id}/not-me`);
+
+  // Her laptop signs in, answers the recovery its sign-in told of, and is
+  // asked for a new master password.
+  const laptopDevice = newDevice();
+  const signedIn = await server.passwordGrant(laptopDevice, { email: jo.email, password });
+  expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+  const recovered = signedIn.body.KeykeeperRecovered;
+  expect(recovered).toMatchObject({ DeviceIdentifier: thief.id, MayAnswer: true });
+  const laptop = { token: signedIn.body.access_token as string };
+  const finished = (await server.waiting(laptop)).recent.find((item: { id: string }) => item.id === recovered.Id);
+  expect(finished).toMatchObject({ what: "finished", mayAnswer: true });
+  expect((await answer(laptop, recovered.Id)).status).toBe(200);
+  expect((await profile(laptop)).keykeeperMustChangePassword).toBe(true);
+
+  // She sets one, which ends every session, and signs in again.
+  const next = masterKeys(jo.email, "jo's own new one");
+  const changed = await server.api.call(laptop, "POST", "/api/accounts/password", {
+    masterPasswordHash: password,
+    newMasterPasswordHash: next.passwordHash,
+    key: encrypt(next.stretched, jo.userKey),
+  });
+  expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+  const again = await server.passwordGrant(laptopDevice, { email: jo.email, password: next.passwordHash });
+  expect(again.status, JSON.stringify(again.body)).toBe(200);
+  expect(again.body.KeykeeperRecovered, "still told of, but not to be answered").toMatchObject({
+    Id: recovered.Id,
+    MayAnswer: false,
+  });
+  const back = { token: again.body.access_token as string };
+  expect((await profile(back)).keykeeperMustChangePassword).toBe(false);
+  const ended = (await server.waiting(back)).recent.find((item: { id: string }) => item.id === recovered.Id);
+  expect(ended).toMatchObject({ what: "finished", mayAnswer: false });
+
+  const refused = await answer(back, recovered.Id);
+  expect([refused.status, said(refused)]).toEqual([
+    400,
+    "Every device was signed out after this recovery, that one too, so This wasn't me has nothing left to do here. If a device you don't know is signed in now, sign it out in Sign-in history.",
+  ]);
+  expect((await profile(back)).keykeeperMustChangePassword, "no new master password asked for again").toBe(false);
+  expect(await live(back)).toBe(true);
+});
+
 test("the cancel email can't sign out a device that has shown the master password since the request started", async () => {
   const gus = await server.person("history-gus");
   const canceled = async (as: Session) => {

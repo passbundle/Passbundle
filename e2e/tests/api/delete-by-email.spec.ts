@@ -97,6 +97,7 @@ test("Keep my account, from a device or the email, keeps it and changes nothing 
         device: null,
         startedAt: waiting.startedAt,
         endsAt: waiting.endsAt,
+        mayCancel: true,
         object: "keykeeperCancelLink",
       });
     }
