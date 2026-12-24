@@ -732,10 +732,9 @@ test("a session an approval began can't set up emergency access", async ({ reque
   expect(
     (await api.call(approvedPhone, "PUT", `/api/emergency-access/${grant.id}`, { type: 1, waitTimeDays: 0 })).status,
   ).toBe(400);
-  expect(
-    (await api.call(approvedPhone, "POST", `/api/emergency-access/${grant.id}/confirm`, { key: encString("for-ben") })).status,
-  ).toBe(400);
-  const confirmed = await api.call(laptop, "POST", `/api/emergency-access/${grant.id}/confirm`, { key: encString("for-ben") });
+  const forBen = await api.legacyContactKeyFor(laptop, ben.userId);
+  expect((await api.call(approvedPhone, "POST", `/api/emergency-access/${grant.id}/confirm`, { key: forBen })).status).toBe(400);
+  const confirmed = await api.call(laptop, "POST", `/api/emergency-access/${grant.id}/confirm`, { key: forBen });
   expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
 });
 
@@ -781,8 +780,9 @@ test("someone signed in with single sign-on uses emergency access; an approval's
   const trusted = await api.call(ssoSession, "GET", "/api/emergency-access/trusted");
   const grant = trusted.body.data.find((g: { email: string }) => g.email === ben.email);
   expect(grant.status).toBe(1);
-  expect((await api.call(approved, "POST", `/api/emergency-access/${grant.id}/confirm`, { key: encString("for-ben") })).status).toBe(400);
-  const confirmed = await api.call(ssoSession, "POST", `/api/emergency-access/${grant.id}/confirm`, { key: encString("for-ben") });
+  const forBen = await api.legacyContactKeyFor(ssoSession, ben.userId);
+  expect((await api.call(approved, "POST", `/api/emergency-access/${grant.id}/confirm`, { key: forBen })).status).toBe(400);
+  const confirmed = await api.call(ssoSession, "POST", `/api/emergency-access/${grant.id}/confirm`, { key: forBen });
   expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
 });
 
@@ -794,7 +794,8 @@ test("a grantee's session from an approval can't start a takeover, take over, or
   const grant = (await api.call(anaLaptop, "GET", "/api/emergency-access/trusted")).body.data.find(
     (g: { email: string }) => g.email === ben.email,
   );
-  expect((await api.call(anaLaptop, "POST", `/api/emergency-access/${grant.id}/confirm`, { key: encString("for-ben") })).status).toBe(200);
+  const forBen = await api.legacyContactKeyFor(anaLaptop, ben.userId);
+  expect((await api.call(anaLaptop, "POST", `/api/emergency-access/${grant.id}/confirm`, { key: forBen })).status).toBe(200);
 
   const { laptop: benLaptop, approved: benPhone } = await approvedSession(request, api, ben);
   const refusedStart = await api.call(benPhone, "POST", `/api/emergency-access/${grant.id}/initiate`);
@@ -807,7 +808,7 @@ test("a grantee's session from an approval can't start a takeover, take over, or
   expect((await api.call(benPhone, "POST", `/api/emergency-access/${grant.id}/takeover`)).status).toBe(400);
   const takeover = await api.call(benLaptop, "POST", `/api/emergency-access/${grant.id}/takeover`);
   expect(takeover.status, JSON.stringify(takeover.body)).toBe(200);
-  expect(takeover.body.keyEncrypted).toBe(encString("for-ben"));
+  expect(takeover.body.keyEncrypted).toBe(forBen);
   const newPassword = { newMasterPasswordHash: Buffer.from("new-hash").toString("base64"), key: encString("ana-new-key") };
   expect((await api.call(benPhone, "POST", `/api/emergency-access/${grant.id}/password`, newPassword)).status).toBe(400);
   expect((await api.call(benLaptop, "POST", `/api/emergency-access/${grant.id}/password`, newPassword)).status).toBe(200);

@@ -1,7 +1,8 @@
 # Weekly: is the server behind Vaultwarden, does Vaultwarden support a newer
-# web vault than our clients, and does anything we ship have a known
-# vulnerability? Keeps one issue open while there's something to do and
-# closes it when there isn't. See DESIGN.md, "Keeping up with upstream".
+# web vault than our clients, and does anything we ship, or pack, sign, or
+# test it with, have a known vulnerability? Keeps one issue open while there's
+# something to do and closes it when there isn't. See DESIGN.md, "Keeping up
+# with upstream".
 name: Upstream watch
 
 on:
@@ -21,9 +22,8 @@ jobs:
     name: Upstream and dependency watch
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: read
-      issues: write
+    outputs:
+      actionable: ${{ steps.report.outputs.actionable }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,9 +64,9 @@ jobs:
         with:
           repository: passbundle/passbundle-apps
           path: apps
+          # Every Cargo.lock, at any depth: each of its Rust projects.
           sparse-checkout: |
-            agent/Cargo.lock
-            core/Cargo.lock
+            Cargo.lock
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -76,13 +76,23 @@ jobs:
         run: node --test tools/upstream-watch/watch.test.mjs
       - name: Install cargo-audit
         run: cargo install cargo-audit --version 0.22.2 --locked
-      - name: Audit what we ship
-        # The audits exit non-zero when they find something; the report says what.
+      - name: Audit what we ship, and this repository's own tools
+        # The audits exit non-zero when they find something; the report says
+        # what. Every lockfile in this repository is here (watch.test.mjs).
         run: |
           cargo audit --json --file server/Cargo.lock > server-audit.json || true
-          cargo audit --json --file apps/agent/Cargo.lock > agent-audit.json || true
-          cargo audit --json --file apps/core/Cargo.lock > core-audit.json || true
+          # Every lockfile passbundle-apps has, by the list git keeps, so one
+          # that wasn't checked out stops the watch instead of going unaudited.
+          mkdir -p apps-audit
+          for lock in $(git -C apps ls-files '*Cargo.lock'); do
+            [ -f "apps/$lock" ] || { echo "::error::apps/$lock wasn't checked out"; exit 1; }
+            name=$(dirname "$lock" | tr / -)
+            cargo audit --json --file "apps/$lock" > "apps-audit/$name.json" || true
+          done
+          cargo audit --json --file tools/release-signing/Cargo.lock > release-signing-audit.json || true
           (cd clients && npm audit --omit=dev --package-lock-only --json > ../npm-audit.json) || true
+          (cd tools/cli && npm audit --package-lock-only --json > ../../npm-cli-audit.json) || true
+          (cd e2e && npm audit --package-lock-only --json > ../npm-e2e-audit.json) || true
       - name: Report
         id: report
         env:
@@ -91,15 +101,33 @@ jobs:
           CLIENTS_REF: ${{ steps.refs.outputs.clients }}
         run: |
           node tools/upstream-watch/watch.mjs \
-            --cargo-server=server-audit.json --cargo-agent=agent-audit.json \
-            --cargo-core=core-audit.json --npm-clients=npm-audit.json \
+            --cargo-server=server-audit.json --cargo-apps=apps-audit \
+            --cargo-release-signing=release-signing-audit.json \
+            --npm-clients=npm-audit.json --npm-cli=npm-cli-audit.json --npm-e2e=npm-e2e-audit.json \
             --server-ref="$SERVER_REF" --clients-ref="$CLIENTS_REF" --out=report.md
           tee -a "$GITHUB_STEP_SUMMARY" < report.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: report
+          path: report.md
+  # The one job that may write to issues. It has no checkout, so no code from
+  # a branch runs with that permission, and pull requests don't run it.
+  issue:
+    name: Keep the issue current
+    needs: watch
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: report
       - name: Keep the issue current
-        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-          ACTIONABLE: ${{ steps.report.outputs.actionable }}
+          ACTIONABLE: ${{ needs.watch.outputs.actionable }}
         run: |
           title="Upstream and dependency watch"
           number=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" \

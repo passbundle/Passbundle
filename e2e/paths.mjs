@@ -138,6 +138,11 @@ export const streamingSecondServerPort = process.env.KK_STREAMING_SECOND_SERVER_
 // start themselves.
 export const familyLinkServerPort = process.env.KK_FAMILY_LINK_SERVER_PORT ?? "8180";
 export const familyLinkUiServerPort = process.env.KK_FAMILY_LINK_UI_SERVER_PORT ?? "8181";
+// A server that enforces plans and isn't taking new accounts, as the hosted
+// service is while it's invite-only, with the admin page on, which the tests
+// of signing up with a family's invite link start themselves (tests/api/
+// family-sign-up.spec.ts).
+export const familySignUpServerPort = process.env.KK_FAMILY_SIGN_UP_SERVER_PORT ?? "8182";
 // A server that may push to phones' endpoints on 127.0.0.1, trusting the
 // stand-in push service's certificate, with the new-device check on, which
 // the push tests start themselves (tests/api/unified-push.spec.ts).
@@ -171,6 +176,7 @@ export const strictServerPort = process.env.KK_STRICT_SERVER_PORT ?? "8244";
 // from a device that still unlocks.
 export const signInHistoryServerPort = process.env.KK_SIGN_IN_HISTORY_SERVER_PORT ?? "8245";
 export const unlockedResetServerPort = process.env.KK_UNLOCKED_RESET_SERVER_PORT ?? "8246";
+export const recoveryHelpersServerPort = process.env.KK_RECOVERY_HELPERS_SERVER_PORT ?? "8247";
 // The site rules tests (tests/site-rules.spec.ts): a feed of their own, over
 // plain HTTP on 127.0.0.1, signed with the test vectors' key, and two servers
 // of their own that mirror it as an operator's feed (SITE_RULES_FEED): one

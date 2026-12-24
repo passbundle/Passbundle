@@ -45,7 +45,14 @@ function decapsulate(seed, enc) {
 export function officialKemPart(n) {
   const v = JSON.parse(fs.readFileSync(path.join(here, "official", "concrete-hybrid-kems-04-b3.json"), "utf8"))
     .vectors[n - 1];
-  const part = { seed: H(v.seed), kemPublicKey: H(v.encapsulation_key), enc: H(v.ciphertext), sharedSecret: H(v.shared_secret) };
+  const part = {
+    seed: H(v.seed),
+    kemPublicKey: H(v.encapsulation_key),
+    // What makes `enc`: 32 bytes for ML-KEM, then 48 for P-384's ephemeral scalar.
+    randomness: H(v.randomness),
+    enc: H(v.ciphertext),
+    sharedSecret: H(v.shared_secret),
+  };
   if (!expandSeed(part.seed).kemPublicKey.equals(part.kemPublicKey)) throw new Error(`B.3 vector ${n}: the key`);
   if (!decapsulate(part.seed, part.enc).equals(part.sharedSecret)) throw new Error(`B.3 vector ${n}: the secret`);
   return part;

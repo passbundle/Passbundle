@@ -60,7 +60,7 @@ test("a server that stops sending email cancels what needs it, and the recovery 
 
   await expect.poll(async () => (await server.waiting(ana)).data, { timeout: 15_000 }).toEqual([]);
   const stopped =
-    "This server stopped sending email, so recovering a lost second step is off until it does. Your recovery code still works.";
+    "This server stopped sending email, so helpers and recovering a lost second step are off until it does. Your recovery code still works.";
   expect((await server.waiting(ana)).notice).toBe(stopped);
   // On every device: a second session hears it as the first did.
   const other = { token: await server.api.logIn(ana.email, ana.password) };
@@ -116,7 +116,7 @@ test("the admin page says what's off, at the top of every page", async ({ playwr
   for (const page of ["/admin", "/admin/users/overview", "/admin/organizations/overview", "/admin/sites/overview"]) {
     const html = (await (await operator.get(page)).text()).replace(/&#x27;|&#39;/g, "'");
     expect(html, page).toContain(
-      "Email isn't set up, so account recovery is limited. Nobody can recover a lost second step, and the recovery code works without its emailed code. Set up email (the SMTP settings) to turn these on.",
+      "Email isn't set up, so account recovery is limited. Nobody can name or ask a helper or recover a lost second step, and the recovery code works without its emailed code. Set up email (the SMTP settings) to turn these on.",
     );
   }
   await operator.dispose();

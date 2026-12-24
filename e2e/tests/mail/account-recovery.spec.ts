@@ -214,3 +214,73 @@ test("a custom role with account recovery recovers regular members only", async 
   expect(policies.status).toBe(404);
   expect(policies.body.message).toBe("You can't do that here.");
 });
+
+// An admin who sets a member's new master password makes a new master key, as
+// the member's own change does: every legacy contact of theirs who asked for
+// access, or was approved, is back to confirmed, so a takeover needs another
+// request and its wait (DESIGN.md, "Legacy contacts"). Resetting only
+// two-step login leaves them as they were.
+test("an admin's account recovery puts the member's approved legacy contact back to confirmed", async ({
+  request,
+}) => {
+  const api = new Api(request);
+  const owner = await api.account("recovery-owner");
+  const orgId = await api.organization(owner, `Recovery Contacts ${Date.now()}`);
+  const orgName = (await api.call(owner, "GET", `/api/organizations/${orgId}`)).body.name as string;
+  const recovery = await api.call(owner, "PUT", `/api/organizations/${orgId}/policies/8`, {
+    policy: { enabled: true, data: { autoEnrollEnabled: true } },
+  });
+  expect(recovery.status, JSON.stringify(recovery.body)).toBe(200);
+  const member = await api.account("recovered-grantor");
+  const memberId = await joinByEmail(api, owner, orgId, orgName, member, { type: 2 });
+  const contact = await api.account("grantor-contact");
+
+  // The member names a legacy contact for takeover, who accepts from the
+  // email; the member confirms them, the contact asks, the member approves.
+  const invited = await api.call(member, "POST", "/api/emergency-access/invite", {
+    email: contact.email,
+    type: 1,
+    waitTimeDays: 7,
+  });
+  expect(invited.status, JSON.stringify(invited.body)).toBe(200);
+  const message = await waitForMessage(contact.email, /Emergency access for/);
+  const address = /https?:\/\/\S*accept-emergency\S*/.exec(message.text)![0];
+  const link = new URLSearchParams(address.slice(address.indexOf("?") + 1));
+  const id = link.get("id")!;
+  const step = async (who: typeof member, path: string, body?: object) => {
+    const answer = await api.call(who, "POST", `/api/emergency-access/${id}/${path}`, body);
+    expect(answer.status, `${path}: ${JSON.stringify(answer.body)}`).toBe(200);
+  };
+  await step(contact, "accept", { token: link.get("token") });
+  await step(member, "confirm", { key: await api.legacyContactKeyFor(member, contact.userId) });
+  await step(contact, "initiate");
+  await step(member, "approve");
+  const status = async () => {
+    const granted = await api.call(contact, "GET", "/api/emergency-access/granted");
+    expect(granted.status, JSON.stringify(granted.body)).toBe(200);
+    return granted.body.data.find((g: { id: string }) => g.id === id)?.status as number;
+  };
+  const APPROVED = 4;
+  const CONFIRMED = 2;
+  expect(await status()).toBe(APPROVED);
+
+  const recover = (resetMasterPassword: boolean) =>
+    api.call(owner, "PUT", `/api/organizations/${orgId}/users/${memberId}/recover-account`, {
+      ...(resetMasterPassword
+        ? {
+            newMasterPasswordHash: Buffer.from(`new-hash-${member.email}`).toString("base64"),
+            key: encString(`user-key-after-recovery-${member.email}`),
+          }
+        : {}),
+      resetMasterPassword,
+      resetTwoFactor: !resetMasterPassword,
+    });
+  // Two-step login reset alone: no new master key, so the approval stays.
+  const twoStep = await recover(false);
+  expect(twoStep.status, JSON.stringify(twoStep.body)).toBe(200);
+  expect(await status()).toBe(APPROVED);
+  // A new master password: back to confirmed.
+  const recovered = await recover(true);
+  expect(recovered.status, JSON.stringify(recovered.body)).toBe(200);
+  expect(await status()).toBe(CONFIRMED);
+});

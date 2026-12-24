@@ -14,7 +14,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import { port } from "../../paths.mjs";
-import { linkFromSession, settings, ssoOrg, ssoSignIn } from "../support/entra";
+import { linkFromSession, redeem, settings, ssoOrg, ssoSignIn } from "../support/entra";
 import { hybridKeyPair, wrapHybrid } from "../support/vault-crypto";
 
 import { type MatrixRow, permissionMatrix } from "./matrix";
@@ -532,7 +532,14 @@ test("single sign-on meets the rule for its own organization's admins, never for
   // Not when the ID token says the sign-in had no MFA; when it says it had,
   // it does.
   await tenant.next(person, { claims: { amr: ["pwd"] } });
-  expectSetup((await ssoSignIn(request, origin, identifier)).token!, [xName]);
+  const withoutMfa = await ssoSignIn(request, origin, identifier);
+  expectSetup(withoutMfa.token!, [xName]);
+  // That code made the setup session, and makes nothing more: not another,
+  // and not a login once two-step login is set up.
+  const reused = await redeem(request, withoutMfa.code!, withoutMfa.verifier!, `${origin}/sso-connector.html`);
+  expect(reused.status, JSON.stringify(reused.body)).toBe(400);
+  expect(reused.body.KeykeeperTwoStepSetup).toBeUndefined();
+  expect(JSON.stringify(reused.body)).toMatch(/expired or was already used/);
   await tenant.next(person, { claims: { amr: ["pwd", "mfa"] } });
   expectSignedIn((await ssoSignIn(request, origin, identifier)).token!);
 
