@@ -177,7 +177,12 @@ test("a phone that still unlocks sets a new master password, which takes effect 
   // "This wasn't me" from that email.
   const token = linkToken(changed, "not-me");
   const out = await server.api.call(null, "POST", "/api/keykeeper/not-me", { token });
-  expect(out.body, JSON.stringify(out.body)).toMatchObject({ signedOut: "An app on Android", newPasswordSet: true });
+  // That device set the master password, which nobody asks her for (review RW2-1).
+  expect(out.body, JSON.stringify(out.body)).toMatchObject({
+    signedOut: "An app on Android",
+    newPasswordSet: true,
+    mustChangePassword: false,
+  });
 });
 
 test("another device cancels it, and so does the email's link, and nothing is saved", async () => {
