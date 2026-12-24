@@ -24,6 +24,7 @@ test("the scan finds every key that isn't in its column's form", () => {
       CREATE TABLE users (uuid TEXT, keykeeper_kem_private_key TEXT);
       CREATE TABLE organizations (uuid TEXT, keykeeper_kem_private_key TEXT);
       CREATE TABLE emergency_access (uuid TEXT, key_encrypted TEXT);
+      CREATE TABLE auth_requests (uuid TEXT, public_key TEXT NOT NULL, enc_key TEXT);
     `);
     const member = db.prepare(
       "INSERT INTO users_organizations (uuid, akey, reset_password_key) VALUES (?, ?, ?)",
@@ -55,6 +56,14 @@ test("the scan finds every key that isn't in its column's form", () => {
     contact.run("contact-invited", null);
     contact.run("contact-rsa", "4.AAAA");
     contact.run("contact-raw", "AAAA");
+    // Sign-in requests (piece 4): a hybrid request key, approved with a wrap
+    // or not yet answered; not an RSA approval, nor an RSA request key.
+    const KEY = `AQBR${"A".repeat(2220)}`;
+    const request = db.prepare("INSERT INTO auth_requests (uuid, public_key, enc_key) VALUES (?, ?, ?)");
+    request.run("request-approved", KEY, WRAP);
+    request.run("request-waiting", KEY, null);
+    request.run("request-rsa-approval", KEY, "4.AAAA");
+    request.run("request-rsa-key", "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA", null);
   } finally {
     db.close();
   }
@@ -73,6 +82,8 @@ test("the scan finds every key that isn't in its column's form", () => {
         "organizations.keykeeper_kem_private_key org-raw",
         "emergency_access.key_encrypted contact-rsa",
         "emergency_access.key_encrypted contact-raw",
+        "auth_requests.enc_key request-rsa-approval",
+        "auth_requests.public_key request-rsa-key",
       ].sort(),
     );
   } finally {
