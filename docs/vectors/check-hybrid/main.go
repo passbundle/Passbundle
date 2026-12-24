@@ -7,9 +7,10 @@
 //
 // checks every value in the official vectors (official/), every key,
 // wrap, refusal, and form in hybrid-wrap-v1.json, opening each wrap with
-// crypto/hpke under the opening rules written here from DESIGN.md, and every
-// proof, refusal, and form in join-proofs-v2.json, every key, phrase,
-// approval, and refusal in device-approval-v2.json and device-signin-v2.json
+// crypto/hpke under the opening rules written here from DESIGN.md, every
+// proof, refusal, and form in join-proofs-v2.json, every value in
+// recovery-at-unlock-v2.json (recovery.go), every key, phrase, approval, and
+// refusal in device-approval-v2.json and device-signin-v2.json
 // (device_approval.go), every value in legacy-contacts-v1.json
 // (legacy_contacts.go), the agent's session key, and every message in
 // native-messaging-v2.json.
@@ -576,6 +577,7 @@ func check(dir, wordList string) {
 		checks++
 	}
 	checkJoinProofs(dir, v)
+	checkRecovery(dir, v)
 	checkDeviceApproval(dir, words, v)
 	checkNativeMessaging(dir)
 	checkLegacyContacts(dir, words, readers, v)

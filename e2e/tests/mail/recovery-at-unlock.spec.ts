@@ -8,7 +8,8 @@
 // sends email, since account recovery needs it.
 import { expect, test } from "@playwright/test";
 
-import { type Account, Api, encString } from "../api/support";
+import { type Account, Api } from "../api/support";
+import { standInHybridWrap } from "../support/vault-crypto";
 
 import { inviteParams, verifyEmail, waitForMessage } from "./mailbox";
 
@@ -64,6 +65,22 @@ async function confirmMember(api: Api, owner: Account, orgId: string, memberId: 
   expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
 }
 
+/**
+ * Recovery keys as members' apps wrap them (purpose 2, to the organization's
+ * quantum-safe key: DESIGN.md, "Account recovery (piece 2)"), one per label, so
+ * a test can tell which one the server kept. `reader` reads the organization's
+ * key.
+ */
+function recoveryKeys(api: Api, reader: Account, orgId: string) {
+  const made = new Map<string, Promise<string>>();
+  return (label: string) => {
+    if (!made.has(label)) {
+      made.set(label, api.recoveryKeyFor(reader, orgId));
+    }
+    return made.get(label)!;
+  };
+}
+
 /** The recovery key the server holds for a member, as the owner's Recover account reads it. */
 async function recoveryKey(api: Api, owner: Account, orgId: string, memberId: string) {
   const details = await api.call(owner, "GET", `/api/organizations/${orgId}/users/${memberId}/reset-password-details`);
@@ -80,8 +97,9 @@ test("a confirmed member enrolls without their master password where the organiz
   const orgId = await api.organization(owner, orgName);
   const member = await api.account("member");
   const memberId = await joinBeforeRecovery(api, owner, orgId, orgName, member);
-  const enroll = (key: string, extra: Record<string, unknown> = {}) =>
-    api.call(member, "PUT", enrollment(orgId, member.userId), { resetPasswordKey: encString(key), ...extra });
+  const keyFor = recoveryKeys(api, owner, orgId);
+  const enroll = async (key: string, extra: Record<string, unknown> = {}) =>
+    api.call(member, "PUT", enrollment(orgId, member.userId), { resetPasswordKey: await keyFor(key), ...extra });
 
   // Before the organization uses account recovery, there's nothing to enroll in.
   const before = await enroll("too-early");
@@ -100,7 +118,7 @@ test("a confirmed member enrolls without their master password where the organiz
   await turnOnRecovery(api, owner, orgId);
   const automatic = await enroll("at-unlock");
   expect(automatic.status, JSON.stringify(automatic.body)).toBe(200);
-  expect(await recoveryKey(api, owner, orgId, memberId)).toBe(encString("at-unlock"));
+  expect(await recoveryKey(api, owner, orgId, memberId)).toBe(await keyFor("at-unlock"));
   const profile = await api.call(member, "GET", "/api/accounts/profile");
   expect(profile.body.organizations.find((o: { id: string }) => o.id === orgId).resetPasswordEnrolled).toBe(true);
 
@@ -108,16 +126,16 @@ test("a confirmed member enrolls without their master password where the organiz
   const replaced = await enroll("replaced");
   expect(replaced.status).toBe(400);
   expect(replaced.body.message).toContain("No validation provided");
-  expect(await recoveryKey(api, owner, orgId, memberId)).toBe(encString("at-unlock"));
+  expect(await recoveryKey(api, owner, orgId, memberId)).toBe(await keyFor("at-unlock"));
   const withPassword = await enroll("with-password", { masterPasswordHash: member.password });
   expect(withPassword.status, JSON.stringify(withPassword.body)).toBe(200);
-  expect(await recoveryKey(api, owner, orgId, memberId)).toBe(encString("with-password"));
+  expect(await recoveryKey(api, owner, orgId, memberId)).toBe(await keyFor("with-password"));
 
   // Nor withdraw, which the policy doesn't allow at all.
   const withdrawn = await api.call(member, "PUT", enrollment(orgId, member.userId), { resetPasswordKey: "" });
   expect(withdrawn.status).toBe(400);
   expect(withdrawn.body.message).toContain("can't be withdrawn");
-  expect(await recoveryKey(api, owner, orgId, memberId)).toBe(encString("with-password"));
+  expect(await recoveryKey(api, owner, orgId, memberId)).toBe(await keyFor("with-password"));
 });
 
 test("a password that's sent is still checked, even where none is needed", async ({ request }) => {
@@ -130,7 +148,7 @@ test("a password that's sent is still checked, even where none is needed", async
   await turnOnRecovery(api, owner, orgId);
 
   const wrong = await api.call(member, "PUT", enrollment(orgId, member.userId), {
-    resetPasswordKey: encString("wrong-password"),
+    resetPasswordKey: await api.recoveryKeyFor(owner, orgId),
     masterPasswordHash: Buffer.from("not the password").toString("base64"),
   });
   expect(wrong.status).toBe(400);
@@ -148,19 +166,20 @@ test("someone who accepted but isn't confirmed yet needs their master password, 
   const member = await api.account("member");
   const memberId = await joinBeforeRecovery(api, owner, orgId, orgName, member, { type: 2 }, false);
   await turnOnRecovery(api, owner, orgId);
+  const keyFor = recoveryKeys(api, owner, orgId);
 
   const waiting = await api.call(member, "PUT", enrollment(orgId, member.userId), {
-    resetPasswordKey: encString("waiting"),
+    resetPasswordKey: await keyFor("waiting"),
   });
   expect(waiting.status).toBe(400);
   expect(waiting.body.message).toContain("No validation provided");
 
   await confirmMember(api, owner, orgId, memberId, member);
   const confirmed = await api.call(member, "PUT", enrollment(orgId, member.userId), {
-    resetPasswordKey: encString("confirmed"),
+    resetPasswordKey: await keyFor("confirmed"),
   });
   expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
-  expect(await recoveryKey(api, owner, orgId, memberId)).toBe(encString("confirmed"));
+  expect(await recoveryKey(api, owner, orgId, memberId)).toBe(await keyFor("confirmed"));
 });
 
 test("without a password, every role enrolls itself, and nobody enrolls someone else, in another organization, or signed out", async ({
@@ -185,8 +204,9 @@ test("without a password, every role enrolls itself, and nobody enrolls someone 
   const outsider = await api.account("outsider");
   await api.organization(outsider, `Elsewhere ${Date.now()}`);
   await turnOnRecovery(api, owner, orgId);
-  const noPassword = (as: Account | null, userId: string, label: string) =>
-    api.call(as, "PUT", enrollment(orgId, userId), { resetPasswordKey: encString(label) });
+  const keyFor = recoveryKeys(api, owner, orgId);
+  const noPassword = async (as: Account | null, userId: string, label: string) =>
+    api.call(as, "PUT", enrollment(orgId, userId), { resetPasswordKey: await keyFor(label) });
 
   const user = members.find((m) => m.name === "user")!;
   const admin = members.find((m) => m.name === "admin")!;
@@ -209,11 +229,11 @@ test("without a password, every role enrolls itself, and nobody enrolls someone 
   const ownerId = (await api.members(owner, orgId)).find((m) => m.email === owner.email)!.id;
   const ownerEnrolled = await noPassword(owner, owner.userId, "owner");
   expect(ownerEnrolled.status, JSON.stringify(ownerEnrolled.body)).toBe(200);
-  expect(await recoveryKey(api, owner, orgId, ownerId)).toBe(encString("owner"));
+  expect(await recoveryKey(api, owner, orgId, ownerId)).toBe(await keyFor("owner"));
   for (const m of members) {
     const enrolled = await noPassword(m.account, m.account.userId, m.name);
     expect(enrolled.status, `${m.name}: ${JSON.stringify(enrolled.body)}`).toBe(200);
-    expect(await recoveryKey(api, owner, orgId, m.memberId)).toBe(encString(m.name));
+    expect(await recoveryKey(api, owner, orgId, m.memberId)).toBe(await keyFor(m.name));
   }
 });
 
@@ -229,11 +249,45 @@ test("MSP staff can't enroll without a password either", async ({ request }) => 
   await api.confirmPending(admin, mspId);
 
   const refused = await api.call(tech, "PUT", enrollment(orgId, tech.userId), {
-    resetPasswordKey: encString("tech-at-unlock"),
+    resetPasswordKey: await api.recoveryKeyFor(admin, orgId),
   });
   expect(refused.status).toBe(400);
   expect(refused.body.message).toContain("MSP staff can't join an organization's account recovery");
   const techMember = (await api.members(admin, orgId)).find((m) => m.email === tech.email)!;
   const listed = await api.call(admin, "GET", `/api/organizations/${orgId}/users`);
   expect(listed.body.data.find((m: { id: string }) => m.id === techMember.id).resetPasswordEnrolled).toBe(false);
+});
+
+test("only a quantum-safe recovery key to the organization's own key is taken, never RSA", async ({ request }) => {
+  const api = new Api(request);
+  const owner = await api.account("owner");
+  const orgName = `Unlock Keys ${Date.now()}`;
+  const orgId = await api.organization(owner, orgName);
+  const elsewhere = await api.organization(owner, `Elsewhere Keys ${Date.now()}`);
+  const member = await api.account("member");
+  const memberId = await joinBeforeRecovery(api, owner, orgId, orgName, member);
+  await turnOnRecovery(api, owner, orgId);
+  const enroll = (resetPasswordKey: string) =>
+    api.call(member, "PUT", enrollment(orgId, member.userId), { resetPasswordKey });
+  const ownKey = (await api.call(owner, "GET", `/api/organizations/${orgId}/keys`)).body.keykeeperKemPublicKey;
+  const memberKey = member.kemPublicKey;
+
+  // DESIGN.md, "Account recovery (piece 2)": an RSA wrap (type 4, as upstream's
+  // apps and earlier builds make it), a wrap to another organization's key,
+  // one made for an organization key (purpose 1), and one that isn't a wrap.
+  for (const [resetPasswordKey, why] of [
+    [`4.${Buffer.alloc(256, 7).toString("base64")}`, "doesn't take keys shared with RSA"],
+    [await api.recoveryKeyFor(owner, elsewhere), "isn't for this organization's current key"],
+    [standInHybridWrap(ownKey, "organizationKey"), "made for something else"],
+    [standInHybridWrap(memberKey!, "accountRecovery"), "isn't for this organization's current key"],
+    ["2.AAAA|AAAA|AAAA", "isn't a quantum-safe shared key"],
+  ] as const) {
+    const refused = await enroll(resetPasswordKey);
+    expect(refused.status, why).toBe(400);
+    expect(refused.body.message).toContain(why);
+  }
+  expect(await recoveryKey(api, owner, orgId, memberId)).toBeNull();
+
+  const taken = await enroll(await api.recoveryKeyFor(owner, orgId));
+  expect(taken.status, JSON.stringify(taken.body)).toBe(200);
 });

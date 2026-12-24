@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
 
-import { Api, encString, expiringSeal, joinProof, withMasterPassword } from "../api/support";
+import { Api, expiringSeal, joinProof, withMasterPassword } from "../api/support";
 
 import { inviteParams, verifyEmail, waitForMessage } from "./mailbox";
 
@@ -77,11 +77,11 @@ test("the install command's email domains apply to the directory's invitations",
   expect(domains.status, JSON.stringify(domains.body)).toBe(200);
   const made = await api.call(admin, "POST", `/api/keykeeper/organizations/${orgId}/provisioning/token`, withMasterPassword(admin));
   const token = made.body.newToken as string;
-  const join = (who: import("../api/support").Account) =>
+  const join = async (who: import("../api/support").Account) =>
     api.call(who, "POST", "/api/keykeeper/enrollment/join", {
       token: command,
       proof: joinProof(9),
-      resetPasswordKey: encString(`recovery-${who.email}`),
+      resetPasswordKey: await api.recoveryKeyFor(admin, orgId),
     });
 
   // Outside the domains: the directory invited them, but no admin chose them,

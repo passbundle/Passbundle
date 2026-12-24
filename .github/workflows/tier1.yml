@@ -222,6 +222,10 @@ jobs:
           fi
           cmp meta/docs/vectors/hybrid-wrap-v1.json src/keykeeper_hybrid/vectors/hybrid-wrap-v1.json
           cmp meta/docs/vectors/join-proofs-v2.json src/db/models/vectors/join-proofs-v2.json
+          # Account recovery's forms (piece 2), once both sides have them.
+          if [ -e meta/docs/vectors/recovery-at-unlock-v2.json ] && [ -e src/keykeeper_hybrid/vectors/recovery-at-unlock-v2.json ]; then
+            cmp meta/docs/vectors/recovery-at-unlock-v2.json src/keykeeper_hybrid/vectors/recovery-at-unlock-v2.json
+          fi
       # Sign-in approvals, version 2 (src/api/core/keykeeper_device_approval.rs).
       # A meta branch from before them, or a server branch from before its
       # copies, has nothing to compare.
@@ -515,6 +519,9 @@ jobs:
           # asking side's, which reads the first.
           node docs/vectors/make-device-approval-v2.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - docs/vectors/device-approval-v2.json
           node docs/vectors/make-device-signin-v2.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - docs/vectors/device-signin-v2.json
+          if [ -e docs/vectors/recovery-at-unlock-v2.json ]; then
+            node docs/vectors/make-recovery-at-unlock-v2.mjs | cmp - docs/vectors/recovery-at-unlock-v2.json
+          fi
       # Legacy contacts on the hybrid wrap (DESIGN.md, "Legacy contacts", "On
       # the hybrid wrap"): the vectors as their generator makes them. The Go
       # checker (next) checks every value in them, and makes the second
@@ -728,19 +735,46 @@ jobs:
           else
             echo "No copy of them on this apps branch yet."
           fi
-      # Enrolling in account recovery at unlock in our apps (DESIGN.md,
-      # "Enrolling at unlock", "Our apps"): the vectors as their generator
-      # makes them, checked with upstream's own crypto, and the apps' copy.
-      # A meta branch from before them has nothing to compare.
+      # Enrolling in account recovery at unlock in our apps, version 1 (RSA,
+      # before piece 2): the vectors as their generator makes them, checked
+      # with upstream's own crypto, and the apps' copy. Nothing reads them
+      # since piece 2; they stay until the apps' copy goes (DESIGN.md,
+      # "Enrolling at unlock", "Vectors"). A meta branch without them has
+      # nothing to compare.
       - name: The apps' account recovery at unlock test vectors, as their generator makes them and as upstream's crypto opens them
         run: |
           if [ ! -e meta/docs/vectors/recovery-at-unlock-v1.json ]; then
-            echo "No account recovery at unlock vectors on this meta branch yet."
+            echo "No account recovery at unlock vectors on this meta branch."
             exit 0
           fi
           node meta/docs/vectors/make-recovery-at-unlock-v1.mjs | cmp - meta/docs/vectors/recovery-at-unlock-v1.json
           node meta/docs/vectors/check-recovery-at-unlock-vectors.mjs meta/docs/vectors/recovery-at-unlock-v1.json .
           cmp meta/docs/vectors/recovery-at-unlock-v1.json passbundle-apps/core/tests/vectors/recovery-at-unlock-v1.json
+      # Account recovery, quantum-safe (DESIGN.md, "Account recovery (piece
+      # 2)"): the web clients' copy of the vectors, which their unit test
+      # (account-recovery.spec.ts, run below) reads, and the apps' copy,
+      # which the core's tests read. The hybrid job makes them again and Go
+      # checks every value. A meta branch from before them, or a clients or
+      # apps branch from before its copy, has nothing to compare.
+      - name: The account recovery test vectors, the web clients' copy and the apps'
+        run: |
+          vectors=meta/docs/vectors/recovery-at-unlock-v2.json
+          if [ ! -e "$vectors" ]; then
+            echo "No account recovery v2 vectors on this meta branch yet."
+            exit 0
+          fi
+          copy=libs/key-management/src/keykeeper/hybrid/recovery-at-unlock-v2.vectors.json
+          if [ -e "$copy" ]; then
+            cmp "$vectors" "$copy"
+          else
+            echo "No copy of them on this clients branch yet."
+          fi
+          copy=passbundle-apps/core/tests/vectors/recovery-at-unlock-v2.json
+          if [ -e "$copy" ]; then
+            cmp "$vectors" "$copy"
+          else
+            echo "No copy of them on this apps branch yet."
+          fi
       # Sending a security key its PIN (DESIGN.md, "A security key's PIN"):
       # the vectors as their generator makes them, and the apps' copy.
       - name: The security key PIN test vectors, as their generator makes them, and the apps' copy

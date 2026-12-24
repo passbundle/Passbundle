@@ -292,7 +292,7 @@ test("an emailed invitation can't be accepted once the organization's plan has e
   await setPlan(orgId, { plan: "business", standing: "until", until: fromNow(-60 * DAY), renews: false });
   const accepted = await api.call(invitee, "POST", `/api/organizations/${orgId}/users/${link.get("organizationUserId")}/accept`, {
     token: link.get("token"),
-    resetPasswordKey: encString(`recovery-key-${invitee.email}`),
+    resetPasswordKey: await api.recoveryKeyFor(owner, orgId),
   });
   expect(accepted.status, JSON.stringify(accepted.body)).toBe(400);
   expect(accepted.body.message).toBe(ORGANIZATION_ENDED);
@@ -322,7 +322,7 @@ test("an emailed invitation into a family is accepted while it has six people at
     const link = inviteParams(await waitForMessage(who.email, orgName));
     return api.call(who, "POST", `/api/organizations/${orgId}/users/${link.get("organizationUserId")}/accept`, {
       token: link.get("token"),
-      resetPasswordKey: encString(`recovery-key-${who.email}`),
+      resetPasswordKey: await api.recoveryKeyFor(owner, orgId),
     });
   };
   const nobody = (n: number) => `plans-mail-family-${n}-${Math.random().toString(36).slice(2, 8)}@api.example.test`;
