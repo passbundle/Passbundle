@@ -303,8 +303,9 @@ The Flutter app calls the core through plain C functions (`core/src/ffi.rs`), wi
 Design, October 21, 2026. The desktop agent already unlocks the browser extension with Windows Hello (DESIGN.md, "Biometric unlock"). The app uses the same agent, the same protocol, and the same enrollment: one Windows Hello setup covers both, and the agent stays the one place a key is kept for it. It changes how keys are handled, so this comes before the code; the protocol's vectors already exist.
 
 - **The app is one more client of the agent.** It connects to the agent's own socket (the one the native-messaging host uses) and speaks the same protocol:
-  - `setupEncryption` with a new RSA-2048 key, and back the agent's 64-byte session key, wrapped with RSA-OAEP (SHA-1);
-  - then type 2 messages carrying `command`, `messageId`, `userId`, and `timestamp`, dropped outside 10 seconds.
+  - `setupEncryption` with a new hybrid public key and the user id. The agent returns a 64-byte session key wrapped for that user and key (purpose 5 in DESIGN.md, "Quantum-safe encryption"). RSA setup is refused: the agent answers a setup it turns down with `refused: true`, and the app stops there.
+  - Type 2 messages follow, carrying `command`, `messageId`, `userId`, and `timestamp`, dropped outside 10 seconds.
+  - **Never waiting forever:** the app waits 10 seconds for the setup and for anything without a prompt, and 65 seconds where Windows Hello or Touch ID asks first; then it says the agent stopped answering. The bridge reads what a call needs (where the agent is, the account's id, for turning it on the user key) under the accounts' lock, then talks to the agent without it, and takes the lock again only to open the vault with the key the agent gave. So a slow agent, or one from before piece 9 that never answers, can't hold up unlocking with the master password or signing out.
 - **It checks who it reached**, as the host does. The program at the other end must be the `passbundle-agent` installed next to the app, by the OS's own answer: on Windows the pipe server's image path, on macOS and Linux the socket peer's executable. Otherwise the app sends nothing, least of all the user key.
 - **Turning it on:**
   - In the app's settings, while unlocked: "Unlock with Windows Hello". The app sends `keykeeper.biometric.enroll` with the user id and user key over the encrypted channel, and the agent asks for Windows Hello and keeps the key sealed, as for the extension.
@@ -314,12 +315,12 @@ Design, October 21, 2026. The desktop agent already unlocks the browser extensio
   - `unlockWithBiometricsForUser` asks for Windows Hello and returns the user key, and the core opens the kept vault with it, as after the master password, without the KDF.
   - The master password always works too.
 - **Turning it off, and signing out,** send `keykeeper.biometric.remove`. That ends it for the extension too (it's one enrollment), and the app says so first.
-- **Memory:** the RSA key, the session key, and the user key in messages are wiped when dropped; none of them reaches Dart.
+- **Memory** stays on the Rust side. The core drops the hybrid pair after setup and wipes the session key and the user key in messages when done.
 - **Without the agent** (not installed, or quit from its tray) the option doesn't show.
 - **Platforms:** Windows, where the agent's Windows Hello is built. On the Mac the agent's Touch ID waits on code signing, so the Mac app has a Touch ID of its own until then ("The Mac without an Apple developer account", below). Linux has none yet: `pb_biometric_status` says `unsupported` there (unless an agent says it can, as the test builds' stand-in does), and the app doesn't offer it at all: no Unlock group in Settings, no button on the lock screen, and "Confirm before approving" says it asks for the master password ("With Windows Hello or your master password" on Windows, "With Touch ID or your master password" on a Mac with Touch ID on).
 - **Code:** the core gets the protocol's client side and the peer check. The agent moved into `passbundle-apps` on October 21, 2026, so the core and the agent can share the peer check.
 - **Tests:**
-  - The core's client against the protocol's vectors (`agent/tests/vectors/native-messaging.json`, in this same repo now). It opens every message and re-encrypts each, with its IV, to the identical string, and unwraps the session key with the vectors' RSA key. Upstream's crypto already checks the same vectors.
+  - The core opens the session key in `agent/tests/vectors/native-messaging-v2.json`, then opens and re-encrypts each message with its IV to get the identical string. It refuses a different user, a different recipient and the old RSA reply.
   - The core's client against a real agent, built with its stand-in authenticator (the agent's test feature, which release builds refuse), over a real socket: turning it on, unlocking, a wrong user, a cancelled prompt, and a program pretending to be the agent.
   - Real Windows Hello, by hand with the Windows Hello test kit (downloaded only from a run on `main`; DESIGN.md, "Biometric unlock"), at each release.
 

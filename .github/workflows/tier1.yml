@@ -495,6 +495,7 @@ jobs:
           fi
           node docs/vectors/make-hybrid-wrap-v1.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - docs/vectors/hybrid-wrap-v1.json
           node docs/vectors/make-join-proofs-v2.mjs | cmp - docs/vectors/join-proofs-v2.json
+          node docs/vectors/make-native-messaging-v2.mjs | cmp - docs/vectors/native-messaging-v2.json
       # Legacy contacts on the hybrid wrap (DESIGN.md, "Legacy contacts", "On
       # the hybrid wrap"): the vectors as their generator makes them. The Go
       # checker (next) checks every value in them, and makes the second
@@ -767,6 +768,10 @@ jobs:
           if [ ! -e "$vectors/hybrid-wrap-v1.json" ]; then
             echo "No hybrid wrap vectors on this meta branch yet."
             exit 0
+          fi
+          if [ -e "$vectors/native-messaging-v2.json" ]; then
+            cmp "$vectors/native-messaging-v2.json" apps/browser/src/background/native-messaging-v2.vectors.json
+            cmp "$vectors/native-messaging-v2.json" passbundle-apps/agent/tests/vectors/native-messaging-v2.json
           fi
           copies=libs/key-management/src/keykeeper/hybrid
           cmp "$vectors/hybrid-wrap-v1.json" "$copies/hybrid-wrap-v1.vectors.json"
