@@ -708,10 +708,14 @@ test("changing the account's key deletes its own items' history, not its organiz
         masterKeyEncryptedUserKey: encString(`new-user-key-${ana.email}`),
       },
       emergencyAccessUnlockData: [],
-      organizationAccountRecoveryUnlockData: enrolled.map((o: { id: string }) => ({
-        organizationId: o.id,
-        resetPasswordKey: encString(`recovery-${o.id}`),
-      })),
+      // Keykeeper: the new user key wrapped to each organization's
+      // quantum-safe key (purpose 2).
+      organizationAccountRecoveryUnlockData: await Promise.all(
+        enrolled.map(async (o: { id: string }) => ({
+          organizationId: o.id,
+          resetPasswordKey: await api.recoveryKeyFor(ana, o.id),
+        })),
+      ),
     },
     keykeeperKemPrivateKey: kem.keykeeperKemPrivateKey,
     accountKeys: {
