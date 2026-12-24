@@ -3,9 +3,10 @@
 // apps' core, signed in elsewhere with the master password, sees the request
 // with the same fingerprint phrase the web vault shows, and approves it
 // through the app's own calls (the interop tool tier 1 builds from the linked
-// passbundle-apps branch, KK_CORE_INTEROP). Real keys on both sides: the core
-// wraps the user key to the web vault's public key, and the web vault opens
-// it and signs in. Also: a denial, a request that's expired, and another
+// passbundle-apps branch, KK_CORE_INTEROP). Real keys on both sides: the web
+// vault asks with a quantum-safe key, the core wraps the user key to it with
+// the hybrid wrap (DESIGN.md, "Quantum-safe requests"), and the web vault
+// opens it and signs in. Also: a denial, a request that's expired, and another
 // account, which never sees it.
 //
 // And the web vault approving another browser's request from Settings,
@@ -20,7 +21,7 @@ import path from "node:path";
 import { type Browser, expect, type Request, test, type Page } from "@playwright/test";
 
 import { ageSignInRequests } from "./api/support";
-import { core, coreTool, serverCertificate } from "./support/core";
+import { core, coreRunning, coreTool, serverCertificate } from "./support/core";
 import { fingerprintPhrase } from "./support/fingerprint";
 import { signUp, webUserFor, type WebUser } from "./support/web";
 
@@ -40,7 +41,15 @@ async function askToSignInWithDevice(page: Page, user: WebUser): Promise<string>
   await expect(page.getByLabel(/Email address/)).toBeVisible({ timeout: 30_000 });
   await page.getByLabel(/Email address/).fill(user.email);
   await page.getByRole("button", { name: "Continue" }).click();
+  const asked = page.waitForRequest(
+    (r) => r.method() === "POST" && /\/api\/auth-requests\/?$/.test(new URL(r.url()).pathname),
+  );
   await page.getByRole("button", { name: "Sign in with a device" }).click();
+  // A quantum-safe request key: a hybrid public key's 1,668 bytes, format 1,
+  // MLKEM1024-P384 (DESIGN.md, "Quantum-safe requests").
+  const sent = Buffer.from((await asked).postDataJSON().publicKey, "base64");
+  expect(sent.length).toBe(1668);
+  expect([...sent.subarray(0, 3)]).toEqual([1, 0x00, 0x51]);
   await page.waitForURL(/#\/login-with-device/);
   const phrase = page.locator("code");
   await expect(phrase).toHaveText(fingerprintPhrase);
@@ -75,11 +84,17 @@ test("the web vault signs in with a device, approved from our app", async ({ pag
   expect(unconfirmed.refused).toBe("Confirm it's you first.");
   expect(unconfirmed.answered).toBeUndefined();
 
+  // What the web vault reads back once it's approved: the core's quantum-safe wrap.
+  const approvalRead = page.waitForResponse(async (r) => {
+    if (!/\/api\/auth-requests\/[^/]+\/response$/.test(new URL(r.url()).pathname)) return false;
+    return (await r.json().catch(() => null))?.requestApproved === true;
+  });
   const approved = core(dir, cert, user, { action: "approveSignIn", fingerprint: phrase }).signIn!;
   expect(approved.answered).toBe(listed.requests[0].id);
+  expect((await (await approvalRead).json()).key).toMatch(/^pq1\.[A-Za-z0-9+/]{2380}$/);
 
-  // The web vault opens the user key with its own private key, signs in
-  // with the request's access code, and opens the vault.
+  // The web vault opens the user key with its own key, signs in with the
+  // request's access code, and opens the vault.
   await page.waitForURL(/#\/vault/, { timeout: 30_000 });
   await expect(page).toHaveTitle(/^Items/);
   // Answered, it's no longer waiting.
@@ -215,7 +230,8 @@ test("the web vault approves another browser's sign-in only after the master pas
   await expect.poll(() => approver.answers().length, { timeout: 30_000 }).toBe(1);
   const sent = approver.answers()[0].postDataJSON();
   expect(sent.requestApproved).toBe(true);
-  expect(sent.key).toMatch(/^4\./);
+  // The user key in the quantum-safe wrap (DESIGN.md, "Quantum-safe requests").
+  expect(sent.key).toMatch(/^pq1\.[A-Za-z0-9+/]{2380}$/);
   await page.waitForURL(/#\/vault/, { timeout: 30_000 });
   await expect(page).toHaveTitle(/^Items/);
 
@@ -254,7 +270,47 @@ test("Cancel at the master password sends nothing, and Deny asks for nothing", a
   await expect(confirm).toHaveCount(0);
   const sent = approver.answers()[0].postDataJSON();
   expect(sent.requestApproved).toBe(false);
+  // And no key: a denial hands nothing out.
+  expect(sent.key ?? null).toBeNull();
   // Signed out still, on the asking browser.
   await expect(page).toHaveURL(/#\/login-with-device/);
   await approver.context.close();
+});
+
+test("our app signs in with a device, approved from the web vault", async ({ page }, testInfo) => {
+  // The other way round (DESIGN.md, "Our apps asking", "Quantum-safe
+  // requests"): the core asks with its own quantum-safe key, the web vault
+  // approves it from Settings, Security, Devices with the master password,
+  // wrapping the user key in TypeScript, and the core opens it, signs in, and
+  // opens the vault.
+  needsCore();
+  test.setTimeout(240_000);
+  const user = webUserFor("device-app-asks", testInfo.repeatEachIndex);
+  await signUp(page, user);
+  const calls: Request[] = [];
+  page.on("request", (r) => calls.push(r));
+
+  const dir = coreDir();
+  const cert = await serverCertificate(dir);
+  const asking = coreRunning(dir, cert, user, { action: "askWithDevice" });
+  const phrase = (await asking.first).asking.fingerprint as string;
+  expect(phrase).toMatch(fingerprintPhrase);
+
+  const dialog = await openRequest(page, phrase);
+  await dialog.getByRole("button", { name: "Confirm access" }).click();
+  const confirm = page.getByTestId("keykeeper-confirm-approval");
+  await confirm.getByRole("textbox", { name: /Master password/ }).fill(user.password);
+  await confirm.getByRole("button", { name: "Approve" }).click();
+  await expect(confirm).toBeHidden();
+  const answers = () =>
+    calls.filter((r) => r.method() === "PUT" && /\/api\/auth-requests\/[^/]+$/.test(new URL(r.url()).pathname));
+  await expect.poll(() => answers().length, { timeout: 30_000 }).toBe(1);
+  expect(answers()[0].postDataJSON().key).toMatch(/^pq1\.[A-Za-z0-9+/]{2380}$/);
+
+  // The core opened it with its own key, signed in, and opened the account's vault.
+  const done = (await asking.done).askedWithDevice!;
+  expect(done, JSON.stringify(done)).toMatchObject({ signedIn: true });
+  expect(done.userId).toMatch(/^[0-9a-f-]{36}$/);
+  // Answered, it's no longer waiting.
+  expect(core(dir, cert, user, { action: "signInRequests" }).signIn!.requests).toEqual([]);
 });
