@@ -10,11 +10,15 @@
 // only types 3 to 6, but any other type, raw base64, or an empty string): the
 // organization keys members hold (users_organizations.akey, `pq1.`, or empty
 // while a member waits to be confirmed), legacy contacts' keys
-// (emergency_access.key_encrypted, piece 5, `pq1.` or none), and the hybrid
-// keys' private forms of accounts and organizations
-// (users.keykeeper_kem_private_key, organizations.keykeeper_kem_private_key,
-// type 2 or none). Other wrap columns (account recovery, sign-in approvals)
-// move off RSA in later pieces, and are scanned from then.
+// (emergency_access.key_encrypted, piece 5, `pq1.` or none), sign-in
+// requests (piece 4): an approval's key (auth_requests.enc_key, `pq1.` or
+// none) and the request's own public key (auth_requests.public_key), which
+// must be a hybrid key (its base64 starts AQBR: format 1, MLKEM1024-P384),
+// never an RSA one, and the hybrid keys' private forms of accounts and
+// organizations (users.keykeeper_kem_private_key,
+// organizations.keykeeper_kem_private_key, type 2 or none). Another wrap
+// column (account recovery) moves off RSA in its piece, and is scanned from
+// then.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -30,6 +34,8 @@ const QUERY = [
   `SELECT 'emergency_access.key_encrypted' AS place, uuid FROM emergency_access WHERE ${NOT_A_WRAP("key_encrypted")}`,
   `SELECT 'users.keykeeper_kem_private_key' AS place, uuid FROM users WHERE ${NOT_TYPE_2("keykeeper_kem_private_key")}`,
   `SELECT 'organizations.keykeeper_kem_private_key' AS place, uuid FROM organizations WHERE ${NOT_TYPE_2("keykeeper_kem_private_key")}`,
+  `SELECT 'auth_requests.enc_key' AS place, uuid FROM auth_requests WHERE ${NOT_A_WRAP("enc_key")}`,
+  `SELECT 'auth_requests.public_key' AS place, uuid FROM auth_requests WHERE substr(public_key, 1, 4) <> 'AQBR'`,
 ].join(" UNION ALL ");
 
 /**

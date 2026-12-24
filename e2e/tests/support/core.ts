@@ -2,7 +2,7 @@
 // tier 1 builds from the linked passbundle-apps branch (KK_CORE_INTEROP): it
 // signs in to the test server as an account, prints what it opens, and saves
 // an item or does a passkey action through the app's own calls.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import tls from "node:tls";
@@ -59,6 +59,12 @@ export type CoreRead = {
     refused?: string;
   };
   /**
+   * The app asking to sign in with a device (docs/core.md, "Signing in with a
+   * device"): signed in with the approval, with the vault's user id and how
+   * many items it opened, or how the request ended.
+   */
+  askedWithDevice?: { signedIn: boolean; userId?: string; items?: number; status?: string; refused?: string; step?: string };
+  /**
    * A Send action (DESIGN.md, "Send in the apps"): one made, of a text or a
    * file (`id`, `link`), or the account's Sends as the app opens them, or what
    * the app refused.
@@ -103,4 +109,51 @@ export function core(dir: string, cert: string, user: { email: string; password:
     args.push(file);
   }
   return JSON.parse(execFileSync(coreTool!, args, { encoding: "utf8", timeout: 60_000 }));
+}
+
+/**
+ * Runs the core with an action that waits for something the test does
+ * meanwhile (`askWithDevice`): `first` is the first line it prints, as soon as
+ * it prints it, and `done` what it prints last, once it's finished.
+ */
+export function coreRunning(
+  dir: string,
+  cert: string,
+  user: { email: string; password: string },
+  draft: object,
+): { first: Promise<Record<string, any>>; done: Promise<CoreRead> } {
+  const file = path.join(dir, `draft-${Date.now()}.json`);
+  fs.writeFileSync(file, JSON.stringify(draft));
+  const child = spawn(coreTool!, [`https://127.0.0.1:${port}`, cert, user.email, user.password, file], {
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 180_000,
+  });
+  let out = "";
+  let err = "";
+  let gotFirst: (line: Record<string, any>) => void;
+  let noFirst: (e: Error) => void;
+  const first = new Promise<Record<string, any>>((resolve, reject) => {
+    gotFirst = resolve;
+    noFirst = reject;
+  });
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    out += chunk;
+    const end = out.indexOf("\n");
+    if (end >= 0) {
+      gotFirst(JSON.parse(out.slice(0, end)));
+    }
+  });
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => (err += chunk));
+  const done = new Promise<CoreRead>((resolve, reject) => {
+    child.on("exit", (code) => {
+      const failed = new Error(`the core exited with ${code}: ${err}`);
+      noFirst(failed);
+      if (code !== 0) {
+        reject(failed);
+        return;
+      }
+      resolve(JSON.parse(out.trim().split("\n").at(-1)!));
+    });
+  });
+  return { first, done };
 }

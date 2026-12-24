@@ -5,8 +5,10 @@
 // organization's single sign-on approves it (not the device that asked, a
 // session that itself came from an approval, an API key, another account, or
 // no one); a single sign-on session's approval carries the real user key,
-// which opens the account on the device that asked; an approval carries only
-// a type 4 key, never a master password hash; an approval signs in the device
+// which opens the account on the device that asked; a request carries only a
+// quantum-safe public key, and an approval only the quantum-safe wrap to it
+// (purpose 4), never RSA, never a master password hash (DESIGN.md,
+// "Quantum-safe requests"); an approval signs in the device
 // that asked, once; a denial signs nothing in; a request lasts 15 minutes, and
 // one that's gone (expired, denied, replaced, or purged) answers 404 whenever
 // the purge runs; a
@@ -17,22 +19,13 @@
 // sign-on's can; and where a request comes from, from the server's own location
 // database (on a server of its own with the tiny one in fixtures/location),
 // and nothing without one.
-// The server stores keys as it gets them, so the public key is a real one
-// (from Node) and the wrapped key a stand-in of the right shape, except where
-// a single sign-on session approves: that account has real keys
-// (tests/support/vault-crypto.ts), and the test opens what the device asking
-// gets, as it would.
+// The server checks keys' forms and stores them as it gets them, so the
+// request's key is a real hybrid one and each approval a real wrap of 64
+// random bytes to it (tests/support/vault-crypto.ts), except where a single
+// sign-on session approves: that account has real keys, the wrap carries its
+// real user key, and the test opens what the device asking gets, as it would.
 import { type ChildProcess, spawn } from "node:child_process";
-import {
-  constants,
-  createPrivateKey,
-  createPublicKey,
-  generateKeyPairSync,
-  privateDecrypt,
-  publicEncrypt,
-  randomBytes,
-  randomUUID,
-} from "node:crypto";
+import { createPrivateKey, createPublicKey, randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -40,7 +33,16 @@ import { type APIRequestContext, expect, request as apiRequest, test } from "@pl
 
 import { locationServerPort, port } from "../../paths.mjs";
 import { linkFromSession, ssoOrg, ssoSignIn } from "../support/entra";
-import { decrypt, encryptTo, realAccount, realPersonalLogin, rsaKeyPair } from "../support/vault-crypto";
+import {
+  decrypt,
+  type HybridKeyPair,
+  hybridKeyPair,
+  openHybrid,
+  realAccount,
+  realPersonalLogin,
+  rsaKeyPair,
+  wrapHybrid,
+} from "../support/vault-crypto";
 
 import { type Account, Api, ageSignInRequests, encString } from "./support";
 
@@ -88,24 +90,24 @@ const claimsOf = (token: string) => JSON.parse(Buffer.from(token.split(".")[1], 
 /** What the access token says about how the session signed in. */
 const signedInWith = (token: string) => claimsOf(token).keykeeper_signin;
 
-function publicKey() {
-  const { publicKey: key } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  return key.export({ type: "spki", format: "der" });
-}
+/** A request's public key: a new hybrid one, as every device asking makes. */
+const publicKey = () => hybridKeyPair().publicKey;
 
 /** Letters and digits, as the web vault makes them. */
 const accessCode = () => randomBytes(32).toString("base64").replace(/[^A-Za-z0-9]/g, "").slice(0, 25);
 
-type Asked = { id: string; code: string; key: Buffer };
+/** A request: its id, access code, and public key, and the key pair and email the device asking keeps. */
+type Asked = { id: string; code: string; key: Buffer; pair: HybridKeyPair; email: string };
 
-async function ask(request: APIRequestContext, who: Account, device: string, ip?: string, key = publicKey()) {
+async function ask(request: APIRequestContext, who: Account, device: string, ip?: string, pair = hybridKeyPair()) {
   const code = accessCode();
+  const key = pair.publicKey;
   const response = await request.post("/api/auth-requests", {
     headers: { "Device-Type": WEB, ...(ip ? { "X-Real-IP": ip } : {}) },
     data: { email: who.email, deviceIdentifier: device, publicKey: key.toString("base64"), accessCode: code, type: 0 },
   });
   const body = await response.json().catch(() => null);
-  return { status: response.status(), body, asked: { id: body?.id, code, key } as Asked };
+  return { status: response.status(), body, asked: { id: body?.id, code, key, pair, email: who.email } as Asked };
 }
 
 async function asked(request: APIRequestContext, who: Account, device: string, ip?: string): Promise<Asked> {
@@ -114,9 +116,14 @@ async function asked(request: APIRequestContext, who: Account, device: string, i
   return made.asked;
 }
 
-/** The user key, wrapped to the request's public key, as an approving app sends it. */
-const wrapped = (a: Asked) =>
-  `4.${publicEncrypt({ key: a.key, format: "der", type: "spki", padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha1" }, randomBytes(64)).toString("base64")}`;
+/**
+ * A user key (64 random bytes unless one is given) wrapped to the request's
+ * public key, as an approving app sends it: the hybrid wrap, purpose 4, for
+ * the request's id and the account's email in lower case.
+ */
+const approvalOf = (a: Asked, userKey: Buffer = randomBytes(64)) =>
+  wrapHybrid(a.key, "signInApproval", [a.id, a.email.toLowerCase()], userKey);
+const wrapped = (a: Asked) => approvalOf(a);
 
 const answer = (api: Api, as: { token: string } | null, device: string, a: Asked, approve: boolean, key?: string | null) =>
   api.call(as, "PUT", `/api/auth-requests/${a.id}`, {
@@ -336,8 +343,14 @@ test("a device has one request waiting, an account a few, and only a known devic
     data: { email: ana.email, deviceIdentifier: first.device, publicKey: publicKey().toString("base64"), accessCode: accessCode(), type: 0 },
   });
   expect(asSomethingElse.status()).toBe(400);
-  // Nor with what isn't a public key, or an access code too short to guess at.
+  // Nor with what isn't a quantum-safe public key (an RSA one, as upstream's
+  // apps and earlier builds of ours make, included, which is told to update),
+  // or an access code too short to guess at.
+  const rsa = rsaKeyPair().publicKey.toString("base64");
+  const truncated = publicKey().subarray(0, 1667).toString("base64");
   for (const data of [
+    { publicKey: rsa, accessCode: accessCode() },
+    { publicKey: truncated, accessCode: accessCode() },
     { publicKey: "not base64!", accessCode: accessCode() },
     { publicKey: publicKey().toString("base64"), accessCode: "1234" },
   ]) {
@@ -346,7 +359,17 @@ test("a device has one request waiting, an account a few, and only a known devic
       data: { email: ana.email, deviceIdentifier: first.device, type: 0, ...data },
     });
     expect(refused.status()).toBe(400);
+    if (data.accessCode !== "1234") {
+      expect(await refused.text()).toContain("isn't a quantum-safe public key this server takes. Update the app");
+    }
   }
+  // Refused before the account is looked up: an email with no account is told the same.
+  const nobody = await request.post("/api/auth-requests", {
+    headers: { "Device-Type": WEB },
+    data: { email: `nobody-${randomUUID()}@example.test`, deviceIdentifier: first.device, type: 0, publicKey: rsa, accessCode: accessCode() },
+  });
+  expect(nobody.status()).toBe(400);
+  expect(await nobody.text()).toContain("isn't a quantum-safe public key");
 });
 
 test("an approval signs in only the device that asked, as the type it asked as", async ({ request }) => {
@@ -368,16 +391,39 @@ test("an approval signs in only the device that asked, as the type it asked as",
   expect((await signIn(request, ana, asking.device, a)).status).toBe(400);
 });
 
-test("an approval carries only a type 4 key: never a master password hash", async ({ request }) => {
+test("an approval carries only the quantum-safe wrap to its request's key: never RSA, never a master password hash", async ({
+  request,
+}) => {
   const api = new Api(request);
   const ana = await api.account("ana");
   const laptop = await session(request, ana);
   const asking = await session(request, ana);
   const a = await asked(request, ana, asking.device);
-  // Not a symmetric string, not OAEP with SHA-256, not a short one.
-  for (const key of [encString("user-key"), `3.${randomBytes(256).toString("base64")}`, `4.${randomBytes(16).toString("base64")}`]) {
-    expect((await answer(api, laptop, laptop.device, a, true, key)).status, key.slice(0, 12)).toBe(400);
+  // Not RSA (type 4, what upstream's apps send, nor type 3), told to update.
+  for (const key of [`4.${randomBytes(256).toString("base64")}`, `3.${randomBytes(256).toString("base64")}`]) {
+    const refused = await answer(api, laptop, laptop.device, a, true, key);
+    expect(refused.status, key.slice(0, 12)).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain("doesn't take keys shared with RSA. Update the app");
   }
+  // Not a symmetric string, not a wrap cut short, not one to another
+  // request's key, and not one made for something else.
+  const other = hybridKeyPair();
+  const short = approvalOf(a).slice(0, 2000);
+  const toAnother = wrapHybrid(other.publicKey, "signInApproval", [a.id, ana.email.toLowerCase()], randomBytes(64));
+  const asOrganizationKey = wrapHybrid(a.key, "organizationKey", [a.id, ana.email.toLowerCase()], randomBytes(64));
+  for (const [key, said] of [
+    [encString("user-key"), "isn't a quantum-safe shared key this server takes"],
+    [short, "isn't a quantum-safe shared key this server takes"],
+    [toAnother, "was made for another sign-in request, so nothing was kept"],
+    [asOrganizationKey, "was made for something else"],
+  ]) {
+    const refused = await answer(api, laptop, laptop.device, a, true, key);
+    expect(refused.status, key.slice(0, 12)).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain(said);
+  }
+  // Nothing was kept: it still waits, with no key.
+  expect(await pending(api, laptop)).toEqual([a.id]);
+  expect((await poll(request, a)).body).toMatchObject({ key: null, requestApproved: null });
   const approved = await api.call(laptop, "PUT", `/api/auth-requests/${a.id}`, {
     deviceIdentifier: laptop.device,
     key: wrapped(a),
@@ -494,21 +540,18 @@ async function ssoMember(request: APIRequestContext, api: Api, name: string) {
   return { sso, real, member, ssoSession };
 }
 
-/** A request whose private key the test keeps, as the device asking keeps it. */
+/** A request whose key pair the test keeps, as the device asking keeps it. */
 async function askedKeepingKey(request: APIRequestContext, who: Account, device: string) {
-  const { publicKey: key, privateKey } = rsaKeyPair();
-  const made = await ask(request, who, device, undefined, key);
-  expect(made.status, JSON.stringify(made.body)).toBe(200);
-  return { ...made.asked, privateKey };
+  return asked(request, who, device);
 }
 
-/** What the device asking does with an approval's key: opens it with its private key (RSA-OAEP, SHA-1). */
-function openApproval(privateKey: Buffer, key: string) {
-  expect(key.startsWith("4."), key.slice(0, 12)).toBe(true);
-  return privateDecrypt(
-    { key: privateKey, format: "der", type: "pkcs8", padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha1" },
-    Buffer.from(key.slice(2), "base64"),
-  );
+/**
+ * What the device asking does with an approval's key: opens it with its own
+ * key pair, as purpose 4 for its request's id and the email in lower case.
+ */
+function openApproval(a: Asked, key: string) {
+  expect(key.startsWith("pq1."), key.slice(0, 12)).toBe(true);
+  return openHybrid(a.pair, key, "signInApproval", [a.id, a.email.toLowerCase()]);
 }
 
 const STILL_REFUSED =
@@ -529,17 +572,18 @@ test("a session that signed in with single sign-on approves, and the key it send
   // The single sign-on session sees it, and approves it with the user key
   // wrapped to the request's public key, as an approving app sends it.
   expect(await pending(api, ssoSession)).toEqual([a.id]);
-  const approved = await answer(api, ssoSession, ssoSession.device, a, true, encryptTo(a.key, real.userKey));
+  const approved = await answer(api, ssoSession, ssoSession.device, a, true, approvalOf(a, real.userKey));
   expect(approved.status, JSON.stringify(approved.body)).toBe(200);
   expect(approved.body).toMatchObject({ requestApproved: true, masterPasswordHash: null });
 
-  // The device that asked reads it with its access code, and its private key
-  // opens the account's user key.
+  // The device that asked reads it with its access code, and its own key
+  // opens the account's user key, for this request only.
   const read = await poll(request, a);
   expect(read.status, JSON.stringify(read.body)).toBe(200);
   expect(read.body.requestApproved).toBe(true);
-  const userKey = openApproval(a.privateKey, read.body.key);
+  const userKey = openApproval(a, read.body.key);
   expect(userKey.equals(real.userKey)).toBe(true);
+  expect(() => openHybrid(a.pair, read.body.key, "signInApproval", [randomUUID(), a.email.toLowerCase()])).toThrow();
 
   // It signs in with the approval, as a session from an approval, and that
   // key opens the account's private key in the answer, and its items.
@@ -564,7 +608,7 @@ test("a session from a single sign-on session's approval can't approve, nor can 
   // The single sign-on session approves the phone, which signs in with it.
   const phone = await session(request, member);
   const first = await asked(request, member, phone.device);
-  expect((await answer(api, ssoSession, ssoSession.device, first, true, encryptTo(first.key, real.userKey))).status).toBe(200);
+  expect((await answer(api, ssoSession, ssoSession.device, first, true, approvalOf(first, real.userKey))).status).toBe(200);
   const fromApproval = await signIn(request, member, phone.device, first);
   expect(fromApproval.status, JSON.stringify(fromApproval.body)).toBe(200);
   const approvedPhone = {
@@ -620,7 +664,7 @@ test("a session from a single sign-on session's approval can't approve, nor can 
   expect(ssoRefreshed.status(), await ssoRefreshed.text()).toBe(200);
   const ssoToken = (await ssoRefreshed.json()).access_token as string;
   expect(signedInWith(ssoToken)).toBe("sso");
-  const approved = await answer(api, { token: ssoToken }, ssoSession.device, second, true, encryptTo(second.key, real.userKey));
+  const approved = await answer(api, { token: ssoToken }, ssoSession.device, second, true, approvalOf(second, real.userKey));
   expect(approved.status, JSON.stringify(approved.body)).toBe(200);
   expect((await signIn(request, member, tablet.device, second)).status).toBe(200);
 });
@@ -634,7 +678,7 @@ test("with single sign-on required, a single sign-on session's approval is refus
   // and an approval the member's single sign-on session gave then.
   const phone = await session(request, member);
   const before = await askedKeepingKey(request, member, phone.device);
-  const approved = await answer(api, ssoSession, ssoSession.device, before, true, encryptTo(before.key, real.userKey));
+  const approved = await answer(api, ssoSession, ssoSession.device, before, true, approvalOf(before, real.userKey));
   expect(approved.status, JSON.stringify(approved.body)).toBe(200);
   await requireSso(api, sso.owner, sso.orgId);
   // That approval doesn't stand in for single sign-on: the device that asked
@@ -649,7 +693,7 @@ test("with single sign-on required, a single sign-on session's approval is refus
   // key isn't kept: the request still waits, with no key, for the device
   // that asked as for the account's other devices.
   const a = await askedKeepingKey(request, member, phone.device);
-  const notTaken = await answer(api, ssoSession, ssoSession.device, a, true, encryptTo(a.key, real.userKey));
+  const notTaken = await answer(api, ssoSession, ssoSession.device, a, true, approvalOf(a, real.userKey));
   expect(notTaken.status).toBe(400);
   expect(JSON.stringify(notTaken.body)).toContain(USE_SSO_INSTEAD);
   expect((await poll(request, a)).body).toMatchObject({ key: null, requestApproved: null });
