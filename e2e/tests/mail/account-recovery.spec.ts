@@ -4,7 +4,7 @@
 // other client. Regular members invited by email are enrolled, as upstream does.
 import { expect, test } from "@playwright/test";
 
-import { Api } from "../api/support";
+import { Api, encString } from "../api/support";
 
 import { inviteParams, joinByEmail, verifyEmail, waitForMessage } from "./mailbox";
 

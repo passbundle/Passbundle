@@ -23,6 +23,7 @@ test("the scan finds every key that isn't in its column's form", () => {
       CREATE TABLE users_organizations (uuid TEXT, akey TEXT NOT NULL, reset_password_key TEXT);
       CREATE TABLE users (uuid TEXT, keykeeper_kem_private_key TEXT);
       CREATE TABLE organizations (uuid TEXT, keykeeper_kem_private_key TEXT);
+      CREATE TABLE emergency_access (uuid TEXT, key_encrypted TEXT);
     `);
     const member = db.prepare(
       "INSERT INTO users_organizations (uuid, akey, reset_password_key) VALUES (?, ?, ?)",
@@ -47,6 +48,13 @@ test("the scan finds every key that isn't in its column's form", () => {
     sealed("users").run("user-wrap", WRAP);
     sealed("organizations").run("org-sealed", SEALED);
     sealed("organizations").run("org-raw", "AAAA");
+    // Legacy contacts' keys (piece 5): a confirmed contact's wrap, none before
+    // confirming, and not RSA or raw base64.
+    const contact = db.prepare("INSERT INTO emergency_access (uuid, key_encrypted) VALUES (?, ?)");
+    contact.run("contact-confirmed", WRAP);
+    contact.run("contact-invited", null);
+    contact.run("contact-rsa", "4.AAAA");
+    contact.run("contact-raw", "AAAA");
   } finally {
     db.close();
   }
@@ -63,6 +71,8 @@ test("the scan finds every key that isn't in its column's form", () => {
         "users.keykeeper_kem_private_key user-rsa",
         "users.keykeeper_kem_private_key user-wrap",
         "organizations.keykeeper_kem_private_key org-raw",
+        "emergency_access.key_encrypted contact-rsa",
+        "emergency_access.key_encrypted contact-raw",
       ].sort(),
     );
   } finally {
