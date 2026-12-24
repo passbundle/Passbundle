@@ -12,12 +12,15 @@
 //   POST   /v1/customers                -> a customer
 //   GET    /v1/customers/<id>           -> the customer, with its default card for invoices
 //   POST   /v1/customers/<id>           -> the customer, with a card of its made its default
+//   POST   /v1/checkout/sessions/<id>/expire -> the session, expired: its page takes no payment
+//   GET    /v1/checkout/sessions/<id>   -> the session: open, complete, or expired (by its date too)
 //   POST   /v1/checkout/sessions        -> a Checkout Session, with its page's url
 //                                         (subscription mode, or setup mode for a card)
 //   GET    /v1/checkout/sessions        -> a page of a customer's Checkout Sessions,
 //                                         each SetupIntent and its card expanded if asked
 //   POST   /v1/billing_portal/sessions  -> a portal session, with its page's url
-//   GET    /v1/subscriptions            -> a page of a customer's subscriptions
+//   GET    /v1/subscriptions            -> a page of a customer's subscriptions, each
+//                                         latest invoice expanded if asked
 //   DELETE /v1/subscriptions/<id>       -> the subscription, canceled at once
 //   GET    /v1/invoiceitems             -> a page of a customer's invoice items
 //   POST   /v1/invoiceitems             -> an invoice item, for the customer's next invoice
@@ -47,8 +50,8 @@
 // of call before or after it's done, forget the idempotency keys (as a day
 // passing does), read the calls made, the customers, the subscriptions, the
 // invoice items, and the invoices, change a subscription, make a customer and
-// a subscription directly, collect an invoice, take a card off a customer, and
-// send a webhook.
+// a subscription directly, put a card on file as a setup Checkout Session
+// did, collect an invoice, take a card off a customer, and send a webhook.
 import { execFileSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -113,6 +116,8 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
   const customers = new Map();
   /** id -> Checkout Session object */
   const sessions = new Map();
+  /** subscription id -> its latest invoice's { status, amount_paid } */
+  const latestInvoices = new Map();
   /** id -> portal session object */
   const portals = new Map();
   /** id -> subscription object */
@@ -204,7 +209,30 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
       trial_start: null,
     };
     subscriptions.set(subscriptionId, subscription);
+    // Its latest invoice: paid for a subscription that's paid, and open for a
+    // first payment that never finished. A test changes it with `change`.
+    latestInvoices.set(
+      subscriptionId,
+      status === "incomplete"
+        ? { status: "open", amount_paid: 0, billing_reason: "subscription_create" }
+        : { status: "paid", amount_paid: 1000, billing_reason: "subscription_create" },
+    );
     return subscription;
+  }
+
+  /** A subscription as listed, with its latest invoice expanded if asked. */
+  function listedSubscription(subscription, expand) {
+    if (!expand) return subscription;
+    const invoice = latestInvoices.get(subscription.id) ?? { status: "paid", amount_paid: 1000 };
+    return { ...subscription, latest_invoice: { id: subscription.latest_invoice, object: "invoice", ...invoice } };
+  }
+
+  /** Whether a Checkout Session's page has passed its expiry: then it's expired, as Stripe expires it. */
+  function expireIfLate(session) {
+    if (session.status === "open" && session.expires_at && now() > session.expires_at) {
+      session.status = "expired";
+    }
+    return session;
   }
 
   function makeCustomer(metadata = {}) {
@@ -281,6 +309,13 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
     if ("current_period_start" in changes) item.current_period_start = changes.current_period_start;
     if ("current_period_end" in changes) item.current_period_end = changes.current_period_end;
     if ("price" in changes) item.price.id = changes.price;
+    if ("latest_invoice_status" in changes || "latest_invoice_amount_paid" in changes || "latest_invoice_billing_reason" in changes) {
+      const invoice = latestInvoices.get(subscription.id) ?? { status: "paid", amount_paid: 1000 };
+      if ("latest_invoice_status" in changes) invoice.status = changes.latest_invoice_status;
+      if ("latest_invoice_amount_paid" in changes) invoice.amount_paid = changes.latest_invoice_amount_paid;
+      if ("latest_invoice_billing_reason" in changes) invoice.billing_reason = changes.latest_invoice_billing_reason;
+      latestInvoices.set(subscription.id, invoice);
+    }
     return subscription;
   }
 
@@ -296,6 +331,7 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
       sessions.clear();
       portals.clear();
       subscriptions.clear();
+      latestInvoices.clear();
       setupIntents.clear();
       paymentMethods.clear();
       invoiceItems.clear();
@@ -341,6 +377,61 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
         return json(res, 404, { error: "no such invoice" });
       }
       return json(res, 200, await collect(invoice, !!fail));
+    }
+    if (path === "/control/setup" && req.method === "POST") {
+      // A card put on file through a setup Checkout Session that completed
+      // `ago` seconds back, as Checkout's setup mode does, with no webhook
+      // sent and the card not made the customer's default.
+      const { customer: customerId, ago } = await read();
+      if (!customers.has(customerId)) {
+        return json(res, 404, { error: "no such customer" });
+      }
+      const created = now() - (Number(ago) || 0);
+      const card = {
+        id: id("pm"),
+        object: "payment_method",
+        card: { brand: "visa", exp_month: 12, exp_year: 2030, last4: "4242" },
+        created,
+        customer: customerId,
+        livemode: false,
+        metadata: {},
+        type: "card",
+      };
+      paymentMethods.set(card.id, card);
+      const intent = {
+        id: id("seti"),
+        object: "setup_intent",
+        created,
+        customer: customerId,
+        livemode: false,
+        metadata: {},
+        payment_method: card.id,
+        status: "succeeded",
+        usage: "off_session",
+      };
+      setupIntents.set(intent.id, intent);
+      const sessionId = `cs_test_${randomBytes(24).toString("hex")}`;
+      sessions.set(sessionId, {
+        id: sessionId,
+        object: "checkout.session",
+        cancel_url: null,
+        client_reference_id: null,
+        created,
+        currency: "usd",
+        customer: customerId,
+        expires_at: created + DAY,
+        livemode: false,
+        metadata: {},
+        mode: "setup",
+        payment_status: "no_payment_required",
+        setup_intent: intent.id,
+        status: "complete",
+        subscription: null,
+        success_url: "https://127.0.0.1/",
+        ui_mode: "hosted_page",
+        url: null,
+      });
+      return json(res, 200, { session: sessionId, payment_method: card.id });
     }
     if (path === "/control/detach" && req.method === "POST") {
       // The card taken off its customer, as in the customer portal.
@@ -432,7 +523,7 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
       /^metadata\[[a-z_]+\]$/,
     ],
     portal: [/^customer$/, /^return_url$/],
-    list: [/^customer$/, /^status$/, /^limit$/, /^starting_after$/, /^ending_before$/],
+    list: [/^customer$/, /^status$/, /^limit$/, /^starting_after$/, /^ending_before$/, /^expand\[\]$/],
     sessionList: [/^customer$/, /^status$/, /^limit$/, /^starting_after$/, /^expand\[\]$/],
     itemList: [/^customer$/, /^pending$/, /^limit$/, /^starting_after$/],
     invoiceList: [/^customer$/, /^status$/, /^limit$/, /^starting_after$/],
@@ -800,7 +891,12 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
         if (at < 0) return missing(res, "subscription", query.starting_after);
         list = list.slice(at + 1);
       }
-      return json(res, 200, { object: "list", url: "/v1/subscriptions", has_more: list.length > limit, data: list.slice(0, limit) });
+      const expand = query["expand[]"];
+      if (expand !== undefined && expand !== "data.latest_invoice") {
+        return error(res, 400, "invalid_request_error", `This property cannot be expanded (${expand}).`, { param: "expand" });
+      }
+      const shown = list.slice(0, limit).map((s) => listedSubscription(s, expand !== undefined));
+      return json(res, 200, { object: "list", url: "/v1/subscriptions", has_more: list.length > limit, data: shown });
     }
 
     if (path === "/v1/invoiceitems" && req.method === "GET") {
@@ -897,6 +993,28 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
       return json(res, 200, invoiceLines(invoice));
     }
 
+    const expire = /^\/v1\/checkout\/sessions\/([A-Za-z0-9_-]+)\/expire$/.exec(path);
+    if (expire && req.method === "POST") {
+      const session = sessions.get(expire[1]) && expireIfLate(sessions.get(expire[1]));
+      if (!session) {
+        return missing(res, "checkout.session", expire[1]);
+      }
+      if (session.status !== "open") {
+        return error(res, 400, "invalid_request_error", "Only Checkout Sessions with a status of open can be expired.");
+      }
+      session.status = "expired";
+      return json(res, 200, publicSession(session));
+    }
+
+    const oneSession = /^\/v1\/checkout\/sessions\/([A-Za-z0-9_-]+)$/.exec(path);
+    if (oneSession && req.method === "GET") {
+      const session = sessions.get(oneSession[1]);
+      if (!session) {
+        return missing(res, "checkout.session", oneSession[1]);
+      }
+      return json(res, 200, publicSession(expireIfLate(session)));
+    }
+
     const cancel = /^\/v1\/subscriptions\/([A-Za-z0-9_]+)$/.exec(path);
     if (cancel && req.method === "DELETE") {
       const subscription = subscriptions.get(cancel[1]);
@@ -933,7 +1051,10 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
   async function provider(req, res, url) {
     const checkout = /^\/c\/pay\/(cs_test_[0-9a-f]+)(\/pay)?$/.exec(url.pathname);
     if (checkout && sessions.has(checkout[1])) {
-      const session = sessions.get(checkout[1]);
+      const session = expireIfLate(sessions.get(checkout[1]));
+      if (session.status === "expired") {
+        return page(res, "This page has expired", "<p>Nothing can be paid here any more.</p>");
+      }
       if (session.mode === "setup") {
         if (checkout[2] && req.method === "POST") {
           if (session.status === "open") {

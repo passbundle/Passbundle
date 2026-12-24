@@ -86,6 +86,13 @@ class Operator {
     expect(written.status, JSON.stringify(written.body)).toBe(200);
   }
 
+  /** Whether the server has an account for this address, invited or registered. */
+  async hasAccount(email: string): Promise<boolean> {
+    const found = await result(await this.http.get(`/admin/users/by-mail/${encodeURIComponent(email)}`));
+    expect([200, 404], JSON.stringify(found.body)).toContain(found.status);
+    return found.status === 200;
+  }
+
   async dispose() {
     await this.http.dispose();
   }
@@ -375,6 +382,70 @@ test.describe("where plans are enforced", () => {
     await operator.set(orgId, business());
     expect(await seatsTaken(api, owner, orgId)).toBe(0);
     expectOk(await invite(api, owner, orgId, [seventh.email]));
+  });
+
+  test("a family made with New organization starts on Families' trial, with a family's limits and Families to pay for", async ({
+    request,
+  }) => {
+    const api = new Api(request);
+    const owner = await api.account("families-made-owner");
+    const made = await api.call(owner, "POST", "/api/keykeeper/organizations", {
+      name: "Made Family",
+      collectionName: encString("collection-made-family"),
+      preset: "family",
+      ...(await api.orgCreation(owner, "Made Family")),
+    });
+    expectOk(made);
+    const orgId = made.body.id as string;
+    const plan = await api.call(owner, "GET", `/api/keykeeper/plan?organization=${orgId}`);
+    expectOk(plan);
+    expect(plan.body).toMatchObject({ plan: "families", state: "trial", freeWhy: "trial" });
+    // A family's limits from its first day: no company features, and six people.
+    const synced = await orgOf(api, owner, orgId);
+    for (const feature of companyFeatures) {
+      expect(synced[feature], feature).toBe(false);
+    }
+    for (let n = 1; n <= 5; n++) {
+      expectOk(await invite(api, owner, orgId, [nobody(`families-made-${n}`)]));
+    }
+    expectRefused(await invite(api, owner, orgId, [nobody("families-made-7")]), full(6));
+
+    // An organization made the upstream way, or as a business, starts on Business's.
+    const other = await api.organization(owner, "Made Upstream");
+    const otherPlan = await api.call(owner, "GET", `/api/keykeeper/plan?organization=${other}`);
+    expect(otherPlan.body).toMatchObject({ plan: "business", state: "trial" });
+  });
+
+  test("an invitation list with one address twice, none, or a blank or malformed one is refused before anything is saved or sent", async ({
+    request,
+  }) => {
+    const api = new Api(request);
+    const owner = await api.account("families-list-owner");
+    const orgId = await api.organization(owner, "Families List");
+    await operator.set(orgId, families());
+    const twice = nobody("families-twice");
+    for (const emails of [[twice, twice], [twice, ` ${twice.toUpperCase()} `], []]) {
+      const refused = await invite(api, owner, orgId, emails);
+      expect(refused.status, JSON.stringify(emails)).toBe(400);
+    }
+    // A new address, then one that's blank, only spaces, or not an address:
+    // refused whole, before the first is saved or sent. No place, and no
+    // account made for the first. (This server sends no email, so an
+    // invitation saved would have left its account and its place.)
+    const first = nobody("families-first");
+    for (const second of ["", "   ", "not-an-address"]) {
+      const refused = await invite(api, owner, orgId, [first, second]);
+      expect(refused.status, JSON.stringify(second)).toBe(400);
+    }
+    expect(await operator.hasAccount(first)).toBe(false);
+    expect(await seatsTaken(api, owner, orgId)).toBe(1);
+    // Once each, it goes through: one place.
+    expectOk(await invite(api, owner, orgId, [twice]));
+    expect(await seatsTaken(api, owner, orgId)).toBe(2);
+    // Again, alongside someone new: refused whole, and nobody new is added.
+    const fresh = nobody("families-fresh");
+    expect((await invite(api, owner, orgId, [fresh, twice])).status).toBe(400);
+    expect(await seatsTaken(api, owner, orgId)).toBe(2);
   });
 
   test("invitations and restores at once for the last places: as many go through as there are places", async ({ request }) => {
