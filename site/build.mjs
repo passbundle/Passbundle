@@ -47,6 +47,9 @@
 // while links.invites counts (above). Otherwise its address redirects to
 // Download's Web card, so a link to it from before still lands somewhere.
 //
+// Pages in a folder get its address: pages/msp/rollout/index.html is
+// /msp/rollout/, and pages/msp/rollout/script.html is /msp/rollout/script/.
+//
 // Every page gets its title and description for search engines and link
 // previews (Open Graph and Twitter cards, with social.png from card.mjs),
 // and its canonical address on https://passbundle.com. The homepage also
@@ -433,11 +436,17 @@ ${kind === "doc" ? `<div class="paper">\n${expand(body.trim(), file)}\n</div>` :
 `;
 }
 
-/** pages/index.html is "/", pages/help.html is "/help/", pages/404.html stays 404.html. */
+/**
+ * pages/index.html is "/", pages/help.html is "/help/", pages/404.html stays
+ * 404.html. In a folder: pages/test/index.html is "/test/", and
+ * pages/test/sign-in.html is "/test/sign-in/".
+ */
 function routeOf(rel) {
   const name = rel.replace(/\.html$/, "");
+  if (!/^([a-z0-9-]+\/)*[a-z0-9-]+$/.test(name)) throw new Error(`pages/${rel}: a page's file and folder names are lower case, digits, and hyphens`);
   if (name === "index") return "/";
   if (name === "404") return null;
+  if (name.endsWith("/index")) return `/${name.slice(0, -"index".length)}`;
   return `/${name}/`;
 }
 
@@ -481,7 +490,12 @@ fs.writeFileSync(path.join(dist, LOGO.file), logo(MARK));
 const routes = [];
 const redirects = [];
 let pages = 0;
-for (const rel of fs.readdirSync(pagesDir).filter((f) => f.endsWith(".html"))) {
+const pageFiles = fs
+  .readdirSync(pagesDir, { recursive: true })
+  .map((f) => String(f).split(path.sep).join("/"))
+  .filter((f) => f.endsWith(".html"))
+  .sort();
+for (const rel of pageFiles) {
   const route = routeOf(rel);
   const page = parse(path.join(pagesDir, rel));
   // "only: invites": built only while links.invites counts. Otherwise its
