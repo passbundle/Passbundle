@@ -1262,16 +1262,24 @@ test("someone invited without an account signs in with single sign-on, then sets
   // The identifier names the organization, and setting the password joins it.
   const status = await api.call({ token }, "GET", `/api/organizations/${identifier}/auto-enroll-status`);
   expect(status.body.id).toBe(orgId);
-  const set = await api.call({ token }, "POST", "/api/accounts/set-password", {
-    masterPasswordHash: Buffer.from(`hash-${email}`).toString("base64"),
-    key: encString(`user-key-${email}`),
-    masterPasswordHint: null,
-    orgIdentifier: identifier,
-    keys: { publicKey: publicKey(email), encryptedPrivateKey: encString(`private-key-${email}`) },
-    ...standInKemKeys(),
-    kdf: 0,
-    kdfIterations: 600000,
-  });
+  const setPassword = (masterPasswordHint: string | null) =>
+    api.call({ token }, "POST", "/api/accounts/set-password", {
+      masterPasswordHash: Buffer.from(`hash-${email}`).toString("base64"),
+      key: encString(`user-key-${email}`),
+      masterPasswordHint,
+      orgIdentifier: identifier,
+      keys: { publicKey: publicKey(email), encryptedPrivateKey: encString(`private-key-${email}`) },
+      ...standInKemKeys(),
+      kdf: 0,
+      kdfIterations: 600000,
+    });
+  // There's no master password hint (DESIGN.md, D64): one sent with it is
+  // refused, and nothing is set or joined; the same without one goes through.
+  const hinted = await setPassword("the blue door");
+  expect(hinted.status, JSON.stringify(hinted.body)).toBe(400);
+  expect(message(hinted.body)).toBe("PassBundle doesn't keep a master password hint. Remove it and try again.");
+  expect((await api.members(owner, orgId)).find((m) => m.email === email)!.status).toBeLessThan(1);
+  const set = await setPassword(null);
   expect(set.status, JSON.stringify(set.body)).toBe(200);
   const member = (await api.members(owner, orgId)).find((m) => m.email === email)!;
   expect(member.status).toBeGreaterThanOrEqual(1);

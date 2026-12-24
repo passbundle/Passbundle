@@ -148,6 +148,25 @@ test("an MSP admin recovers the account of someone who joined through the instal
   }
   await dialog.getByLabel(/^New master password/).fill(newPassword);
   await dialog.getByLabel(/^Confirm new master password/).fill(newPassword);
+  // Someone else's new master password needs the leaked-password check to
+  // answer (DESIGN.md, "Master password rules (D47.3)"): with the service
+  // out of reach, as this browser has it, nothing is saved.
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(
+    dialog.getByText("We couldn't check this password against leaked passwords, so nothing was saved. Try again in a moment."),
+  ).toBeVisible();
+  await expect(dialog).toBeVisible();
+  // In a moment, a stand-in for the service answers: not in a list.
+  await adminContext.route("https://api.pwnedpasswords.com/**", async (route) => {
+    const prefix = new URL(route.request().url()).pathname.slice("/range/".length);
+    const lines = Array.from({ length: 400 }, (_, i) => `${prefix}${i}`.padEnd(35, "0").slice(0, 35).toUpperCase() + ":0");
+    await route.fulfill({
+      status: 200,
+      contentType: "text/plain",
+      headers: { "access-control-allow-origin": "*" },
+      body: lines.join("\r\n"),
+    });
+  });
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
 

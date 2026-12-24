@@ -3,7 +3,8 @@
 // confirms each after its 8-word fingerprint phrase; each asks for access
 // and is approved; one views the grantor's items, which the web vault opens
 // with the contact's own quantum-safe key and decrypts in a short-lived SDK
-// client of its own; the other takes over, and the grantor signs in with the
+// client of its own; the other takes over (refused while the leaked-password
+// check can't answer, saved once it does), and the grantor signs in with the
 // new master password. The wraps the server keeps are `pq1.` (its database is
 // scanned for RSA as it stops, rsa-wraps.mjs). On the default test server,
 // which sends no email, so naming someone who has an account accepts at once.
@@ -141,8 +142,42 @@ test("a legacy contact confirmed after an 8-word phrase views the grantor's item
   const takeover = heir.page.getByRole("dialog");
   await takeover.getByRole("textbox", { name: /^New master password/ }).first().fill(newPassword);
   await takeover.getByRole("textbox", { name: /Confirm new master password/ }).fill(newPassword);
+  // Someone else's new master password needs the leaked-password check to
+  // answer (DESIGN.md, "Master password rules (D47.3)"): with the service
+  // out of reach, as this browser has it, the dialog says so, stays open,
+  // and sends no new password.
+  const sent: string[] = [];
+  heir.page.on("request", (request) => {
+    if (/\/emergency-access\/[^/]+\/password$/.test(new URL(request.url()).pathname)) {
+      sent.push(request.url());
+    }
+  });
+  await takeover.getByRole("button", { name: "Save" }).click();
+  await expect(
+    takeover.getByText(
+      "We couldn't check this password against leaked passwords, so nothing was saved. Try again in a moment.",
+    ),
+  ).toBeVisible();
+  await expect(takeover).toBeVisible();
+  expect(sent).toEqual([]);
+  // In a moment, a stand-in for the service answers: not in a list. Save
+  // asks again with nothing retyped.
+  await heir.context.route("https://api.pwnedpasswords.com/**", async (route) => {
+    const prefix = new URL(route.request().url()).pathname.slice("/range/".length);
+    const lines = Array.from(
+      { length: 400 },
+      (_, i) => `${prefix}${i}`.padEnd(35, "0").slice(0, 35).toUpperCase() + ":0",
+    );
+    await route.fulfill({
+      status: 200,
+      contentType: "text/plain",
+      headers: { "access-control-allow-origin": "*" },
+      body: lines.join("\r\n"),
+    });
+  });
   await takeover.getByRole("button", { name: "Save" }).click();
   await expect(takeover).toBeHidden({ timeout: 60_000 });
+  expect(sent).toHaveLength(1);
 
   await grantor.context.close();
   const again = await browser.newContext();
