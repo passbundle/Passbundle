@@ -359,9 +359,13 @@ test("getting back in with the recovery code: after the wait, the words again, a
   await expect(page.getByText(/Your account was recovered on .+ at /).first()).toBeVisible({ timeout: 60_000 });
   await page.getByRole("button", { name: "This wasn't me" }).first().click();
   await page.getByRole("dialog").getByRole("button", { name: /Sign it out|Sign out|Yes/ }).first().click();
-  await expect
-    .poll(() => server.read("SELECT must_change_password FROM keykeeper_account_recovery WHERE user_uuid = ?", id), { timeout: 30_000 })
-    .toBe(1);
+  // That device set the master password, which the person answering never
+  // knew, so nothing asks for it (review RW2-1): they're sent to set their own
+  // from a device that still unlocks, and told why.
+  await expect(
+    page.getByText(/was signed out\. It set a new master password, which you don't know\. Set your own from PassBundle's app on a phone or computer of yours that still unlocks/),
+  ).toBeVisible({ timeout: 30_000 });
+  expect(await server.read("SELECT must_change_password FROM keykeeper_account_recovery WHERE user_uuid = ?", id)).toBe(0);
 });
 
 /** Upstream's verification dialog, as Getting back in opens it before a change. */

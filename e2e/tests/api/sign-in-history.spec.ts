@@ -333,9 +333,136 @@ test("after someone else finished a recovery, the \"finished\" email's link sign
   const token = linkToken(await waitForMessage(fay.email, /^Your PassBundle account was recovered/), "not-me");
   expect((await about(token)).body).toMatchObject({ how: "recovery", newPasswordSet: true });
   const out = await notMe(token);
-  expect(out.body, JSON.stringify(out.body)).toMatchObject({ newPasswordSet: true, mustChangePassword: true });
+  // Whoever recovered set the master password, which she never knew: nothing
+  // asks her for it (review RW2-1). She sets her own from a device that still unlocks.
+  expect(out.body, JSON.stringify(out.body)).toMatchObject({ newPasswordSet: true, mustChangePassword: false });
   expect(await live(session)).toBe(false);
   expect((await refresh(done.body.refresh_token)).status).toBe(400);
+  const back = await server.passwordGrant(newDevice(), { email: fay.email, password: fay.password });
+  expect(back.status, "her old master password was replaced").toBe(400);
+  const signedIn = await server.passwordGrant(newDevice(), { email: fay.email, password: masterKeys(fay.email, "a password the thief made").passwordHash });
+  expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+  expect((await profile({ token: signedIn.body.access_token })).keykeeperMustChangePassword).toBe(false);
+});
+
+test("a signed-in device's \"This wasn't me\" for the recovery its sign-in told of does what the email's link does, from no other device or account", async () => {
+  const ida = await server.person("history-ida");
+  const thief = newDevice();
+  const { done, password, code } = await recoveredOn(ida, thief);
+  const thiefs = { token: done.body.access_token as string };
+
+  // Her laptop signs in, and its answer tells of the recovery.
+  const signedIn = await server.passwordGrant(newDevice(), { email: ida.email, password });
+  expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+  const recovered = signedIn.body.KeykeeperRecovered;
+  expect(recovered).toMatchObject({ Kind: "code", Device: "Web vault in Firefox", DeviceIdentifier: thief.id });
+  const laptop = { token: signedIn.body.access_token as string };
+  // And something else of hers is waiting, from another device.
+  await startRecovery({ ...ida, code }, newDevice());
+  expect((await server.waiting(laptop)).data).toHaveLength(1);
+
+  const answer = (as: { token: string } | null, id: string) =>
+    server.api.call(as, "POST", `/api/keykeeper/recovered/${id}/not-me`);
+  const NOT_ANSWERABLE = "That recovery isn't one this can answer.";
+  expect((await answer(null, recovered.Id)).status, "nobody without a session").toBe(401);
+  for (const [who, as, id] of [
+    ["the device that recovered", thiefs, recovered.Id],
+    ["another account", await server.person("history-hana"), recovered.Id],
+    ["an id that isn't one", laptop, randomUUID()],
+  ] as const) {
+    const refused = await answer(as, id);
+    expect([refused.status, said(refused)], who).toEqual([404, NOT_ANSWERABLE]);
+  }
+  expect(await live(thiefs), "nothing changed").toBe(true);
+  expect((await profile(laptop)).keykeeperMustChangePassword).toBe(false);
+
+  const out = await answer(laptop, recovered.Id);
+  expect(out.status, JSON.stringify(out.body)).toBe(200);
+  // The code's recovery set a master password she never knew: nothing asks
+  // her for it (review RW2-1).
+  expect(out.body).toEqual({
+    signedOut: "Web vault in Firefox",
+    mustChangePassword: false,
+    newPasswordSet: true,
+    object: "keykeeperNotMe",
+  });
+  expect(await live(thiefs)).toBe(false);
+  expect((await refresh(done.body.refresh_token)).status).toBe(400);
+  expect(await live(laptop), "the device that answered stays").toBe(true);
+  expect((await profile(laptop)).keykeeperMustChangePassword).toBe(false);
+  const waiting = await server.waiting(laptop);
+  expect(waiting.data).toEqual([]);
+  expect(waiting.recent).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ what: "canceled", canceledBy: { by: "not-me", device: null } }),
+    ]),
+  );
+  const told = await waitForMessage(ida.email, /^A device was signed out of your PassBundle account/);
+  expect(told.text).toContain("Web vault in Firefox was signed out of your PassBundle account");
+
+  // Again, with another request of hers waiting now: it answers as it did,
+  // and does nothing more: nothing is canceled, nobody is told again (review RW2-3).
+  await startRecovery({ ...ida, code }, newDevice());
+  const toldBefore = await signedOutEmails(ida.email);
+  const again = await answer(laptop, recovered.Id);
+  expect([again.status, again.body]).toEqual([200, out.body]);
+  expect((await server.waiting(laptop)).data).toHaveLength(1);
+  expect(await signedOutEmails(ida.email)).toBe(toldBefore);
+
+  // Not 90 days after it finished.
+  const aged = await server.sql(
+    `UPDATE keykeeper_recovery_requests SET finished_at = strftime('%Y-%m-%d %H:%M:%f', finished_at, '-90 days')
+     WHERE uuid = ?`,
+    recovered.Id,
+  );
+  expect(aged).toBe(1);
+  const old = await answer(laptop, recovered.Id);
+  expect([old.status, said(old)]).toEqual([404, NOT_ANSWERABLE]);
+});
+
+test("once her sessions end after the recovery, a signed-in device's \"This wasn't me\" for it is refused with what happened, and asks for no new master password", async () => {
+  const jo = await server.person("history-jo");
+  const thief = newDevice();
+  const { password } = await recoveredOn(jo, thief);
+  const answer = (as: { token: string }, id: string) =>
+    server.api.call(as, "POST", `/api/keykeeper/recovered/${id}/not-me`);
+
+  // Her laptop signs in, and its answer tells of the recovery, to be answered.
+  const laptopDevice = newDevice();
+  const signedIn = await server.passwordGrant(laptopDevice, { email: jo.email, password });
+  expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+  const recovered = signedIn.body.KeykeeperRecovered;
+  expect(recovered).toMatchObject({ DeviceIdentifier: thief.id, MayAnswer: true });
+  const laptop = { token: signedIn.body.access_token as string };
+  const finished = (await server.waiting(laptop)).recent.find((item: { id: string }) => item.id === recovered.Id);
+  expect(finished).toMatchObject({ what: "finished", mayAnswer: true });
+
+  // Before answering it, she sets another master password, which ends every
+  // session, and signs in again.
+  const next = masterKeys(jo.email, "jo's own new one");
+  const changed = await server.api.call(laptop, "POST", "/api/accounts/password", {
+    masterPasswordHash: password,
+    newMasterPasswordHash: next.passwordHash,
+    key: encrypt(next.stretched, jo.userKey),
+  });
+  expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+  const again = await server.passwordGrant(laptopDevice, { email: jo.email, password: next.passwordHash });
+  expect(again.status, JSON.stringify(again.body)).toBe(200);
+  expect(again.body.KeykeeperRecovered, "still told of, but not to be answered").toMatchObject({
+    Id: recovered.Id,
+    MayAnswer: false,
+  });
+  const back = { token: again.body.access_token as string };
+  const ended = (await server.waiting(back)).recent.find((item: { id: string }) => item.id === recovered.Id);
+  expect(ended).toMatchObject({ what: "finished", mayAnswer: false });
+
+  const refused = await answer(back, recovered.Id);
+  expect([refused.status, said(refused)]).toEqual([
+    400,
+    "Every device was signed out after this recovery, that one too, so This wasn't me has nothing left to do here. If a device you don't know is signed in now, sign it out in Sign-in history.",
+  ]);
+  expect((await profile(back)).keykeeperMustChangePassword, "no new master password asked for").toBe(false);
+  expect(await live(back)).toBe(true);
 });
 
 test("a signed-in device's \"This wasn't me\" for the recovery its sign-in told of does what the email's link does, from no other device or account", async () => {
@@ -551,6 +678,13 @@ test("a sign-in with a device identifier the history couldn't name is refused, a
 });
 
 /** How many new-sign-in emails went to `to`. */
+/** How many "A device was signed out" emails went to `to`. */
+async function signedOutEmails(to: string): Promise<number> {
+  const response = await fetch(`http://127.0.0.1:${mailHttpPort}/messages?to=${encodeURIComponent(to)}`);
+  const messages = (await response.json()) as { subject: string }[];
+  return messages.filter((m) => /^A device was signed out of your PassBundle account/.test(m.subject)).length;
+}
+
 async function newSignIns(to: string): Promise<number> {
   const response = await fetch(`http://127.0.0.1:${mailHttpPort}/messages?to=${encodeURIComponent(to)}`);
   return ((await response.json()) as { subject: string }[]).filter((m) => NEW_SIGN_IN.test(m.subject)).length;

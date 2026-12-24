@@ -6,12 +6,19 @@
 // (rsa-wraps-teardown.mjs) scans the servers still running, reads those
 // notes, and fails the run if any server kept one.
 //
-// What's scanned: the organization keys members hold
-// (users_organizations.akey), and the hybrid keys' private forms of accounts
-// and organizations (users.keykeeper_kem_private_key,
-// organizations.keykeeper_kem_private_key), which are type 2. Other wrap
-// columns (account recovery, legacy contacts, sign-in approvals) move off RSA
-// in later pieces, and are scanned from then.
+// What's scanned, for anything that isn't the form the column holds (so not
+// only types 3 to 6, but any other type, raw base64, or an empty string): the
+// organization keys members hold (users_organizations.akey, `pq1.`, or empty
+// while a member waits to be confirmed), members' account recovery keys
+// (users_organizations.reset_password_key, piece 2, `pq1.` or none), legacy
+// contacts' keys (emergency_access.key_encrypted, piece 5, `pq1.` or none),
+// sign-in requests (piece 4): an approval's key (auth_requests.enc_key,
+// `pq1.` or none) and the request's own public key
+// (auth_requests.public_key), which must be a hybrid key (its base64 starts
+// AQBR: format 1, MLKEM1024-P384), never an RSA one, and the hybrid keys'
+// private forms of accounts and organizations
+// (users.keykeeper_kem_private_key, organizations.keykeeper_kem_private_key,
+// type 2 or none).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -19,15 +26,22 @@ import os from "node:os";
 /** Where servers note what they found as they stopped, for the run's teardown. */
 export const REPORT = `${os.tmpdir()}/keykeeper-e2e-rsa-wraps.log`;
 
-const RSA = "('3.', '4.', '5.', '6.')";
+// substr, not LIKE, which ignores case on SQLite.
+const NOT_A_WRAP = (column) => `${column} IS NOT NULL AND substr(${column}, 1, 4) <> 'pq1.'`;
+const NOT_TYPE_2 = (column) => `${column} IS NOT NULL AND substr(${column}, 1, 2) <> '2.'`;
 const QUERY = [
-  `SELECT 'users_organizations.akey' AS place, uuid FROM users_organizations WHERE substr(akey, 1, 2) IN ${RSA}`,
-  `SELECT 'users.keykeeper_kem_private_key' AS place, uuid FROM users WHERE substr(keykeeper_kem_private_key, 1, 2) IN ${RSA}`,
-  `SELECT 'organizations.keykeeper_kem_private_key' AS place, uuid FROM organizations WHERE substr(keykeeper_kem_private_key, 1, 2) IN ${RSA}`,
+  `SELECT 'users_organizations.akey' AS place, uuid FROM users_organizations WHERE ${NOT_A_WRAP("akey")} AND akey <> ''`,
+  `SELECT 'users_organizations.reset_password_key' AS place, uuid FROM users_organizations WHERE ${NOT_A_WRAP("reset_password_key")}`,
+  `SELECT 'emergency_access.key_encrypted' AS place, uuid FROM emergency_access WHERE ${NOT_A_WRAP("key_encrypted")}`,
+  `SELECT 'users.keykeeper_kem_private_key' AS place, uuid FROM users WHERE ${NOT_TYPE_2("keykeeper_kem_private_key")}`,
+  `SELECT 'organizations.keykeeper_kem_private_key' AS place, uuid FROM organizations WHERE ${NOT_TYPE_2("keykeeper_kem_private_key")}`,
+  `SELECT 'auth_requests.enc_key' AS place, uuid FROM auth_requests WHERE ${NOT_A_WRAP("enc_key")}`,
+  `SELECT 'auth_requests.public_key' AS place, uuid FROM auth_requests WHERE substr(public_key, 1, 4) <> 'AQBR'`,
 ].join(" UNION ALL ");
 
 /**
- * Every RSA wrap in a server's database, as "<table.column> <row id>": a
+ * Every key in a server's database that isn't in its column's form (an RSA
+ * wrap is one), as "<table.column> <row id>": a
  * SQLite file (`sqlite`), or a PostgreSQL database (`postgresql`, its URL),
  * read with psql. Null when there's no database to read (a SQLite file that
  * was never made, as a server that didn't start leaves).

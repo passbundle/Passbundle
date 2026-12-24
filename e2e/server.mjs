@@ -254,11 +254,19 @@ const child = spawn(paths.serverBin, [], {
   env: {
     PATH: process.env.PATH,
     DATA_FOLDER: data,
+    ...(keptData && process.env.KK_RECOVERY_SEAL_KEY_FILE
+      ? { RECOVERY_SEAL_KEY_FILE: process.env.KK_RECOVERY_SEAL_KEY_FILE }
+      : {}),
     // PostgreSQL, or another server's SQLite file, instead of a fresh SQLite
     // file in this server's data folder (databaseUrl, above).
     ...(database ? { DATABASE_URL: database } : {}),
     ...(sharedData ? { RSA_KEY_FILENAME: path.join(sharedData, "rsa_key") } : {}),
     ...(withGroups ? { ORG_GROUPS_ENABLED: "true" } : {}),
+    // KK_HINTS_ALLOWED=1: a server whose environment turns master password
+    // hints on, which PassBundle ignores (tests/mail/password-hint.spec.ts).
+    ...(process.env.KK_HINTS_ALLOWED === "1"
+      ? { PASSWORD_HINTS_ALLOWED: "true", SHOW_PASSWORD_HINT: "true" }
+      : {}),
     // KK_EVENTS=1: the event log on, said outright, for a server a test
     // starts itself (tests/api/plans-families.spec.ts). Every other server has
     // it on too, since that's the server's default (ORG_EVENTS_ENABLED): the

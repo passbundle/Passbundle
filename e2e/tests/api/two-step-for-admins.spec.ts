@@ -9,12 +9,13 @@
 // instead of a login, another device's approval for them is refused as it's
 // given, and someone a change brings under it without one is signed out
 // everywhere at once.
-import { constants, generateKeyPairSync, publicEncrypt, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import { port } from "../../paths.mjs";
-import { linkFromSession, settings, ssoOrg, ssoSignIn } from "../support/entra";
+import { linkFromSession, redeem, settings, ssoOrg, ssoSignIn } from "../support/entra";
+import { hybridKeyPair, wrapHybrid } from "../support/vault-crypto";
 
 import { type MatrixRow, permissionMatrix } from "./matrix";
 import { type Cert, httpsReceiver, throwawayCert, waitFor } from "./siem";
@@ -531,7 +532,14 @@ test("single sign-on meets the rule for its own organization's admins, never for
   // Not when the ID token says the sign-in had no MFA; when it says it had,
   // it does.
   await tenant.next(person, { claims: { amr: ["pwd"] } });
-  expectSetup((await ssoSignIn(request, origin, identifier)).token!, [xName]);
+  const withoutMfa = await ssoSignIn(request, origin, identifier);
+  expectSetup(withoutMfa.token!, [xName]);
+  // That code made the setup session, and makes nothing more: not another,
+  // and not a login once two-step login is set up.
+  const reused = await redeem(request, withoutMfa.code!, withoutMfa.verifier!, `${origin}/sso-connector.html`);
+  expect(reused.status, JSON.stringify(reused.body)).toBe(400);
+  expect(reused.body.KeykeeperTwoStepSetup).toBeUndefined();
+  expect(JSON.stringify(reused.body)).toMatch(/expired or was already used/);
   await tenant.next(person, { claims: { amr: ["pwd", "mfa"] } });
   expectSignedIn((await ssoSignIn(request, origin, identifier)).token!);
 
@@ -1006,7 +1014,8 @@ test("on a server without email, an admin confirmed before the setting was turne
 
 // Signing in with another device's approval (DESIGN.md, "Approving a sign-in
 // from another device"), as its own tests do it: the web vault in Chrome, a
-// real public key, and the user key wrapped to it as type 4.
+// real quantum-safe public key, and the user key wrapped to it with the hybrid
+// wrap, purpose 4 ("Quantum-safe requests").
 const WEB = "9";
 
 async function signInOn(
@@ -1024,27 +1033,23 @@ async function signInOn(
   });
 }
 
-type SignInRequest = { id: string; code: string; der: Buffer };
+type SignInRequest = { id: string; code: string; key: Buffer; email: string };
 
 /** A known device asks to sign in with another device's approval. */
 async function askToSignIn(request: APIRequestContext, who: Account, device: string): Promise<SignInRequest> {
-  const { publicKey: key } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const der = key.export({ type: "spki", format: "der" });
+  const key = hybridKeyPair().publicKey;
   const code = randomBytes(32).toString("base64").replace(/[^A-Za-z0-9]/g, "").slice(0, 25);
   const asked = await request.post("/api/auth-requests", {
     headers: { "Device-Type": WEB },
-    data: { email: who.email, deviceIdentifier: device, publicKey: der.toString("base64"), accessCode: code, type: 0 },
+    data: { email: who.email, deviceIdentifier: device, publicKey: key.toString("base64"), accessCode: code, type: 0 },
   });
   expect(asked.status(), await asked.text()).toBe(200);
-  return { id: (await asked.json()).id as string, code, der };
+  return { id: (await asked.json()).id as string, code, key, email: who.email };
 }
 
-/** A user key (here 64 random bytes) wrapped to the request's public key, as type 4. */
+/** A user key (here 64 random bytes) wrapped to the request's public key: purpose 4, for its id and the email. */
 const wrappedFor = (a: SignInRequest) =>
-  `4.${publicEncrypt(
-    { key: a.der, format: "der", type: "spki", padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha1" },
-    randomBytes(64),
-  ).toString("base64")}`;
+  wrapHybrid(a.key, "signInApproval", [a.id, a.email.toLowerCase()], randomBytes(64));
 
 /** Approves a request from a session, as an approving app sends it. */
 const approve = (api: Api, approver: string, a: SignInRequest, key = wrappedFor(a)) =>

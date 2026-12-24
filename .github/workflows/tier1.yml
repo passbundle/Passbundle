@@ -222,6 +222,42 @@ jobs:
           fi
           cmp meta/docs/vectors/hybrid-wrap-v1.json src/keykeeper_hybrid/vectors/hybrid-wrap-v1.json
           cmp meta/docs/vectors/join-proofs-v2.json src/db/models/vectors/join-proofs-v2.json
+          # Account recovery's forms (piece 2), once both sides have them.
+          if [ -e meta/docs/vectors/recovery-at-unlock-v2.json ] && [ -e src/keykeeper_hybrid/vectors/recovery-at-unlock-v2.json ]; then
+            cmp meta/docs/vectors/recovery-at-unlock-v2.json src/keykeeper_hybrid/vectors/recovery-at-unlock-v2.json
+          fi
+      # Sign-in approvals, version 2 (src/api/core/keykeeper_device_approval.rs).
+      # A meta branch from before them, or a server branch from before its
+      # copies, has nothing to compare.
+      - name: The server's sign-in approval test vectors are the meta repo's
+        run: |
+          if [ ! -e meta/docs/vectors/device-approval-v2.json ]; then
+            echo "No sign-in approval vectors, version 2, on this meta branch yet."
+            exit 0
+          fi
+          if [ ! -e src/keykeeper_hybrid/vectors/device-approval-v2.json ]; then
+            echo "No copy of them on this server branch yet."
+            exit 0
+          fi
+          cmp meta/docs/vectors/device-approval-v2.json src/keykeeper_hybrid/vectors/device-approval-v2.json
+          cmp meta/docs/vectors/device-signin-v2.json src/keykeeper_hybrid/vectors/device-signin-v2.json
+      # Legacy contacts (DESIGN.md, "Legacy contacts", "On the hybrid wrap"):
+      # what the server takes as a contact's key (src/keykeeper_hybrid.rs). A
+      # meta branch from before the vectors, or a server branch from before
+      # its copy, has nothing to compare.
+      - name: The server's legacy contact test vectors are the meta repo's
+        run: |
+          vectors=meta/docs/vectors/legacy-contacts-v1.json
+          copy=src/keykeeper_hybrid/vectors/legacy-contacts-v1.json
+          if [ ! -e "$vectors" ]; then
+            echo "No legacy contact vectors on this meta branch yet."
+            exit 0
+          fi
+          if [ ! -e "$copy" ]; then
+            echo "No copy of them on this server branch yet."
+            exit 0
+          fi
+          cmp "$vectors" "$copy"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       # One binary for both supported databases (SQLite and PostgreSQL); the
       # database URL picks which one at startup.
@@ -478,6 +514,25 @@ jobs:
           fi
           node docs/vectors/make-hybrid-wrap-v1.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - docs/vectors/hybrid-wrap-v1.json
           node docs/vectors/make-join-proofs-v2.mjs | cmp - docs/vectors/join-proofs-v2.json
+          node docs/vectors/make-native-messaging-v2.mjs | cmp - docs/vectors/native-messaging-v2.json
+          # Sign-in approvals (piece 4): the approving side's, then the
+          # asking side's, which reads the first.
+          node docs/vectors/make-device-approval-v2.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - docs/vectors/device-approval-v2.json
+          node docs/vectors/make-device-signin-v2.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - docs/vectors/device-signin-v2.json
+          if [ -e docs/vectors/recovery-at-unlock-v2.json ]; then
+            node docs/vectors/make-recovery-at-unlock-v2.mjs | cmp - docs/vectors/recovery-at-unlock-v2.json
+          fi
+      # Legacy contacts on the hybrid wrap (DESIGN.md, "Legacy contacts", "On
+      # the hybrid wrap"): the vectors as their generator makes them. The Go
+      # checker (next) checks every value in them, and makes the second
+      # encapsulation in legacy-contacts-kem-v1.json again from its randomness.
+      - name: Legacy contacts' vectors as their generator makes them
+        run: |
+          if [ ! -e docs/vectors/legacy-contacts-v1.json ]; then
+            echo "No legacy contact vectors on this meta branch yet."
+            exit 0
+          fi
+          node docs/vectors/make-legacy-contacts-v1.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - docs/vectors/legacy-contacts-v1.json
       - name: Every value, and the official vectors, checked with Go's crypto/hpke
         run: |
           if [ ! -e docs/vectors/hybrid-wrap-v1.json ]; then
@@ -642,36 +697,84 @@ jobs:
             exit 0
           fi
           cmp "$vectors" "$copy"
-      # Approving a sign-in from another device: the vectors as their
-      # generator makes them (with the apps' copy of EFF's word list), checked
-      # with upstream's own crypto; the clients' unit test (run below) checks
-      # their copy's fingerprint phrases with upstream's own code.
-      - name: The sign-in approval test vectors, as their generator makes them and as upstream's crypto opens them
+      # Approving a sign-in from another device, version 1 (RSA's): the
+      # vectors as their generator makes them (with the apps' copy of EFF's
+      # word list), checked with upstream's own crypto. No code reads them
+      # since piece 4 of "Quantum-safe encryption"; they're the source of the
+      # RSA values version 2 and hybrid-wrap-v1.json refuse.
+      - name: The sign-in approval test vectors, version 1, as their generator makes them and as upstream's crypto opens them
         run: |
           node meta/docs/vectors/make-device-approval-v1.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - meta/docs/vectors/device-approval-v1.json
           node meta/docs/vectors/check-device-approval-vectors.mjs meta/docs/vectors/device-approval-v1.json .
-          cmp meta/docs/vectors/device-approval-v1.json libs/auth/src/common/services/auth-request/keykeeper-device-approval.vectors.json
-      # The apps' asking side of signing in with a device: the vectors as
-      # their generator makes them, checked with upstream's own crypto, and
-      # the apps' copy.
-      - name: The apps' sign-in with a device test vectors, as their generator makes them and as upstream's crypto opens them
-        run: |
           node meta/docs/vectors/make-device-signin-v1.mjs passbundle-apps/core/src/words/eff-large.txt | cmp - meta/docs/vectors/device-signin-v1.json
           node meta/docs/vectors/check-device-signin-vectors.mjs meta/docs/vectors/device-signin-v1.json .
-          cmp meta/docs/vectors/device-signin-v1.json passbundle-apps/core/tests/vectors/device-signin-v1.json
-      # Enrolling in account recovery at unlock in our apps (DESIGN.md,
-      # "Enrolling at unlock", "Our apps"): the vectors as their generator
-      # makes them, checked with upstream's own crypto, and the apps' copy.
-      # A meta branch from before them has nothing to compare.
+      # Sign-in approvals, version 2 (DESIGN.md, "Quantum-safe requests"):
+      # remade and checked by Go in the hybrid job; here, the web clients'
+      # copies, which their unit test (keykeeper-sign-in-approval.spec.ts,
+      # run below) reads, and the core's, which its tests read in
+      # passbundle-apps' CI. A meta branch from before them has nothing to
+      # compare, and a code branch from before its copies has nothing there.
+      - name: The sign-in approval test vectors, version 2, the web clients' copies and the core's
+        run: |
+          vectors=meta/docs/vectors
+          if [ ! -e "$vectors/device-approval-v2.json" ]; then
+            echo "No sign-in approval vectors, version 2, on this meta branch yet."
+            exit 0
+          fi
+          copies=libs/auth/src/common/services/auth-request
+          if [ -e "$copies/keykeeper-device-approval-v2.vectors.json" ]; then
+            cmp "$vectors/device-approval-v2.json" "$copies/keykeeper-device-approval-v2.vectors.json"
+            cmp "$vectors/device-signin-v2.json" "$copies/keykeeper-device-signin-v2.vectors.json"
+          else
+            echo "No copy of them on this clients branch yet."
+          fi
+          core=passbundle-apps/core/tests/vectors
+          if [ -e "$core/device-approval-v2.json" ]; then
+            cmp "$vectors/device-approval-v2.json" "$core/device-approval-v2.json"
+            cmp "$vectors/device-signin-v2.json" "$core/device-signin-v2.json"
+          else
+            echo "No copy of them on this apps branch yet."
+          fi
+      # Enrolling in account recovery at unlock in our apps, version 1 (RSA,
+      # before piece 2): the vectors as their generator makes them, checked
+      # with upstream's own crypto, and the apps' copy. Nothing reads them
+      # since piece 2; they stay until the apps' copy goes (DESIGN.md,
+      # "Enrolling at unlock", "Vectors"). A meta branch without them has
+      # nothing to compare.
       - name: The apps' account recovery at unlock test vectors, as their generator makes them and as upstream's crypto opens them
         run: |
           if [ ! -e meta/docs/vectors/recovery-at-unlock-v1.json ]; then
-            echo "No account recovery at unlock vectors on this meta branch yet."
+            echo "No account recovery at unlock vectors on this meta branch."
             exit 0
           fi
           node meta/docs/vectors/make-recovery-at-unlock-v1.mjs | cmp - meta/docs/vectors/recovery-at-unlock-v1.json
           node meta/docs/vectors/check-recovery-at-unlock-vectors.mjs meta/docs/vectors/recovery-at-unlock-v1.json .
           cmp meta/docs/vectors/recovery-at-unlock-v1.json passbundle-apps/core/tests/vectors/recovery-at-unlock-v1.json
+      # Account recovery, quantum-safe (DESIGN.md, "Account recovery (piece
+      # 2)"): the web clients' copy of the vectors, which their unit test
+      # (account-recovery.spec.ts, run below) reads, and the apps' copy,
+      # which the core's tests read. The hybrid job makes them again and Go
+      # checks every value. A meta branch from before them, or a clients or
+      # apps branch from before its copy, has nothing to compare.
+      - name: The account recovery test vectors, the web clients' copy and the apps'
+        run: |
+          vectors=meta/docs/vectors/recovery-at-unlock-v2.json
+          if [ ! -e "$vectors" ]; then
+            echo "No account recovery v2 vectors on this meta branch yet."
+            exit 0
+          fi
+          copy=libs/key-management/src/keykeeper/hybrid/recovery-at-unlock-v2.vectors.json
+          if [ -e "$copy" ]; then
+            cmp "$vectors" "$copy"
+          else
+            echo "No copy of them on this clients branch yet."
+          fi
+          copy=passbundle-apps/core/tests/vectors/recovery-at-unlock-v2.json
+          if [ -e "$copy" ]; then
+            cmp "$vectors" "$copy"
+          else
+            echo "No copy of them on this apps branch yet."
+          fi
       # Sending a security key its PIN (DESIGN.md, "A security key's PIN"):
       # the vectors as their generator makes them, and the apps' copy.
       - name: The security key PIN test vectors, as their generator makes them, and the apps' copy
@@ -740,6 +843,10 @@ jobs:
             echo "No hybrid wrap vectors on this meta branch yet."
             exit 0
           fi
+          if [ -e "$vectors/native-messaging-v2.json" ]; then
+            cmp "$vectors/native-messaging-v2.json" apps/browser/src/background/native-messaging-v2.vectors.json
+            cmp "$vectors/native-messaging-v2.json" passbundle-apps/agent/tests/vectors/native-messaging-v2.json
+          fi
           copies=libs/key-management/src/keykeeper/hybrid
           cmp "$vectors/hybrid-wrap-v1.json" "$copies/hybrid-wrap-v1.vectors.json"
           cmp "$vectors/official/hpke-pq-05-a6.json" "$copies/hpke-pq-05-a6.vectors.json"
@@ -753,6 +860,17 @@ jobs:
           cmp "$vectors/hybrid-wrap-v1.json" "$core/hybrid-wrap-v1.json"
           cmp "$vectors/official/hpke-pq-05-a6.json" "$core/official/hpke-pq-05-a6.json"
           cmp "$vectors/official/concrete-hybrid-kems-04-b3.json" "$core/official/concrete-hybrid-kems-04-b3.json"
+      # Legacy contacts (DESIGN.md, "Legacy contacts", "On the hybrid wrap"):
+      # the web clients' copy, which legacy-contact-key.spec.ts (run below)
+      # reads. A meta branch from before them has nothing to compare.
+      - name: Legacy contacts' test vectors, the web clients' copy
+        run: |
+          vectors=meta/docs/vectors/legacy-contacts-v1.json
+          if [ ! -e "$vectors" ]; then
+            echo "No legacy contact vectors on this meta branch yet."
+            exit 0
+          fi
+          cmp "$vectors" libs/key-management/src/keykeeper/hybrid/legacy-contacts-v1.vectors.json
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.hybrid.outputs.made == 'true'
         with:

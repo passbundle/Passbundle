@@ -185,6 +185,28 @@ export function wrapOrganizationKey(
   return wrapHybrid(member.kem.publicKey, "organizationKey", [organizationId, member.userId], key);
 }
 
+/**
+ * A member's user key wrapped to their organization for account recovery, as
+ * their app enrolls them (DESIGN.md, "Account recovery (piece 2)"): purpose 2,
+ * bound to the organization's id and the member's user id.
+ */
+export function wrapForRecovery(
+  organization: { id: string; kem: HybridKeyPair },
+  userId: string,
+  userKey: SymmetricKey,
+): string {
+  return wrapHybrid(organization.kem.publicKey, "accountRecovery", [organization.id, userId], userKey);
+}
+
+/** The user key a member's recovery key holds, as their organization's admins' Recover account opens it. */
+export function openForRecovery(
+  organization: { id: string; kem: HybridKeyPair },
+  userId: string,
+  wrap: string,
+): SymmetricKey {
+  return openHybrid(organization.kem, wrap, "accountRecovery", [organization.id, userId]);
+}
+
 /** The organization key a member's own wrap holds, as their apps open it. */
 export function openOrganizationKey(
   member: { userId: string; kem: HybridKeyPair },
@@ -192,6 +214,31 @@ export function openOrganizationKey(
   wrap: string,
 ): SymmetricKey {
   return openHybrid(member.kem, wrap, "organizationKey", [organizationId, member.userId]);
+}
+
+/**
+ * A grantor's user key wrapped to their legacy contact, as the grantor's web
+ * vault confirms them or changes its key (DESIGN.md, "Legacy contacts", "On
+ * the hybrid wrap"): purpose 3, bound to the emergency access entry's id, the
+ * grantor's user id, and the contact's.
+ */
+export function wrapLegacyContactKey(
+  contact: { userId: string; kem: HybridKeyPair },
+  emergencyAccessId: string,
+  grantorId: string,
+  userKey: SymmetricKey,
+): string {
+  return wrapHybrid(contact.kem.publicKey, "legacyContact", [emergencyAccessId, grantorId, contact.userId], userKey);
+}
+
+/** The grantor's user key a legacy contact's wrap holds, as the contact's web vault opens it for View and Takeover. */
+export function openLegacyContactKey(
+  contact: { userId: string; kem: HybridKeyPair },
+  emergencyAccessId: string,
+  grantorId: string,
+  wrap: string,
+): SymmetricKey {
+  return openHybrid(contact.kem, wrap, "legacyContact", [emergencyAccessId, grantorId, contact.userId]);
 }
 
 /**

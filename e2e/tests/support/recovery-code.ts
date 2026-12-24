@@ -113,14 +113,19 @@ export type NewValues = {
   kdf: string;
   recoveryCodeProofHash: string;
   recoveryCodeWrap: string;
+  helperHalfWrap?: string;
+  serverHalf?: string;
+  approvalKey?: string;
+  keyWrap?: string;
 };
 
 /** The new values' hash: a label, then each of them, each followed by a zero byte (the last four are helpers'). */
 export function valuesHash(v: NewValues): Buffer {
   const values = [v.requestId, v.masterPasswordHash, v.key, v.kdf, v.recoveryCodeProofHash, v.recoveryCodeWrap];
+  values.push(v.helperHalfWrap ?? "", v.serverHalf ?? "", v.approvalKey ?? "", v.keyWrap ?? "");
   return sha256(
     Buffer.concat(
-      ["passbundle new master password v1", ...values, "", "", "", ""].flatMap((part) => [Buffer.from(part), zero]),
+      ["passbundle new master password v1", ...values].flatMap((part) => [Buffer.from(part), zero]),
     ),
   );
 }

@@ -49,11 +49,13 @@ jobs:
           repository: passbundle/passbundle-apps
           ref: ${{ inputs.apps-ref || 'main' }}
           path: apps
-          # The agent, its brand, and the socket crate it shares with the core.
+          # The agent, its brand, the socket crate it shares with the core, and
+          # the release signature check it shares with the core too.
           sparse-checkout: |
             agent
             brand
             ipc
+            release-signature
           persist-credentials: false
       - name: Install the pinned Rust toolchains
         shell: bash

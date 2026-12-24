@@ -11,7 +11,7 @@
 //   emailed invitation is the mail tests' (tests/mail/plans.spec.ts).
 // - Company features (policies, groups, the event log and event destinations,
 //   single sign-on, provisioning, account recovery, custom roles, the install
-//   command, and the organization's API key) answer a family as for an
+//   command, script tokens, and the organization's API key) answer a family as for an
 //   organization without them: "That's part of the Business plan." where one
 //   would be added or turned on, and an empty list where upstream's server
 //   lists nothing without the feature. Turning one off and removing what's
@@ -24,7 +24,7 @@
 // groups and the event log on, and one that doesn't. Each takes an admin token
 // made up for the run, kept in memory only.
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -444,6 +444,27 @@ test.describe("where plans are enforced", () => {
     expectOk(made);
     const scimToken = made.body.newToken as string;
     const apiToken = await orgApiToken(request, api, owner, orgId);
+    // And a script token that reads an item.
+    const itemId = await api.orgItem(owner, orgId, await api.collection(owner, orgId));
+    const secret = randomBytes(32);
+    const grant = {
+      copy: encString("copy"),
+      revision: (await api.call(owner, "GET", `/api/ciphers/${itemId}`)).body.revisionDate,
+      sealedSpec: encString("spec"),
+    };
+    const scriptToken = (id: string) => ({
+      id,
+      name: "Backups",
+      expiresAt: fromNow(90 * DAY),
+      networks: [],
+      authHash: createHash("sha256").update(secret).digest("base64"),
+      sealedKey: encString("sealed-key"),
+      grants: [{ itemId, ...grant }],
+      masterPasswordHash: owner.password,
+    });
+    const scriptTokens = `/api/keykeeper/organizations/${orgId}/script-tokens`;
+    const script = await api.call(owner, "POST", scriptTokens, scriptToken(randomUUID()));
+    expectOk(script);
     // And a policy turned on: Remove individual vault (5), which the
     // member's apps are sent to apply.
     const kindsSentTo = async (who: Account) => {
@@ -500,6 +521,21 @@ test.describe("where plans are enforced", () => {
       BUSINESS_PLAN,
     );
 
+    // Script tokens: none made, and nothing more on the one it had, which goes
+    // on: its copy refreshed, its reads, and turning it off.
+    expectRefused(await api.call(owner, "POST", scriptTokens, scriptToken(randomUUID())), BUSINESS_PLAN);
+    const another = await api.orgItem(owner, orgId, await api.collection(owner, orgId));
+    expectRefused(
+      await api.call(owner, "PUT", `${scriptTokens}/${script.body.id}/grants/${another}`, { ...grant, masterPasswordHash: owner.password }),
+      BUSINESS_PLAN,
+    );
+    expectOk(await api.call(owner, "PUT", `${scriptTokens}/${script.body.id}/grants/${itemId}`, grant));
+    const read = await request.get(`/api/keykeeper/script/items/${itemId}`, {
+      headers: { Authorization: `PassBundleScript ${script.body.id}.${secret.toString("base64url")}` },
+    });
+    expect(read.status()).toBe(200);
+    expectOk(await api.call(owner, "DELETE", `${scriptTokens}/${script.body.id}`));
+
     // Single sign-on.
     expectRefused(
       await api.call(owner, "PUT", `/api/keykeeper/organizations/${orgId}/sso`, {
@@ -529,7 +565,7 @@ test.describe("where plans are enforced", () => {
     // Account recovery: joining it, its details, and recovering someone.
     expectRefused(
       await api.call(owner, "PUT", `/api/organizations/${orgId}/users/${owner.userId}/reset-password-enrollment`, {
-        resetPasswordKey: encString(`recovery-key-${owner.email}`),
+        resetPasswordKey: await api.recoveryKeyFor(owner, orgId),
         masterPasswordHash: owner.password,
       }),
       BUSINESS_PLAN,

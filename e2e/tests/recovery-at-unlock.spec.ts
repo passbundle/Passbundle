@@ -1,17 +1,19 @@
 // Enrolling at unlock, with real keys (DESIGN.md, "Enrolling at unlock"): an
 // MSP's client turns on account recovery with automatic enrollment after a
 // member joined; the member signs in to the web vault and is enrolled without
-// being asked, with their real user key, which the client's private key
-// opens. A technician of the MSP in the same client signs in and stays out:
+// being asked, with their real user key, wrapped to the client's
+// quantum-safe key (purpose 2), which the client's private form opens. A technician of the MSP in the same client signs in and stays out:
 // the web vault sends nothing for their place there, which came from the
 // MSP, and where another organization gave them a place of its own, the
 // server refuses once and the web vault doesn't try again. The browser
 // extension enrolls only to the organization key the install command names
-// (its orgKeyFingerprint): with none it sends nothing, with another key's it
-// refuses and says so in its log, and with the organization's own it
-// enrolls. Runs on the server that sends email, which only offers account
-// recovery with email.
-import { constants, createHash, createPrivateKey, privateDecrypt } from "node:crypto";
+// (its orgKeyFingerprint, of the organization's quantum-safe key since piece
+// 2): with none it sends nothing, with a command from before (which names the
+// organization's RSA key) it refuses and says so in its log, and with the
+// organization's own it enrolls. Runs on the server that sends email, which
+// only offers account recovery with email. DESIGN.md, "Account recovery
+// (piece 2)".
+import { createHash } from "node:crypto";
 
 import {
   type APIRequestContext,
@@ -31,10 +33,10 @@ import { answerTwoStep, giveAuthenticator } from "./support/two-step";
 import {
   encrypt,
   newOrganizationKeys,
+  openForRecovery,
   type RealAccount,
   realAccount,
   type RealOrganization,
-  rsaKeyPair,
   wrapOrganizationKey,
 } from "./support/vault-crypto";
 
@@ -58,10 +60,7 @@ async function realClient(api: Api, admin: RealAccount, mspId: string, name: str
   });
   expect(created.status, JSON.stringify(created.body)).toBe(200);
   expect(created.body.id).toBe(made.id);
-  return {
-    org: { id: made.id, key: made.key, kem: made.kem } satisfies RealOrganization,
-    privateKey: made.rsa.privateKey,
-  };
+  return { org: { id: made.id, key: made.key, kem: made.kem } satisfies RealOrganization };
 }
 
 /** A company's own organization, with a real organization key and key pair. */
@@ -78,29 +77,16 @@ async function realOrg(api: Api, owner: RealAccount, name: string) {
   expect(created.body.id).toBe(made.id);
   return {
     org: { id: made.id, key: made.key, kem: made.kem } satisfies RealOrganization,
-    publicKey: made.rsa.publicKey,
-    privateKey: made.rsa.privateKey,
+    rsaPublicKey: made.rsa.publicKey,
   };
 }
 
 /**
  * The install command's fingerprint of an organization's public key, as an
- * owner's browser makes it: SHA-256 of the SPKI, base64url without padding.
+ * owner's browser makes it: SHA-256 of all its bytes (the quantum-safe key's
+ * 1,668 since piece 2; the RSA key's SPKI before), base64url without padding.
  */
 const fingerprintOf = (publicKey: Buffer) => createHash("sha256").update(publicKey).digest("base64url");
-
-/** The user key in a recovery key, opened with the organization's private key as Recover account does. */
-function openRecoveryKey(sealed: string, privateKey: Buffer): Buffer {
-  expect(sealed).toMatch(/^4\./);
-  return privateDecrypt(
-    {
-      key: createPrivateKey({ key: privateKey, format: "der", type: "pkcs8" }),
-      padding: constants.RSA_PKCS1_OAEP_PADDING,
-      oaepHash: "sha1",
-    },
-    Buffer.from(sealed.slice(2), "base64"),
-  );
-}
 
 /**
  * Has an account join an organization through its emailed invitation, before
@@ -203,7 +189,7 @@ test("a member is enrolled at their next unlock when their organization turns on
   const admin = await realAccount(request, "rau-admin");
   const mspId = await api.msp(asAccount(admin), "Unlock IT");
   const clientName = `Unlock Dental ${Date.now()}`;
-  const { org: client, privateKey } = await realClient(api, admin, mspId, clientName);
+  const { org: client } = await realClient(api, admin, mspId, clientName);
   const tech = await realAccount(request, "rau-tech");
   await verifyEmail(api, asAccount(tech));
   // An authenticator app the web vault's sign-in can answer: the MSP requires two-step login of its staff.
@@ -245,13 +231,14 @@ test("a member is enrolled at their next unlock when their organization turns on
   await signIn(memberPage, member);
   await expect
     .poll(() => recoveryKey(api, admin, client.id, memberId), { timeout: 30_000 })
-    .toMatch(/^4\./);
+    .toMatch(/^pq1\./);
   expect(await enrolled(api, admin, client.id, member.email)).toBe(true);
 
-  // It's their real user key, encrypted to the client's public key: the
-  // client's private key opens it, as an admin's Recover account will.
+  // It's their real user key, wrapped to the client's quantum-safe key for
+  // this client and member: the client's private form opens it, as an
+  // admin's Recover account will.
   const sealed = (await recoveryKey(api, admin, client.id, memberId))!;
-  expect(openRecoveryKey(sealed, privateKey).equals(member.userKey)).toBe(true);
+  expect(openForRecovery(client, member.userId, sealed).equals(member.userKey)).toBe(true);
   // Once, and nothing after: another page of the vault doesn't send it again.
   await memberPage.goto("/#/settings/account");
   await memberPage.goto("/#/vault");
@@ -347,7 +334,7 @@ extensionTest("the browser extension enrolls at unlock only to the organization 
   const api = new Api(request);
   const owner = await realAccount(request, "rau-ext-owner");
   const orgName = `Unlock Extension ${Date.now()}`;
-  const { org, publicKey, privateKey } = await realOrg(api, owner, orgName);
+  const { org, rsaPublicKey } = await realOrg(api, owner, orgName);
   const member = await realAccount(request, "rau-ext-member");
   const memberId = await joinByEmail(api, owner, org, orgName, member);
   await turnOnRecovery(api, owner, org.id);
@@ -373,9 +360,10 @@ extensionTest("the browser extension enrolls at unlock only to the organization 
   expect(said.some((line) => line.includes("names no organization key"))).toBe(true);
   expect(await enrolled(api, owner, org.id, member.email)).toBe(false);
 
-  // A fingerprint of some other key (as when a hacked server swaps in its
-  // own): refused at the next unlock, said in the log, and nothing enrolled.
-  await setManagedPin(context, fingerprintOf(rsaKeyPair().publicKey));
+  // An install command made before piece 2, whose fingerprint names the
+  // organization's RSA key (as any other key's would): refused at the next
+  // unlock, said in the log, and nothing enrolled.
+  await setManagedPin(context, fingerprintOf(rsaPublicKey));
   await lockAndUnlock(context, extensionId, member);
   await unlockWorkDone(context, member.userId);
   expect(sent).toEqual(["key"]);
@@ -385,15 +373,15 @@ extensionTest("the browser extension enrolls at unlock only to the organization 
   expect(await enrolled(api, owner, org.id, member.email)).toBe(false);
   expect(await recoveryKey(api, owner, org.id, memberId)).toBeNull();
 
-  // The organization's own: enrolled at the next unlock, with their real
-  // user key, which the organization's private key opens.
-  await setManagedPin(context, fingerprintOf(publicKey));
+  // The organization's own quantum-safe key: enrolled at the next unlock,
+  // with their real user key, which the organization's private form opens.
+  await setManagedPin(context, fingerprintOf(org.kem.publicKey));
   await lockAndUnlock(context, extensionId, member);
   await unlockWorkDone(context, member.userId);
   expect(sent).toEqual(["key", "key", "enrollment"]);
   expect(await enrolled(api, owner, org.id, member.email)).toBe(true);
   const sealed = (await recoveryKey(api, owner, org.id, memberId))!;
-  expect(openRecoveryKey(sealed, privateKey).equals(member.userKey)).toBe(true);
+  expect(openForRecovery(org, member.userId, sealed).equals(member.userKey)).toBe(true);
 
   await request.dispose();
 });

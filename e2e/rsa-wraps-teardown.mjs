@@ -1,5 +1,6 @@
 // The run's last check (playwright.config.ts, globalTeardown): no server the
-// suite started kept an organization key wrapped with RSA (rsa-wraps.mjs).
+// suite started kept an organization key wrapped with RSA, or any other key
+// not in its column's form (rsa-wraps.mjs).
 // The servers still running (the main one, and the mail, limits, and groups
 // servers) are scanned now; every other one scanned its own database as it
 // stopped, and noted what it found.
@@ -34,8 +35,8 @@ export default async function teardown() {
   }
   if (found.length) {
     throw new Error(
-      `Organization keys wrapped with RSA (types 3 to 6) are in the servers' databases (DESIGN.md, "Quantum-safe encryption"):\n${found.join("\n")}`,
+      `Keys wrapped with RSA (types 3 to 6), or otherwise not in their columns' form, are in the servers' databases (DESIGN.md, "Quantum-safe encryption"):\n${found.join("\n")}`,
     );
   }
-  console.log("No server the run started kept an organization key wrapped with RSA (types 3 to 6).");
+  console.log("No server the run started kept a key wrapped with RSA (types 3 to 6), or any other key not in its column's form.");
 }

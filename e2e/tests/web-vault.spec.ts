@@ -12,6 +12,11 @@ const user = {
   password: "correct horse battery staple 42",
 };
 
+// What everyone who sets a master password reads above the fields (DESIGN.md,
+// "Master password rules (D47.3)").
+const GUIDE =
+  "Long beats complicated. Write a sentence or phrase only you would think of, at least 15 characters. Spaces are fine. We can't reset it, so make it one you'll remember.";
+
 test.describe.configure({ mode: "serial" });
 
 // Upstream interrupts every fresh login with an extension page, an "Are you
@@ -68,6 +73,10 @@ test("create an account", async ({ page, request }) => {
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("textbox", { name: /^Master password/, exact: false }).first().fill(user.password);
   await page.getByRole("textbox", { name: /Confirm master password/ }).fill(user.password);
+  // The guide, word for word, and no hint (DESIGN.md, "No master password hint (D64)").
+  await expect(page.getByTestId("keykeeper-master-password-guide")).toHaveText(GUIDE);
+  await expect(page.locator("#input-password-form_new-password-hint")).toHaveCount(0);
+  await expect(page.getByText(/hint/i)).toHaveCount(0);
   await page.getByRole("button", { name: "Create account" }).click();
   // What happens if the master password is forgotten, and the recovery code.
   await keepAWayBack(page);
@@ -97,6 +106,26 @@ test("create an account", async ({ page, request }) => {
   await page.goto("/#/vault");
   await expect(page).toHaveURL(/#\/vault/);
   await expect(page).toHaveTitle(/^Items/);
+});
+
+test("signing in offers no hint, the hint page's address goes to sign-in, and changing the master password asks for none", async ({
+  page,
+}) => {
+  await page.goto("/#/hint");
+  await expect(page).toHaveURL(/#\/login/);
+  await page.getByLabel(/Email address/).fill(user.email);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("textbox", { name: /Master password/ })).toBeVisible();
+  await expect(page.getByText(/hint/i)).toHaveCount(0);
+  await expect(page.locator('a[href*="hint"]')).toHaveCount(0);
+
+  await page.getByRole("textbox", { name: /Master password/ }).fill(user.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expectNoNags(page);
+  await page.goto("/#/settings/security/password");
+  await expect(page.getByTestId("keykeeper-master-password-guide")).toHaveText(GUIDE);
+  await expect(page.getByRole("textbox", { name: /Confirm new master password/ })).toBeVisible();
+  await expect(page.getByText(/hint/i)).toHaveCount(0);
 });
 
 test("vault page carries our brand, including logos", async ({ page }) => {

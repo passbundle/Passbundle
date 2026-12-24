@@ -12,6 +12,7 @@ import { type APIRequestContext, expect, test } from "@playwright/test";
 import { familyWeekNewDeviceServerPort, port } from "../../paths.mjs";
 import { waitForMessage } from "../mail/mailbox";
 import { FamilyWeekServer } from "../support/family-week";
+import { standInHybridWrap } from "../support/vault-crypto";
 
 import { type Account, Api, encString, publicKey, standInKemKeys } from "./support";
 
@@ -231,7 +232,12 @@ test.describe("on a server with the new-device check on, as shipped", () => {
     const link = new URLSearchParams(address.slice(address.indexOf("?") + 1));
     const id = link.get("id")!;
     expect((await call(onMariaLaptop, "POST", `/api/emergency-access/${id}/accept`, { token: link.get("token") })).status()).toBe(200);
-    expect((await call(onDanLaptop, "POST", `/api/emergency-access/${id}/confirm`, { key: encString("dan-user-key-for-maria") })).status()).toBe(200);
+    // His web vault wraps his user key to Maria's hybrid key: a stand-in naming it, as the server checks.
+    const trusted = await (await call(onDanLaptop, "GET", "/api/emergency-access/trusted")).json();
+    const granteeId = trusted.data.find((e: { id: string }) => e.id === id).granteeId as string;
+    const keys = await (await call(onDanLaptop, "GET", `/api/users/${granteeId}/public-key`)).json();
+    const forMaria = standInHybridWrap(keys.keykeeperKemPublicKey, "legacyContact");
+    expect((await call(onDanLaptop, "POST", `/api/emergency-access/${id}/confirm`, { key: forMaria })).status()).toBe(200);
     // Something happens to Dan: Maria asks, Dan's wait is cut short by his approval.
     expect((await call(onMariaLaptop, "POST", `/api/emergency-access/${id}/initiate`)).status()).toBe(200);
     expect((await call(onDanLaptop, "POST", `/api/emergency-access/${id}/approve`)).status()).toBe(200);

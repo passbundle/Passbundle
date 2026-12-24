@@ -8,7 +8,6 @@ import { createHash, generateKeyPairSync, randomBytes, randomInt, randomUUID } f
 
 import {
   encrypt,
-  encryptTo,
   type HybridKeyPair,
   hybridKeyPair,
   KDF,
@@ -16,6 +15,7 @@ import {
   newOrganizationKeys,
   rsaKeyPair,
   sealedHybridPrivateForm,
+  wrapLegacyContactKey,
   wrapOrganizationKey,
 } from "../../e2e/tests/support/vault-crypto.ts";
 import { type Api, ApiError, type Credentials, NewDeviceHeld, type Session, totp, stepOf } from "./api.ts";
@@ -832,7 +832,11 @@ export class Seeder {
     this.log(`${owner.state.name}'s own vault: ${own.items.length} items${folders.size ? `, ${folders.size} folders` : ""}`);
   }
 
-  /** Carmen names Diego her legacy contact (upstream's emergency access), with takeover after 7 days. */
+  /**
+   * Carmen names Diego her legacy contact (upstream's emergency access), with
+   * takeover after 7 days, her user key wrapped to his hybrid key (DESIGN.md,
+   * "Legacy contacts", "On the hybrid wrap").
+   */
   private async legacyContact() {
     const carmen = this.who("carmen");
     const diego = this.who("diego");
@@ -849,7 +853,7 @@ export class Seeder {
       carmen.session,
       "POST",
       `/api/emergency-access/${grant.id}/confirm`,
-      { key: encryptTo(diego.publicKey, carmen.userKey) },
+      { key: wrapLegacyContactKey(recipient(diego), grant.id, carmen.state.userId!, carmen.userKey) },
       "Confirming Diego as Carmen's legacy contact",
     );
     this.log("Carmen Rivera: Diego Rivera is her legacy contact (takeover after 7 days)");

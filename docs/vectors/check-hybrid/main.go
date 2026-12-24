@@ -7,8 +7,13 @@
 //
 // checks every value in the official vectors (official/), every key,
 // wrap, refusal, and form in hybrid-wrap-v1.json, opening each wrap with
-// crypto/hpke under the opening rules written here from DESIGN.md, and every
-// proof, refusal, and form in join-proofs-v2.json.
+// crypto/hpke under the opening rules written here from DESIGN.md, every
+// proof, refusal, and form in join-proofs-v2.json, every value in
+// recovery-at-unlock-v2.json (recovery.go), every key, phrase, approval, and
+// refusal in device-approval-v2.json and device-signin-v2.json
+// (device_approval.go), every value in legacy-contacts-v1.json
+// (legacy_contacts.go), the agent's session key, and every message in
+// native-messaging-v2.json.
 //
 //	go run . fresh <docs/vectors/hybrid-wrap-v1.json> <out.json>
 //
@@ -572,6 +577,10 @@ func check(dir, wordList string) {
 		checks++
 	}
 	checkJoinProofs(dir, v)
+	checkRecovery(dir, v)
+	checkDeviceApproval(dir, words, v)
+	checkNativeMessaging(dir)
+	checkLegacyContacts(dir, words, readers, v)
 
 	for _, f := range v.Forms.PrivateForms {
 		if privateFormForm(f.Value) != f.Valid {
@@ -741,5 +750,108 @@ func checkJoinProofs(dir string, v vectorsFile) {
 			fail("join proofs: server form %q: %v, not %v", f.Name, ok, f.Valid)
 		}
 		checks++
+	}
+}
+
+// Open the agent's reply as the extension does, using the user id it sent.
+// Check the messages with the recovered key, including their IVs and MACs.
+func checkNativeMessaging(dir string) {
+	var v struct {
+		Seed  string
+		Setup struct {
+			Command, PublicKey, UserID string
+			MessageID, Timestamp       int64
+		}
+		SharedSecret, SessionKey, Randomness string
+		Messages                             []struct{ IV, Plaintext, EncString string }
+	}
+	readJSON(filepath.Join(dir, "native-messaging-v2.json"), &v)
+	if v.Setup.Command != "setupEncryption" || v.Setup.UserID == "" || v.Setup.MessageID != 0 ||
+		v.Setup.Timestamp != 1760000000000 || len(v.Messages) != 4 {
+		fail("unexpected native messaging setup or messages")
+	}
+	var b3 b3File
+	readJSON(filepath.Join(dir, "official", "concrete-hybrid-kems-04-b3.json"), &b3)
+	part := b3.Vectors[2]
+	seed := unhex(part.Seed)
+	encoded := func(b []byte) []byte { return []byte(base64.StdEncoding.EncodeToString(b)) }
+	same("extension seed", encoded(seed), []byte(v.Seed))
+	me := readerFromSeed(seed)
+	same("extension public key", encoded(me.publicKey), []byte(v.Setup.PublicKey))
+	key := must(open(v.SharedSecret, me, 5, []string{v.Setup.UserID}))
+	same("agent session key", encoded(key), []byte(v.SessionKey))
+	raw, _ := strictBase64(v.SharedSecret[4:])
+	same("agent enc", raw[headerLen:headerLen+encLen], unhex(part.Ciphertext))
+	randomness, ok := strictBase64(v.Randomness)
+	if !ok {
+		fail("the agent's randomness isn't base64")
+	}
+	same("agent randomness", randomness, unhex(part.Randomness))
+	ss, enc := encapsDerand(me.publicKey[3:], randomness)
+	same("agent enc from its randomness", enc, unhex(part.Ciphertext))
+	same("agent shared secret from its randomness", ss, unhex(part.SharedSecret))
+	// The reply opens for nothing else, each refused where opening refuses
+	// it: another or no user, another purpose, another recipient, the old
+	// RSA reply, a changed byte.
+	changed := func(at int, b byte) string {
+		r := append([]byte{}, raw...)
+		r[at] = b
+		return "pq1." + base64.StdEncoding.EncodeToString(r)
+	}
+	user := []string{v.Setup.UserID}
+	for _, r := range []struct {
+		name    string
+		wrap    string
+		reader  reader
+		purpose int
+		context []string
+		at      string
+	}{
+		{"another user", v.SharedSecret, me, 5, []string{"another user"}, "open"},
+		{"no user", v.SharedSecret, me, 5, []string{}, "open"},
+		{"an empty user", v.SharedSecret, me, 5, []string{""}, "open"},
+		{"the user and more", v.SharedSecret, me, 5, append(user, ""), "open"},
+		{"another purpose", v.SharedSecret, me, 1, user, "purpose"},
+		{"its purpose byte changed", changed(7, 1), me, 1, user, "open"},
+		{"another recipient", v.SharedSecret, readerFromSeed(unhex(b3.Vectors[0].Seed)), 5, user, "recipient"},
+		{"an RSA reply", base64.StdEncoding.EncodeToString(make([]byte, 256)), me, 5, user, "prefix"},
+		{"a changed tag", changed(wrapLen-1, raw[wrapLen-1]^1), me, 5, user, "open"},
+		{"a changed enc", changed(headerLen, raw[headerLen]^1), me, 5, user, "open"},
+	} {
+		_, err := open(r.wrap, r.reader, r.purpose, r.context)
+		var why refused
+		if !errors.As(err, &why) || why.at != r.at {
+			fail("the agent's reply, %s: %v, not refused at %s", r.name, err, r.at)
+		}
+		checks++
+	}
+	b64 := base64.StdEncoding.EncodeToString
+	flip := func(b []byte) []byte {
+		c := append([]byte{}, b...)
+		c[0] ^= 1
+		return c
+	}
+	for _, m := range v.Messages {
+		same("agent message", must(openType2(m.EncString, key)), []byte(m.Plaintext))
+		iv, ct, mac, ok := type2Parts(m.EncString)
+		if !ok {
+			fail("an agent message isn't a type 2 string")
+		}
+		same("agent IV", encoded(iv), []byte(m.IV))
+		// A change to its IV, ciphertext, or MAC is refused.
+		for _, bad := range []string{
+			"2." + b64(flip(iv)) + "|" + b64(ct) + "|" + b64(mac),
+			"2." + b64(iv) + "|" + b64(flip(ct)) + "|" + b64(mac),
+			"2." + b64(iv) + "|" + b64(ct) + "|" + b64(flip(mac)),
+		} {
+			if _, err := openType2(bad, key); err == nil {
+				fail("a changed agent message opened")
+			}
+			checks++
+		}
+	}
+	var request struct{ UserID string }
+	if err := json.Unmarshal([]byte(v.Messages[0].Plaintext), &request); err != nil || request.UserID != v.Setup.UserID {
+		fail("the first request must name the user who set up the channel")
 	}
 }
