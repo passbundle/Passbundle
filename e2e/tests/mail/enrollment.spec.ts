@@ -49,13 +49,25 @@ test("joining a Business client through the install command enrolls the person i
     "needs account recovery enrollment",
   );
 
+  // The info names the organization's quantum-safe key, which the
+  // extension pins and wraps the user key to (purpose 2).
+  const orgKeys = await api.call(admin, "GET", `/api/organizations/${orgId}/keys`);
+  expect(info.body.keykeeperKemPublicKey).toBe(orgKeys.body.keykeeperKemPublicKey);
+  // An RSA recovery key is refused (DESIGN.md, "Account recovery (piece 2)").
+  const rsa = await api.call(person, "POST", "/api/keykeeper/enrollment/join", {
+    token,
+    resetPasswordKey: `4.${Buffer.alloc(256, 1).toString("base64")}`,
+  });
+  expect(rsa.status).toBe(400);
+  expect(rsa.body.message).toContain("doesn't take keys shared with RSA");
+  const personRecoveryKey = await api.recoveryKeyFor(admin, orgId);
   const joined = await api.call(
     person,
     "POST",
     "/api/keykeeper/enrollment/join",
     {
       token,
-      resetPasswordKey: encString("person-recovery-key"),
+      resetPasswordKey: personRecoveryKey,
     },
   );
   expect(joined.status, JSON.stringify(joined.body)).toBe(200);
@@ -70,7 +82,7 @@ test("joining a Business client through the install command enrolls the person i
     `/api/organizations/${orgId}/users/${member.id}/reset-password-details`,
   );
   expect(details.status, JSON.stringify(details.body)).toBe(200);
-  expect(details.body.resetPasswordKey).toBe(encString("person-recovery-key"));
+  expect(details.body.resetPasswordKey).toBe(personRecoveryKey);
 });
 
 test("someone invited with a narrower grant to Everyone keeps it when they join with the install command", async ({
@@ -106,10 +118,10 @@ test("someone invited with a narrower grant to Everyone keeps it when they join 
     );
     return details.body.users.find((u: { id: string }) => u.id === memberId);
   };
-  const join = (person: { token: string }) =>
+  const join = async (person: { token: string }) =>
     api.call(person, "POST", "/api/keykeeper/enrollment/join", {
       token,
-      resetPasswordKey: encString("recovery-key"),
+      resetPasswordKey: await api.recoveryKeyFor(admin, orgId),
     });
 
   // Invited by email with Can view there.

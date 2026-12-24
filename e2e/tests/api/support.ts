@@ -205,6 +205,16 @@ export class Api {
   }
 
   /**
+   * A legacy contact's key as the grantor's web vault would store it: the one
+   * stand-in for a wrap (standInHybridWrap), of purpose 3, naming the
+   * contact's current hybrid public key, which is what the server checks
+   * (DESIGN.md, "Legacy contacts", "On the hybrid wrap").
+   */
+  async legacyContactKeyFor(caller: { token: string }, contactUserId: string): Promise<string> {
+    return standInHybridWrap(await this.kemPublicKey(caller, contactUserId), "legacyContact");
+  }
+
+  /**
    * The organization key an owner's or admin's app would store for someone:
    * the one stand-in for it (standInHybridWrap), naming their current hybrid
    * public key, which the server checks. Pass the person, their user id, or
@@ -221,6 +231,20 @@ export class Api {
     }
     const who: { userId: string; kemPublicKey?: string } = typeof member === "string" ? { userId: member } : member;
     return standInHybridWrap(who.kemPublicKey ?? (await this.kemPublicKey(caller, who.userId)));
+  }
+
+  /**
+   * A member's account recovery key, as their app wraps it (DESIGN.md,
+   * "Account recovery (piece 2)"): the one stand-in for a wrap, purpose 2,
+   * naming the organization's current hybrid public key, which the server
+   * checks. `caller` is anyone who may read the organization's keys (an owner
+   * or admin, or a member).
+   */
+  async recoveryKeyFor(caller: { token: string }, orgId: string): Promise<string> {
+    const keys = await this.call(caller, "GET", `/api/organizations/${orgId}/keys`);
+    expect(keys.status, JSON.stringify(keys.body)).toBe(200);
+    expect(keys.body.keykeeperKemPublicKey, `a hybrid public key for organization ${orgId}`).toBeTruthy();
+    return standInHybridWrap(keys.body.keykeeperKemPublicKey, "accountRecovery");
   }
 
   /**

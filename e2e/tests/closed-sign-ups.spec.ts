@@ -103,8 +103,10 @@ test.describe("a server closed to everyone", () => {
       const popup = await openPopup(context, extensionId);
 
       // The first screen, which starts out on the service: the sentence in
-      // place of the Create account button, and signing in as the way on.
-      await expect(closed(popup)).toHaveText(SERVICE);
+      // place of the Create account button, and signing in as the way on. A
+      // new profile's popup shows it about four seconds after the page loads,
+      // even on a quick machine, so this waits longer than the usual five.
+      await expect(closed(popup)).toHaveText(SERVICE, { timeout: 20_000 });
       await expectAskForOne(popup);
       await expect(popup.getByTestId("intro-create-account")).toHaveCount(0);
       await expect(popup.getByRole("button", { name: "Create account" })).toHaveCount(0);

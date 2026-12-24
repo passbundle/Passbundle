@@ -228,15 +228,16 @@ test("someone whose first sign-in is with single sign-on joins an organization t
 
   // The app enrolls her right after, as upstream's does, and that joins her.
   const userId = (await api.call(fay, "GET", "/api/accounts/profile")).body.id as string;
+  const recoveryKey = await api.recoveryKeyFor(owner, orgId);
   const enrolled = await api.call(fay, "PUT", `/api/organizations/${orgId}/users/${userId}/reset-password-enrollment`, {
-    resetPasswordKey: encString(`recovery-key-${email}`),
+    resetPasswordKey: recoveryKey,
     masterPasswordHash: passwordHash,
   });
   expect(enrolled.status, JSON.stringify(enrolled.body)).toBe(200);
   const joined = await member();
   expect(joined.status).toBe(ACCEPTED);
   const details = await api.call(owner, "GET", `/api/organizations/${orgId}/users/${joined.id}/reset-password-details`);
-  expect(details.body.resetPasswordKey).toBe(encString(`recovery-key-${email}`));
+  expect(details.body.resetPasswordKey).toBe(recoveryKey);
 });
 
 test("an MSP's invitation emails to one address are limited, even if each is cancelled", async ({ request }) => {

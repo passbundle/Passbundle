@@ -35,7 +35,7 @@ test("MSP staff can't join a client's account recovery or be recovered by it; in
     "PUT",
     `/api/organizations/${orgId}/users/${tech.userId}/reset-password-enrollment`,
     {
-      resetPasswordKey: encString("tech-recovery-key"),
+      resetPasswordKey: await api.recoveryKeyFor(admin, orgId),
       masterPasswordHash: tech.password,
     },
   );
@@ -74,13 +74,14 @@ test("MSP staff can't join a client's account recovery or be recovered by it; in
     await waitForMessage(member.email, /Join Recovery Client/),
   );
   const memberId = link.get("organizationUserId")!;
+  const memberRecoveryKey = await api.recoveryKeyFor(admin, orgId);
   const accepted = await api.call(
     member,
     "POST",
     `/api/organizations/${orgId}/users/${memberId}/accept`,
     {
       token: link.get("token"),
-      resetPasswordKey: encString("member-recovery-key"),
+      resetPasswordKey: memberRecoveryKey,
     },
   );
   expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
@@ -99,9 +100,7 @@ test("MSP staff can't join a client's account recovery or be recovered by it; in
     `/api/organizations/${orgId}/users/${memberId}/reset-password-details`,
   );
   expect(memberDetails.status, JSON.stringify(memberDetails.body)).toBe(200);
-  expect(memberDetails.body.resetPasswordKey).toBe(
-    encString("member-recovery-key"),
-  );
+  expect(memberDetails.body.resetPasswordKey).toBe(memberRecoveryKey);
 });
 
 test("someone who joins an MSP's staff leaves every account recovery, and no organization can recover them", async ({
@@ -131,7 +130,7 @@ test("someone who joins an MSP's staff leaves every account recovery, and no org
   expect(details.status).toBe(400);
   expect(details.body.message).toContain("MSP staff can't be recovered");
   const again = await api.call(person, "PUT", `/api/organizations/${orgId}/users/${person.userId}/reset-password-enrollment`, {
-    resetPasswordKey: encString("person-recovery-key"),
+    resetPasswordKey: await api.recoveryKeyFor(owner, orgId),
     masterPasswordHash: person.password,
   });
   expect(again.status).toBe(400);
@@ -252,7 +251,7 @@ test("an admin's account recovery puts the member's approved legacy contact back
     expect(answer.status, `${path}: ${JSON.stringify(answer.body)}`).toBe(200);
   };
   await step(contact, "accept", { token: link.get("token") });
-  await step(member, "confirm", { key: encString("member-key-for-contact") });
+  await step(member, "confirm", { key: await api.legacyContactKeyFor(member, contact.userId) });
   await step(contact, "initiate");
   await step(member, "approve");
   const status = async () => {

@@ -559,13 +559,28 @@ check(
 )
 check(
     "windows/Install-PassBundle.ps1: Firefox's password policies are off unless -KeepBrowserPasswordManager, as Chrome's and Edge's are",
-    'if (-not $KeepBrowserPasswordManager) { Set-Dword $root "PasswordManagerEnabled" 0 }' in windows
+    'if (-not $KeepBrowserPasswordManager) { Set-OwnAutofillPolicy $browser $root "PasswordManagerEnabled" }' in windows
     and bool(
         re.search(
             r'foreach \(\$name in \$FirefoxPasswordPolicies\) \{\s*'
             r'if \(\$KeepBrowserPasswordManager\) \{ Remove-OwnAutofillPolicy "Firefox" \$FirefoxRoot \$name \}\s*'
             r'else \{ Set-OwnAutofillPolicy "Firefox" \$FirefoxRoot \$name \}',
             windows_firefox,
+        )
+    ),
+)
+# Each of Chrome's and Edge's policies the script turns off is recorded as
+# its own, as Firefox's are, so -Remove takes back only those: one a group
+# policy or another vendor turned off first stays theirs.
+check(
+    "windows/Install-PassBundle.ps1: Chrome's and Edge's password and native-messaging policies are set as its own, and -Remove takes back only those",
+    'Set-OwnAutofillPolicy $browser $root "NativeMessagingUserLevelHosts"' in windows
+    and "Set-Dword $root" not in windows
+    and bool(
+        re.search(
+            r'foreach \(\$name in "PasswordManagerEnabled", "AutofillCreditCardEnabled", "AutofillAddressEnabled", "NativeMessagingUserLevelHosts"\) \{\s*'
+            r'Remove-OwnAutofillPolicy \$browser \$root \$name\s*\}',
+            windows,
         )
     ),
 )

@@ -3,7 +3,7 @@
 // key, and waits for the MSP console to confirm it.
 import { expect, test } from "@playwright/test";
 
-import { Api, encString } from "./support";
+import { Api } from "./support";
 
 const ACCEPTED = 1;
 const CONFIRMED = 2;
@@ -120,7 +120,7 @@ test("someone already in another organization can't join a Business client", asy
   request,
 }) => {
   const api = new Api(request);
-  const { token } = await setUp(api, "business");
+  const { admin, orgId, token } = await setUp(api, "business");
   const person = await api.account("person");
   await api.organization(person, "Their Family");
 
@@ -130,7 +130,7 @@ test("someone already in another organization can't join a Business client", asy
     "/api/keykeeper/enrollment/join",
     {
       token,
-      resetPasswordKey: encString("person-recovery-key"),
+      resetPasswordKey: await api.recoveryKeyFor(admin, orgId),
     },
   );
   expect(joined.status).toBe(400);
