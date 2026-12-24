@@ -145,9 +145,14 @@ make_account
 sign_in
 
 # A sign-in request records the address the server believed, and answers with it.
+# Its key is a quantum-safe one, as the server takes no other (DESIGN.md,
+# "Quantum-safe requests"): the request key in docs/vectors/device-signin-v2.json.
+request_key=$(sed -nE 's/.*"request": *\{[^}]*"publicKey": *"([^"]+)".*/\1/p' \
+  < <(tr -d '\n' < "$(dirname "$0")/../docs/vectors/device-signin-v2.json"))
+[ -n "$request_key" ] || fail "no request key in docs/vectors/device-signin-v2.json"
 ask() {
   printf '{"email":"%s","publicKey":"%s","deviceIdentifier":"3f8b6a2e-0d4c-4b61-9a37-5c0e00000001","accessCode":"smoke-access-code-0123456"}' \
-    "$email" "$(head -c 294 /dev/urandom | base64 | tr -d '\n')"
+    "$email" "$request_key"
 }
 seen() { sed -E 's/.*"requestIpAddress":"([^"]*)".*/\1/'; }
 from_here=$(api /api/auth-requests -H 'Content-Type: application/json' -H 'Device-Type: 10' \
