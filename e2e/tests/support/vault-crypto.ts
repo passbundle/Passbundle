@@ -217,6 +217,31 @@ export function openOrganizationKey(
 }
 
 /**
+ * A grantor's user key wrapped to their legacy contact, as the grantor's web
+ * vault confirms them or changes its key (DESIGN.md, "Legacy contacts", "On
+ * the hybrid wrap"): purpose 3, bound to the emergency access entry's id, the
+ * grantor's user id, and the contact's.
+ */
+export function wrapLegacyContactKey(
+  contact: { userId: string; kem: HybridKeyPair },
+  emergencyAccessId: string,
+  grantorId: string,
+  userKey: SymmetricKey,
+): string {
+  return wrapHybrid(contact.kem.publicKey, "legacyContact", [emergencyAccessId, grantorId, contact.userId], userKey);
+}
+
+/** The grantor's user key a legacy contact's wrap holds, as the contact's web vault opens it for View and Takeover. */
+export function openLegacyContactKey(
+  contact: { userId: string; kem: HybridKeyPair },
+  emergencyAccessId: string,
+  grantorId: string,
+  wrap: string,
+): SymmetricKey {
+  return openHybrid(contact.kem, wrap, "legacyContact", [emergencyAccessId, grantorId, contact.userId]);
+}
+
+/**
  * A stand-in hybrid public key, base64, for API tests: a real key, from a
  * random seed, so an app could still wrap to it.
  */

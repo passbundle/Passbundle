@@ -629,6 +629,17 @@ function bulkError(answer: Result, id: string): string {
   return row.error;
 }
 
+/** A script token's settings, with nothing granted yet: what refuses any new token refuses it. */
+const newScriptToken = () => ({
+  id: randomUUID(),
+  name: "Join domain",
+  expiresAt: fromNow(90 * DAY),
+  networks: [],
+  authHash: createHash("sha256").update(randomBytes(32)).digest("base64"),
+  sealedKey: encString("sealed-key"),
+  grants: [],
+});
+
 /** What an MSP's console reads once its pool has ended. */
 const POOL_ENDED = "This MSP's plan has ended, so nothing new can be added to its clients. Nothing in them is deleted.";
 
@@ -1243,10 +1254,12 @@ test.describe("where plans are enforced", () => {
       expect(org.enabled).toBe(true);
       expect(org.keykeeperPlan).toEqual(covered);
     }
+    // Waiting to be let in: a seat, and nothing from it until they're
+    // confirmed.
     let profile = await profileOf(api, waiting);
     expect(profile.premium).toBe(false);
-    expect(profile.premiumFromOrganization).toBe(true);
-    expect(profile.keykeeperPlan).toEqual({ ...noPlan("free", true), storageGb: 5 });
+    expect(profile.premiumFromOrganization).toBe(false);
+    expect(profile.keykeeperPlan).toEqual(noPlan("free", true));
     profile = await profileOf(api, revoked);
     expect(profile.premium).toBe(false);
     expect(profile.premiumFromOrganization).toBe(false);
@@ -2157,6 +2170,10 @@ test.describe("where plans are enforced", () => {
         kind: "webhook",
         webhook: { url: "https://siem.example.test/events" },
       }),
+      ORGANIZATION_ENDED,
+    );
+    expectRefused(
+      await api.call(owner, "POST", `/api/keykeeper/organizations/${orgId}/script-tokens`, newScriptToken()),
       ORGANIZATION_ENDED,
     );
     // The item that stayed personal is still its owner's.

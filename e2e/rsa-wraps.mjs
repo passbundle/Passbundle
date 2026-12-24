@@ -10,11 +10,12 @@
 // only types 3 to 6, but any other type, raw base64, or an empty string): the
 // organization keys members hold (users_organizations.akey, `pq1.`, or empty
 // while a member waits to be confirmed), members' account recovery keys
-// (users_organizations.reset_password_key, piece 2, `pq1.` or none), and the
-// hybrid keys' private forms of accounts and organizations
+// (users_organizations.reset_password_key, piece 2, `pq1.` or none), legacy
+// contacts' keys (emergency_access.key_encrypted, piece 5, `pq1.` or none),
+// and the hybrid keys' private forms of accounts and organizations
 // (users.keykeeper_kem_private_key, organizations.keykeeper_kem_private_key,
-// type 2 or none). Other wrap columns (legacy contacts, sign-in approvals)
-// move off RSA in later pieces, and are scanned from then.
+// type 2 or none). Another wrap column (sign-in approvals) moves off RSA in
+// its piece, and is scanned from then.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -28,6 +29,7 @@ const NOT_TYPE_2 = (column) => `${column} IS NOT NULL AND substr(${column}, 1, 2
 const QUERY = [
   `SELECT 'users_organizations.akey' AS place, uuid FROM users_organizations WHERE ${NOT_A_WRAP("akey")} AND akey <> ''`,
   `SELECT 'users_organizations.reset_password_key' AS place, uuid FROM users_organizations WHERE ${NOT_A_WRAP("reset_password_key")}`,
+  `SELECT 'emergency_access.key_encrypted' AS place, uuid FROM emergency_access WHERE ${NOT_A_WRAP("key_encrypted")}`,
   `SELECT 'users.keykeeper_kem_private_key' AS place, uuid FROM users WHERE ${NOT_TYPE_2("keykeeper_kem_private_key")}`,
   `SELECT 'organizations.keykeeper_kem_private_key' AS place, uuid FROM organizations WHERE ${NOT_TYPE_2("keykeeper_kem_private_key")}`,
 ].join(" UNION ALL ");

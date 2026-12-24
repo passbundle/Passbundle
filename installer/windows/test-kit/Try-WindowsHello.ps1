@@ -272,6 +272,6 @@ test server's certificate and the extension's settings.
    asks; confirm, and it should unlock.
 5. Try canceling the Windows Hello prompt once: it should stay locked.
 
-Tell Claude what happened at each step. When you're done:
+Write down what happened at each step. When you're done:
   .\Try-WindowsHello.ps1 -Remove
 "@

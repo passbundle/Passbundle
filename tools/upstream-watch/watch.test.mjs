@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  appsAudits,
   cargoFindings,
   compareVersions,
   hasSecurityFixes,
@@ -170,4 +171,53 @@ test("the site data's commit comes from the generated file's header", () => {
 `;
   assert.equal(siteDataCommit(header), "0879dd8857d87150a6221d075933a51bef988766");
   assert.equal(siteDataCommit("export const X = {};"), null);
+});
+
+test("the watch audits every lockfile in this repository", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const root = new URL("../../", import.meta.url);
+  const workflow = fs.readFileSync(new URL(".github/workflows/upstream-watch.yml", root), "utf8");
+  const lockfiles = execFileSync("git", ["ls-files", "*Cargo.lock", "*package-lock.json"], { cwd: root, encoding: "utf8" })
+    .split("\n")
+    .filter(Boolean);
+  assert.ok(lockfiles.length >= 3, `lockfiles found: ${lockfiles}`);
+  for (const file of lockfiles) {
+    const audited = file.endsWith("Cargo.lock")
+      ? `cargo audit --json --file ${file}`
+      : `cd ${file.replace(/\/package-lock\.json$/, "")} && npm audit --package-lock-only`;
+    assert.ok(workflow.includes(audited), `upstream-watch.yml doesn't audit ${file}`);
+  }
+});
+
+test("the watch audits every Rust project in passbundle-apps, whatever its folder", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/upstream-watch.yml", import.meta.url), "utf8");
+  // All of them checked out, and every one git lists audited.
+  assert.match(workflow, /repository: passbundle\/passbundle-apps\n\s+path: apps\n(?:\s+#.*\n)*\s+sparse-checkout: \|\n\s+Cargo\.lock\n/);
+  assert.ok(workflow.includes("for lock in $(git -C apps ls-files '*Cargo.lock')"));
+  assert.ok(workflow.includes("--cargo-apps=apps-audit"));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apps-audit-"));
+  try {
+    const advisory = {
+      vulnerabilities: {
+        list: [{ advisory: { id: "RUSTSEC-2026-0001", title: "A bug" }, package: { name: "zeroize", version: "1.9.1" } }],
+      },
+    };
+    fs.writeFileSync(path.join(dir, "core.json"), "{}");
+    fs.writeFileSync(path.join(dir, "browsers.json"), JSON.stringify(advisory));
+    assert.deepEqual(
+      appsAudits(dir).map((a) => [a.name, a.findings.length]),
+      [
+        ["passbundle-apps browsers (cargo audit)", 1],
+        ["Apps' core (cargo audit)", 0],
+      ],
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+  assert.deepEqual(appsAudits(undefined), []);
 });

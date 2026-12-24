@@ -5,7 +5,7 @@
 // They run on a server of their own that sends email, since account recovery
 // needs it.
 import { type ChildProcess, spawn } from "node:child_process";
-import { constants, createPrivateKey, privateDecrypt, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,9 +28,12 @@ import {
   type SymmetricKey,
   openForRecovery,
   openHybridPrivateForm,
+  openLegacyContactKey,
   openOrganizationKey,
   standInHybridPublicKey,
   wrapForRecovery,
+  wrapHybrid,
+  wrapLegacyContactKey,
   wrapOrganizationKey,
 } from "../support/vault-crypto";
 
@@ -42,25 +45,18 @@ const RESET_PASSWORD = 8;
 const POLICY_REFUSAL =
   "Due to an Enterprise Policy, you are restricted from saving items to your personal vault.";
 
+// What the server says when a legacy contact's key isn't a quantum-safe wrap
+// to the contact's current key (passbundle-server, keykeeper_hybrid.rs).
+const RSA_WRAP = "This server doesn't take keys shared with RSA. Update the app, then try again.";
+const OTHER_KEY = "That shared key isn't for this person's current key. Reload, then try again.";
+const OTHER_PURPOSE = "That shared key was made for something else. Update the app, then try again.";
+
 const e2eDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 async function ok(result: Promise<{ status: number; body: any }>) {
   const { status, body } = await result;
   expect(status, JSON.stringify(body)).toBe(200);
   return body;
-}
-
-/** What's encrypted to a public key, opened with its private key (PKCS #8, DER). */
-function openSealed(sealed: string, privateKey: Buffer): Buffer {
-  expect(sealed).toMatch(/^4\./);
-  return privateDecrypt(
-    {
-      key: createPrivateKey({ key: privateKey, format: "der", type: "pkcs8" }),
-      padding: constants.RSA_PKCS1_OAEP_PADDING,
-      oaepHash: "sha1",
-    },
-    Buffer.from(sealed.slice(2), "base64"),
-  );
 }
 
 /** Which of the two user keys opens a value. */
@@ -170,7 +166,7 @@ test.describe("changing the key of a member of an organization that removes the 
     await ok(api.call(contact, "POST", `/api/emergency-access/${legacyId}/accept`, { token: link.get("token") }));
     await ok(
       api.call(member, "POST", `/api/emergency-access/${legacyId}/confirm`, {
-        key: encryptTo(contact.publicKey, member.userKey),
+        key: wrapLegacyContactKey(contact, legacyId, member.userId, member.userKey),
       }),
     );
 
@@ -247,7 +243,12 @@ test.describe("changing the key of a member of an organization that removes the 
           masterKeyEncryptedUserKey: encrypt(stretched, next),
         },
         emergencyAccessUnlockData: [
-          { id: who.legacyId, type: 1, waitTimeDays: 7, keyEncrypted: encryptTo(who.contact.publicKey, next) },
+          {
+            id: who.legacyId,
+            type: 1,
+            waitTimeDays: 7,
+            keyEncrypted: wrapLegacyContactKey(who.contact, who.legacyId, member.userId, next),
+          },
         ],
         organizationAccountRecoveryUnlockData: [
           {
@@ -342,12 +343,13 @@ test.describe("changing the key of a member of an organization that removes the 
       details.resetPasswordKey,
     );
 
-    // The contact asks, the member says yes, and the contact takes over.
-    const contactProfile = await ok(api.call(contact, "GET", "/api/accounts/profile"));
+    // The contact asks, the member says yes, and the contact takes over,
+    // opening the member's key with their own hybrid key as their web vault
+    // does (DESIGN.md, "Legacy contacts", "On the hybrid wrap").
     await ok(api.call(contact, "POST", `/api/emergency-access/${who.legacyId}/initiate`));
     await ok(api.call({ token }, "POST", `/api/emergency-access/${who.legacyId}/approve`));
     const takeover = await ok(api.call(contact, "POST", `/api/emergency-access/${who.legacyId}/takeover`));
-    const taken = openSealed(takeover.keyEncrypted, decrypt(contact.userKey, contactProfile.privateKey));
+    const taken = openLegacyContactKey(contact, who.legacyId, member.userId, takeover.keyEncrypted);
 
     // The organization's key is wrapped to the member's hybrid key, which a
     // key change doesn't change: it opens with the same pair either way.
@@ -474,6 +476,30 @@ test.describe("changing the key of a member of an organization that removes the 
       change(data);
       const refused = await changeKey(who, data);
       expect(refused.status, `${what}: ${JSON.stringify(refused.body)}`).toBe(400);
+      expect(await everything(api, who.member), what).toEqual(before);
+    }
+    // A legacy contact's key wrapped with RSA, to someone else's hybrid key,
+    // or for another purpose (DESIGN.md, "Legacy contacts", "On the hybrid
+    // wrap"): refused with the server's sentence, with nothing changed.
+    const legacy = [who.legacyId, who.member.userId, who.contact.userId];
+    const legacyRefusals: [string, () => string, string][] = [
+      ["a legacy contact's key wrapped with RSA", () => encryptTo(who.contact.publicKey, next), RSA_WRAP],
+      [
+        "a legacy contact's key wrapped to someone else's key",
+        () => wrapLegacyContactKey(who.owner, who.legacyId, who.member.userId, next),
+        OTHER_KEY,
+      ],
+      [
+        "a legacy contact's key wrapped as an organization key",
+        () => wrapHybrid(who.contact.kem.publicKey, "organizationKey", legacy, next),
+        OTHER_PURPOSE,
+      ],
+    ];
+    for (const [what, wrap, message] of legacyRefusals) {
+      const data = await keyChange(who, next);
+      data.accountUnlockData.emergencyAccessUnlockData[0].keyEncrypted = wrap();
+      const refused = await changeKey(who, data);
+      expect([refused.status, refused.body.message], what).toEqual([400, message]);
       expect(await everything(api, who.member), what).toEqual(before);
     }
     const reloaded = await ok(api.call(who.member, "POST", "/api/keykeeper/reload-key/release", { tabId }));
