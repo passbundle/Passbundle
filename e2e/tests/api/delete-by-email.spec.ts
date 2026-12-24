@@ -1,9 +1,11 @@
 // Deleting an account by its emailed link (DESIGN.md, "Deleting an account"):
 // the link starts a request that waits 7 days, with the notices and Cancel
-// every wait has, and the account goes when it ends; Cancel keeps the
-// account and signs nobody out; a family's only owner is kept; and asking for
-// the link says nothing about whether an address has an account. From a
-// signed-in app it's at once, but only with the master password typed for it.
+// every wait has, and the account goes when it ends, which the link's answer
+// says; Cancel keeps the account and signs nobody out; the cancel email's
+// page learns what its link is about first; a family's only owner is kept;
+// and asking for the link says nothing about whether an address has an
+// account. From a signed-in app it's at once, but only with the master
+// password typed for it.
 //
 // How many links a day isn't tested, as no login limit is.
 import { expect, test } from "@playwright/test";
@@ -45,13 +47,14 @@ async function emailedLink(who: Person) {
 const take = (link: Awaited<ReturnType<typeof emailedLink>>) =>
   server.api.call(null, "POST", "/api/accounts/delete-recover-token", link);
 
-/** Asks for the link and follows it. */
+/** Asks for the link and follows it. Its answer says when the request ends, for the page. */
 async function follow(who: Person) {
   const followed = await take(await emailedLink(who));
   expect(followed.status, JSON.stringify(followed.body)).toBe(200);
   const [request] = (await server.waiting(who)).data;
   expect(request).toMatchObject({ kind: "delete", stage: "waiting", device: null });
   expect(RecoveryServer.hours(request)).toBe(7 * 24);
+  expect(followed.body).toEqual({ endsAt: request.endsAt, object: "keykeeperDeleteRequest" });
   return request.id as string;
 }
 
@@ -84,6 +87,20 @@ test("Keep my account, from a device or the email, keeps it and changes nothing 
   const ben = await server.person("delete-ben");
   for (const how of ["device", "email"]) {
     const id = await follow(ben);
+    if (how === "email") {
+      // The page asks first what the link is about: a delete, by no device.
+      const token = linkToken(await waitForMessage(ben.email, /Someone asked to delete/), "recovery-cancel");
+      const about = await server.api.call(null, "POST", "/api/keykeeper/recovery/cancel-by-email/about", { token });
+      const [waiting] = (await server.waiting(ben)).data;
+      expect(about.body).toEqual({
+        kind: "delete",
+        device: null,
+        startedAt: waiting.startedAt,
+        endsAt: waiting.endsAt,
+        mayCancel: true,
+        object: "keykeeperCancelLink",
+      });
+    }
     const canceled =
       how === "device"
         ? await server.api.call(ben, "POST", `/api/keykeeper/recovery/requests/${id}/cancel`)
@@ -103,8 +120,17 @@ test("Keep my account, from a device or the email, keeps it and changes nothing 
 test("the link ends with the Cancel, and the mailbox alone gets no link that signs a device out", async () => {
   const eve = await server.person("delete-eve");
   const link = await emailedLink(eve);
-  expect((await take(link)).status).toBe(200);
+  const first = await take(link);
+  expect(first.status, JSON.stringify(first.body)).toBe(200);
   const [request] = (await server.waiting(eve)).data;
+  // Followed again while it waits: the same request's end, and nothing more.
+  const whileWaiting = await take(link);
+  expect([whileWaiting.status, whileWaiting.body]).toEqual([
+    200,
+    { endsAt: request.endsAt, object: "keykeeperDeleteRequest" },
+  ]);
+  expect(first.body).toEqual(whileWaiting.body);
+  expect((await server.waiting(eve)).data).toHaveLength(1);
   const kept = await server.api.call(eve, "POST", `/api/keykeeper/recovery/requests/${request.id}/cancel`);
   expect(kept.status, JSON.stringify(kept.body)).toBe(200);
   const told = await waitForMessage(eve.email, /won't be deleted/);

@@ -41,7 +41,60 @@ export async function startSignUp(page: Page, user: WebUser) {
   await page.getByRole("textbox", { name: /^Master password/ }).first().fill(user.password);
   await page.getByRole("textbox", { name: /Confirm master password/ }).fill(user.password);
   await page.getByRole("button", { name: "Create account" }).click();
+  await keepAWayBack(page);
+  await skipSecondStep(page);
   await page.waitForURL(/#\/setup-import/);
+}
+
+/**
+ * Right after a personal sign-up, "Add a second step" (DESIGN.md, "Two-step
+ * login at sign-up (D47.2)"): Skip, which asks once, then "Skip for now". With
+ * Strict chosen at sign-up, the question names no recovery code.
+ */
+export async function skipSecondStep(page: Page, options: { strict?: boolean } = {}) {
+  await page.waitForURL(/#\/keykeeper\/second-step/);
+  await expect(page.getByText("Then a stolen master password isn't enough to sign in.")).toBeVisible();
+  await page.getByRole("button", { name: "Skip", exact: true }).click();
+  const dialog = page.getByTestId("keykeeper-second-step-skip-dialog");
+  await expect(dialog).toContainText("You can add a second step any time in Settings.");
+  if (options.strict) {
+    await expect(dialog).not.toContainText(/recovery code/i);
+  } else {
+    await expect(dialog).toContainText(/recovery code/i);
+  }
+  await expect(dialog).not.toContainText("helper");
+  await dialog.getByRole("button", { name: "Skip for now" }).click();
+}
+
+/**
+ * A personal sign-up's steps after the master password (DESIGN.md, "Strict: no
+ * way back (D54)" and "The recovery code (D47.1)"): picks "Keep a way back",
+ * reads the 12 words the sheet shows, ticks "I saved my recovery code", and
+ * types back the two words it asks for. Returns the words, in order.
+ */
+export async function keepAWayBack(page: Page): Promise<string[]> {
+  await page.getByRole("radio", { name: /Keep a way back/ }).click();
+  await page.getByRole("button", { name: "Continue to my recovery code" }).click();
+  return await saveRecoveryCode(page);
+}
+
+/**
+ * The recovery code's sheet, wherever one is made (sign-up, the end of a
+ * recovery): reads the 12 words, ticks "I saved my recovery code", and types
+ * back the two words it asks for. Returns the words, in order.
+ */
+export async function saveRecoveryCode(page: Page): Promise<string[]> {
+  const shown = page.getByTestId("keykeeper-recovery-code-word");
+  await expect(shown).toHaveCount(12);
+  const words = (await shown.allInnerTexts()).map((text) => text.replace(/^\s*\d+\.\s*/, "").trim());
+  await page.getByRole("checkbox", { name: "I saved my recovery code" }).check();
+  await page.getByTestId("keykeeper-recovery-code-continue").click();
+  const prompt = await page.getByTestId("keykeeper-recovery-code-check-prompt").innerText();
+  const [, first, second] = /word (\d+) and word (\d+)/.exec(prompt) ?? [];
+  await page.getByLabel(`Word ${first}`, { exact: true }).fill(words[Number(first) - 1]);
+  await page.getByLabel(`Word ${second}`, { exact: true }).fill(words[Number(second) - 1]);
+  await page.getByTestId("keykeeper-recovery-code-check-continue").click();
+  return words;
 }
 
 /** Right after signing up, the web vault offers to import first: skip it. */

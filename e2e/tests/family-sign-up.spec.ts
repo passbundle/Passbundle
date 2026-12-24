@@ -12,7 +12,7 @@ import { expect, request as apiRequest, test } from "@playwright/test";
 
 import { Api, encString } from "./api/support";
 import { ClosedServer, closedServer } from "./support/closed-server";
-import { webUserFor } from "./support/web";
+import { keepAWayBack, webUserFor } from "./support/web";
 
 test.use({ baseURL: closedServer, ignoreHTTPSErrors: true });
 
@@ -68,6 +68,10 @@ test("on an invite-only server, someone new opens a family's invite link, create
   await page.getByRole("textbox", { name: /^Master password/ }).first().fill(sofia.password);
   await page.getByRole("textbox", { name: /Confirm master password/ }).fill(sofia.password);
   await page.getByRole("button", { name: "Create account" }).click();
+  // A personal sign-up chooses what happens if she forgets her master
+  // password, and saves her recovery code, before the account is made
+  // (DESIGN.md, "If you forget your master password").
+  await keepAWayBack(page);
 
   // Her account is in the family, waiting for Dan's tap.
   await expect

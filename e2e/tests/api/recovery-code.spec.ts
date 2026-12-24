@@ -6,8 +6,10 @@
 // signed-in session and the email's link cancel it; only an authenticator
 // app's code or a security key counts as the second step; "I lost my second
 // step too"; a fresh recovery session carries nothing else; a recovery
-// session opens no other route; and the waits, the new code, a key change,
-// and an email change in Settings.
+// session opens no other route; the release and each fresh session carry the
+// organizations' master password policy; the cancel email's page learns what
+// its link is about first; and the waits, the new code, a key change, and an
+// email change in Settings.
 //
 // No limit on tries is tested here, as no login limit is.
 import { randomBytes } from "node:crypto";
@@ -15,7 +17,7 @@ import { randomBytes } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
 import { recoveryCodeServerPort } from "../../paths.mjs";
-import { inviteParams, waitForMessage } from "../mail/mailbox";
+import { inviteParams, joinByEmail, waitForMessage } from "../mail/mailbox";
 import {
   fromWords,
   newRecoveryCode,
@@ -168,14 +170,21 @@ test("the code, a code by email, and the wait open the vault on a new device, wh
     ["GET", "/api/keykeeper/recovery"],
     ["POST", `/api/keykeeper/recovery/requests/${id}/cancel`],
     ["POST", "/api/keykeeper/user-key-signing-key/challenge"],
+    ["POST", `/api/keykeeper/recovered/${id}/not-me`],
   ] as const) {
     expect((await server.api.call(session, method, route)).status, `${method} ${route}`).toBe(401);
   }
 
-  // A fresh session, while she writes the new sheet down: itself and its
-  // challenge, and nothing else.
+  // A fresh session, while she writes the new sheet down: itself, its
+  // challenge, and what the new master password has to meet, and nothing
+  // else.
   const again = await comeBack(ana, device, ids);
-  expect(Object.keys(again.body).sort()).toEqual(["KeykeeperRecovery", "KeykeeperRecoverySession", "expires_in"]);
+  expect(Object.keys(again.body).sort()).toEqual([
+    "KeykeeperRecovery",
+    "KeykeeperRecoverySession",
+    "MasterPasswordPolicy",
+    "expires_in",
+  ]);
   expect(Object.keys(again.body.KeykeeperRecovery).sort()).toEqual(["challenge", "kind"]);
   expect(again.body.KeykeeperRecovery.kind).toBe("session");
   const { challenge } = again.body.KeykeeperRecovery;
@@ -289,6 +298,93 @@ test("the reminder a day before the end cancels it too", async () => {
   const canceled = await server.api.call(null, "POST", "/api/keykeeper/recovery/cancel-by-email", { token });
   expect(canceled.status, JSON.stringify(canceled.body)).toBe(200);
   expect((await server.waiting(eli)).data).toEqual([]);
+});
+
+test("the cancel email's page learns what its link is about first, and asking changes nothing", async () => {
+  const ivy = await server.person("ivy");
+  const device = newDevice();
+  const { ids, started, id } = await begin(ivy, device);
+  const link = linkToken(await waitForMessage(ivy.email, /Someone is getting back into/), "recovery-cancel");
+  const about = (token: string) =>
+    server.api.call(null, "POST", "/api/keykeeper/recovery/cancel-by-email/about", { token });
+  const cancel = (token: string) => server.api.call(null, "POST", "/api/keykeeper/recovery/cancel-by-email", { token });
+
+  const asked = await about(link);
+  expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+  expect(asked.body).toEqual({
+    kind: "code",
+    device: "Web vault in Firefox",
+    startedAt: started.startedAt,
+    endsAt: started.endsAt,
+    mayCancel: true,
+    object: "keykeeperCancelLink",
+  });
+  expect((await about(link)).body, "as often as the page asks").toEqual(asked.body);
+  expect(stage(await comeBack(ivy, device, ids), "waiting").endsAt).toBe(started.endsAt);
+  expect((await server.waiting(ivy)).data).toEqual([expect.objectContaining({ id, stage: "waiting" })]);
+
+  // A link that doesn't work gets just what Cancel answers it.
+  for (const token of ["x".repeat(43), ""]) {
+    const unknown = await about(token);
+    expect(unknown.status, token).toBe(404);
+    expect(unknown.body, token).toEqual((await cancel(token)).body);
+  }
+  expect((await cancel(link)).status).toBe(200);
+  const ended = await about(link);
+  expect([ended.status, ended.body?.message]).toEqual([
+    404,
+    "This link doesn't work any more. The request may have ended already.",
+  ]);
+});
+
+test("the release and every fresh session carry the master password policy of the person's organizations, as a sign-in does", async () => {
+  const owner = await server.person("policy-owner");
+  const gil = await server.person("gil");
+  const name = `Acme Dental ${owner.userId.slice(0, 4)}`;
+  const org = await server.api.organization(owner, name);
+  await joinByEmail(server.api, owner, org, name, gil, { type: 2 });
+  const data = {
+    minComplexity: 3,
+    minLength: 14,
+    requireLower: false,
+    requireUpper: true,
+    requireNumbers: true,
+    requireSpecial: false,
+    enforceOnLogin: true,
+  };
+  const set = await server.api.call(owner, "PUT", `/api/organizations/${org}/policies/1`, {
+    policy: { enabled: true, data },
+  });
+  expect(set.status, JSON.stringify(set.body)).toBe(200);
+  const required = {
+    MinComplexity: 3,
+    MinLength: 14,
+    RequireLower: false,
+    RequireUpper: true,
+    RequireNumbers: true,
+    RequireSpecial: false,
+    EnforceOnLogin: true,
+    Object: "masterPasswordPolicy",
+  };
+  const hal = await server.person("hal");
+  for (const [who, policy] of [
+    [gil, required],
+    [hal, { Object: "masterPasswordPolicy" }],
+  ] as const) {
+    const signedIn = await server.passwordGrant(newDevice(), who);
+    expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+    expect(signedIn.body.MasterPasswordPolicy, `${who.email}: a sign-in's`).toEqual(policy);
+
+    const device = newDevice();
+    const { ids, id } = await begin(who, device);
+    await server.age(id, 73);
+    const released = await comeBack(who, device, ids);
+    expect(released.status, JSON.stringify(released.body)).toBe(200);
+    expect(released.body.MasterPasswordPolicy, `${who.email}: the release`).toEqual(policy);
+    const again = await comeBack(who, device, ids);
+    expect(again.body.KeykeeperRecovery.kind).toBe("session");
+    expect(again.body.MasterPasswordPolicy, `${who.email}: a fresh session`).toEqual(policy);
+  }
 });
 
 test("only an authenticator app's code or a security key counts as the second step, and a wrong one is told", async () => {
