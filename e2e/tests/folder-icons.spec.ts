@@ -17,7 +17,7 @@ import {
   test,
   userFor,
 } from "./support/extension";
-import { menu, menuEntry } from "./support/web";
+import { adminVault, menu, menuEntry, openAdminFolder } from "./support/web";
 
 /** The flat tiles in a place (our tile component, which the plain glyph isn't). */
 const tiles = (scope: Locator) => scope.locator("vault-keykeeper-category-tile");
@@ -105,11 +105,11 @@ test("an owner gives a shared folder an icon and a color in the web vault, and t
 
   // The admin console's shared folders: the same, and a new color shows at once.
   await web.goto(`${org}/vault`);
-  const bankingRow = web.getByRole("row").filter({ hasText: "Banking" });
-  expect(await tileOf(bankingRow)).toEqual({ tone: GREEN, glyph: BANK });
-  await expect(tiles(web.getByRole("row").filter({ hasText: "Groceries" }))).toHaveCount(0);
-  await web.getByRole("button", { name: "Banking", exact: true }).first().click();
-  await expect(web).toHaveURL(/collectionId=[0-9a-f-]{36}/);
+  const rowOf = (name: string) => adminVault(web).getByRole("row").filter({ hasText: name });
+  expect(await tileOf(rowOf("Banking"))).toEqual({ tone: GREEN, glyph: BANK });
+  await expect(rowOf("Groceries")).toBeVisible();
+  await expect(tiles(rowOf("Groceries"))).toHaveCount(0);
+  await openAdminFolder(web, org, "Banking");
   await web.getByRole("button", { name: "Edit shared folder" }).click();
   await web.getByRole("menuitem", { name: "Edit info" }).click();
   const edit = web.getByRole("dialog", { name: /Edit shared folder/ });
@@ -126,14 +126,10 @@ test("an owner gives a shared folder an icon and a color in the web vault, and t
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(edit).toBeHidden();
   await web.goto(`${org}/vault`);
-  expect(await tileOf(web.getByRole("row").filter({ hasText: "Banking" }))).toEqual({
-    tone: RED,
-    glyph: BANK,
-  });
+  expect(await tileOf(rowOf("Banking"))).toEqual({ tone: RED, glyph: BANK });
 
   // A login in Banking, so the extension has something to filter.
-  await web.getByRole("button", { name: "Banking", exact: true }).first().click();
-  await expect(web).toHaveURL(/collectionId=[0-9a-f-]{36}/);
+  await openAdminFolder(web, org, "Banking");
   await web.getByRole("button", { name: "Add", exact: true }).click();
   await web.getByRole("menuitem", { name: "Login" }).click();
   const login = web.getByRole("dialog", { name: "Add login" });

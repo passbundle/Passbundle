@@ -200,6 +200,35 @@ export function menuEntry(page: Page, name: string) {
     .filter({ has: page.getByRole("button", { name, exact: true }) });
 }
 
+/**
+ * An organization's vault in the admin console, and nothing of the page that
+ * was there before. A goto between two of the web vault's own addresses comes
+ * back while the old page is still on screen, and your vault's left menu has
+ * the shared folders' names on its buttons too.
+ */
+export function adminVault(page: Page) {
+  return page.locator("app-org-vault");
+}
+
+/**
+ * Opens a shared folder in the admin console's vault and returns its id. `org`
+ * is the organization's address there, up to its id:
+ * "/#/organizations/<id>", with or without the server in front.
+ *
+ * It goes by way of your vault: from one organization's vault to another's the
+ * page stays, and for a moment lists the first one's folders.
+ */
+export async function openAdminFolder(page: Page, org: string, name: string) {
+  const [, web, id] = /^(.*\/#\/)organizations\/([0-9a-f-]{36})$/.exec(org)!;
+  await page.goto(`${web}vault`);
+  await expect(adminVault(page)).toHaveCount(0);
+  await page.goto(`${org}/vault`);
+  await adminVault(page).getByRole("button", { name, exact: true }).first().click();
+  const opened = new RegExp(`/organizations/${id}/vault\\?(?:.*&)?collectionId=([0-9a-f-]{36})`);
+  await expect(page).toHaveURL(opened);
+  return opened.exec(page.url())![1];
+}
+
 /** Picks an entry of the left menu, which filters the vault. */
 export async function pick(page: Page, name: string) {
   await menu(page).getByRole("button", { name, exact: true }).click();

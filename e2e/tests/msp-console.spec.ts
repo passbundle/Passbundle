@@ -8,7 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { brand } from "../paths.mjs";
 
 import { keepsHybridOrgKey } from "./api/support";
-import { acceptRole, chooseRole, reloadVault, signUpWithAuthenticator, webUserFor } from "./support/web";
+import { acceptRole, chooseRole, openAdminFolder, reloadVault, signUpWithAuthenticator, webUserFor } from "./support/web";
 
 /** A toast message. Toasts here have no ARIA role, so find them by text. */
 const toast = (page: Page, text: string) =>
@@ -106,8 +106,7 @@ test("an MSP admin adds a client and a technician, and the technician gets in on
 
   // Health per client: a weak password that expires in 5 days, added in the
   // client's own vault, shows up in the console.
-  await admin.goto(`${clientUrl}/vault`);
-  await admin.getByRole("button", { name: "Everyone", exact: true }).first().click();
+  await openAdminFolder(admin, clientUrl, "Everyone");
   await admin.getByRole("button", { name: "Add", exact: true }).click();
   await admin.getByRole("menuitem", { name: "Login" }).click();
   const item = admin.getByRole("dialog", { name: "Add login" });
@@ -181,10 +180,7 @@ test("an MSP admin adds a client and a technician, and the technician gets in on
   // client's key too.
   const clientId = /organizations\/([0-9a-f-]{36})\//.exec(tech.url())![1];
   expect(await keepsHybridOrgKey(clientId, techUser.email)).not.toBe(false);
-  await tech.goto(`/#/organizations/${clientId}/vault`);
-  await expect(tech.getByRole("link", { name: "Members", exact: true })).toBeVisible();
-  await tech.getByRole("button", { name: "Everyone", exact: true }).first().click();
-  await expect(tech).toHaveURL(/collectionId=[0-9a-f-]{36}/);
+  await openAdminFolder(tech, `/#/organizations/${clientId}`, "Everyone");
   await tech.getByText("Front desk PC").first().click();
   const techOpened = tech.getByRole("dialog", { name: /^View/ });
   await expect(techOpened.getByRole("textbox", { name: "Username" })).toHaveValue("frontdesk@acme.test");
