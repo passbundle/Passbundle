@@ -40,6 +40,18 @@ async function makeAccount(page: Page, link: string, name?: string) {
   await page.getByRole("button", { name: /Create account|Join/ }).click();
 }
 
+/** The operator's invitation as the server wrote it before it had a page of its own: an organization's. */
+const oldLink = (email: string, token: string) =>
+  `/#/accept-organization/?${new URLSearchParams({
+    email,
+    organizationName: "PassBundle",
+    organizationId: OPERATOR_ID,
+    organizationUserId: OPERATOR_ID,
+    token,
+    initOrganization: "false",
+    orgUserHasExistingUser: "false",
+  })}`;
+
 /** Makes the account of the first person of a business, invited by the operator. */
 async function firstPerson(page: Page, email: string, name?: string) {
   await makeAccount(page, linkIn(await people.operatorInvites(email)), name);
@@ -102,16 +114,8 @@ test("a link the operator sent before invitations had their own page still works
 }) => {
   test.setTimeout(120_000);
   const email = at("maria");
-  const token = tokenIn(await people.operatorInvites(email));
-  // As the server wrote them until then, with whatever else someone put in it.
-  const old = new URLSearchParams({
-    email,
-    organizationName: "PassBundle",
-    organizationId: OPERATOR_ID,
-    organizationUserId: OPERATOR_ID,
-    token,
-  });
-  await makeAccount(page, `/#/accept-organization?${old}`);
+  const old = oldLink(email, tokenIn(await people.operatorInvites(email)));
+  await makeAccount(page, old);
   await expect(forgotten(page)).toBeVisible({ timeout: 30_000 });
   await keepAWayBack(page);
   await skipSecondStep(page);
@@ -121,7 +125,7 @@ test("a link the operator sent before invitations had their own page still works
   await page.context().clearCookies();
   await page.evaluate(() => (localStorage.clear(), sessionStorage.clear()));
   await page.goto("about:blank");
-  await page.goto(`/#/accept-organization?${old}`);
+  await page.goto(old);
   await expect(page).toHaveURL(/#\/login/);
 });
 
@@ -134,6 +138,44 @@ test("an invitation that was canceled says so before anyone chooses a master pas
   await expect(page.getByTestId("accept-invitation-ended")).toBeVisible();
   await expect(masterPassword(page)).toHaveCount(0);
 });
+
+/** The server can't be asked what an invitation is: no connection, too many requests, or an error. */
+const ABOUT = "**/api/keykeeper/invitations/about";
+const NO_ANSWER = "The server didn't answer. Check your connection, then try again.";
+
+for (const [what, old] of [
+  ["the operator's invitation", false],
+  ["a link the operator sent before", true],
+] as const) {
+  test(`${what}, opened while the server can't say what it is, offers Try again, and no master password until it has said`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const email = at("maria");
+    const mail = await people.operatorInvites(email);
+    await page.route(ABOUT, (route) => route.abort());
+    await page.goto(old ? oldLink(email, tokenIn(mail)) : linkIn(mail));
+    await expect(page.getByText(NO_ANSWER)).toBeVisible();
+    await expect(masterPassword(page)).toHaveCount(0);
+
+    // It answers the page that opens the link, then not the sign-up's own question.
+    let asked = 0;
+    await page.unroute(ABOUT);
+    await page.route(ABOUT, (route) => (asked++ === 0 ? route.continue() : route.fulfill({ status: 503 })));
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(() => asked).toBeGreaterThan(1);
+    await expect(page.getByText(NO_ANSWER)).toBeVisible();
+    await expect(masterPassword(page)).toHaveCount(0);
+
+    await page.unroute(ABOUT);
+    await page.getByRole("button", { name: "Try again" }).click();
+    await masterPassword(page).fill(PASSWORD);
+    await page.getByRole("textbox", { name: /Confirm master password/ }).fill(PASSWORD);
+    await page.getByRole("button", { name: /Create account/ }).click();
+    await expect(forgotten(page)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("radio", { name: /Keep a way back/ })).toBeVisible();
+  });
+}
 
 test("a business's new member is told who could reset their master password, or that nobody could, and gives their name", async ({
   page,
@@ -232,6 +274,13 @@ test("someone making their own organization with no way back is told its account
   await page.goto("/#/vault");
   await expect(page).toHaveTitle(/^Items/);
   await expect(reminder).toHaveCount(0);
+
+  // Nor does Settings promise what the business can't do for her.
+  await page.goto("/#/settings/security/getting-back-in");
+  await expect(page.getByTestId("getting-back-in-org-recovery-note")).toHaveText(
+    "You're the only owner of Rosa's Print Shop, and its account recovery covers everyone but you.",
+  );
+  await expect(page.getByText("Your organization can still reset your master password.")).toHaveCount(0);
 });
 
 test("a recovery code made later ends the reminder", async ({ page }) => {
