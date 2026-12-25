@@ -121,7 +121,8 @@ export async function openPopup(
   return popup;
 }
 
-export async function logInPopup(popup: Page, user: User, server = serverUrl) {
+/** Signs in to the extension, up to where it lands (logInPopup waits for the vault). */
+export async function submitPopupLogin(popup: Page, user: Pick<User, "email" | "password">, server = serverUrl) {
   // The carousel renders its buttons before Angular wires them up, and an early
   // click is dropped. Click until the app actually navigates.
   await expect(async () => {
@@ -142,6 +143,10 @@ export async function logInPopup(popup: Page, user: User, server = serverUrl) {
   if (hasAuthenticator(user.email)) {
     await answerTwoStep(popup, user.email);
   }
+}
+
+export async function logInPopup(popup: Page, user: User, server = serverUrl) {
+  await submitPopupLogin(popup, user, server);
   // Key derivation and the first sync take a while on slow CI runners.
   await expect(
     popup.getByRole("heading", { name: /Items/ }).first(),

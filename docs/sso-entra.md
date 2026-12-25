@@ -97,7 +97,7 @@ Not done yet: PassBundle's tests use a stand-in for Entra. With a Microsoft 365 
 - [ ] A user not assigned to the app (with Assignment required) is refused by Microsoft with AADSTS50105, and PassBundle shows it.
 - [ ] A wrong secret is refused with AADSTS7000215; an expired or deleted one too.
 - [ ] Require single sign-on: a member's password sign-in goes to Microsoft; the owner's doesn't. A member not linked yet is taken through linking after their password (and two-step login), then signs in with Microsoft.
-- [ ] Account recovery: reset a member's master password; they sign in with Microsoft and unlock with the new one.
+- [ ] Account recovery: reset a member's master password; they sign in with Microsoft, unlock with the new one, and choose their own before their vault opens.
 - [ ] Conditional Access (for example, requiring MFA for the app) applies at Microsoft's sign-in, with nothing to change here. Whether the ID token carries `amr` with `mfa` after it.
 - [ ] A guest (B2B) user in the tenant, invited to the organization: links only by their own invited email.
 - [ ] The desktop app (Windows, Mac, Linux) and the phone apps sign in a linked member with **Use single sign-on**, back to the app by themselves, and the master password unlocks; with Require single sign-on on, a member's password in the app goes on to it.

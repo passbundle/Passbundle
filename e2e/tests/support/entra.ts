@@ -126,6 +126,8 @@ export async function ssoSignIn(
     clientId?: string;
     listener?: string;
     redeemClientId?: string;
+    /** More of the token request's form. */
+    extra?: Record<string, string>;
   } = {},
 ): Promise<SignIn> {
   const { verifier, challenge } = pkce();
@@ -177,6 +179,7 @@ export async function ssoSignIn(
     options.redeemWith ?? verifier,
     options.redirectUri ?? connector,
     options.redeemClientId ?? options.clientId,
+    options.extra,
   );
   return result;
 }
