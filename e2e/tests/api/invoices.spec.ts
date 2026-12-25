@@ -1043,10 +1043,10 @@ test.describe("where plans are enforced, Stripe is the payment provider, and bil
     await expect.poll(async () => (await planOf(api, owner, query)).bankUnconfirmed, { timeout: 30_000 }).toBe(true);
     expect(await planOf(api, owner, query)).toMatchObject({ plan: "business", state: "trial", freeWhy: "trial" });
     expect((await stripe.customerOf(`organization_${orgId}`)).invoice_settings.default_payment_method).toBeNull();
-    // Someone who doesn't manage the plan isn't told.
+    // Someone who doesn't manage the plan isn't told: a member isn't shown the plan at all.
     const member = await api.account("invoices-bank-typed-member");
     await api.addMember(owner, orgId, member, "user");
-    expect((await planOf(api, member, query)).bankUnconfirmed).toBeNull();
+    expect((await api.call(member, "GET", `/api/keykeeper/plan${query}`)).status).toBe(404);
 
     // The deposits are confirmed: Stripe's webhook, and the account is the
     // default that invoices are charged to.
@@ -1137,6 +1137,13 @@ test.describe("where plans are enforced, Stripe is the payment provider, and bil
     );
   }
 
+  /** The calls that made and finalized the invoice made again, and nothing else. */
+  async function madeAgainCalls(customer: string, again: Invoice) {
+    return (await invoiceCalls(customer, [again.id])).filter(
+      (c) => c.path !== "/v1/invoices" || c.form["metadata[invoice]"] === again.metadata.invoice,
+    );
+  }
+
   test("a card payment disputed: nothing owed while it's undecided; lost, the invoice is made again for them to pay, never charged by itself, once over two looks, and nothing more once it's paid", async ({
     request,
   }) => {
@@ -1179,7 +1186,7 @@ test.describe("where plans are enforced, Stripe is the payment provider, and bil
     ]);
     // What Stripe was asked: made with auto_advance=false and finalized with
     // it kept, never paid, and no charge on the disputed card.
-    const asked = await invoiceCalls(customer, [again.id]);
+    const asked = await madeAgainCalls(customer, again);
     expect(asked.map((c) => [c.path, c.form.auto_advance])).toEqual([
       ["/v1/invoices", "false"],
       [`/v1/invoices/${again.id}/finalize`, "false"],
@@ -1190,7 +1197,7 @@ test.describe("where plans are enforced, Stripe is the payment provider, and bil
     await looked(customer);
     await looked(customer);
     expect(await stripe.invoicesOf(customer)).toHaveLength(2);
-    expect(await invoiceCalls(customer, [again.id])).toHaveLength(2);
+    expect(await madeAgainCalls(customer, again)).toHaveLength(2);
     expect((await planOf(api, admin, query)).until).toBe(due.until);
 
     // They add another card in the portal and pay it there: good with no end,
@@ -1201,7 +1208,7 @@ test.describe("where plans are enforced, Stripe is the payment provider, and bil
     await looked(customer);
     expect(await planOf(api, admin, query)).toMatchObject({ state: "active", until: null, paymentNote: null });
     expect(await stripe.invoicesOf(customer)).toHaveLength(2);
-    expect(await invoiceCalls(customer, [again.id])).toHaveLength(2);
+    expect(await madeAgainCalls(customer, again)).toHaveLength(2);
   });
 
   test("a bank debit returned after it went through: unpaid from when the server saw it, the invoice made again and never debited by itself, and paid with another method", async ({
@@ -1229,7 +1236,7 @@ test.describe("where plans are enforced, Stripe is the payment provider, and bil
     expect(new Date(due.until).getTime()).toBeGreaterThanOrEqual(seen);
     const again = (await stripe.invoicesOf(customer)).find((i) => i.id !== invoice.id)!;
     expect(again).toMatchObject({ status: "open", attempted: false, auto_advance: false });
-    expect((await invoiceCalls(customer, [again.id])).map((c) => [c.path, c.form.auto_advance])).toEqual([
+    expect((await madeAgainCalls(customer, again)).map((c) => [c.path, c.form.auto_advance])).toEqual([
       ["/v1/invoices", "false"],
       [`/v1/invoices/${again.id}/finalize`, "false"],
     ]);
