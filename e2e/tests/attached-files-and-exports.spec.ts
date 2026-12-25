@@ -11,7 +11,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { exportScenario } from "./support/organization-export";
 import { attachFile, saveLogin } from "./support/plans";
 import { type RealAccount, realCollection, realItem } from "./support/vault-crypto";
-import { menu, newItem, signUp, webUserFor } from "./support/web";
+import { adminVault, menu, newItem, openAdminFolder, signUp, webUserFor } from "./support/web";
 
 const ITEMS = "**/api/ciphers/organization-details?**";
 
@@ -30,12 +30,15 @@ const format = (page: Page) => page.getByRole("combobox", { name: /File format/ 
 
 /** Attaches a file to an item in one of the organization's shared folders, or in none ("Unassigned"), in the admin console. */
 async function attachIn(page: Page, orgId: string, folder: string, item: string, file: string) {
-  await page.goto(`/#/organizations/${orgId}/vault`);
-  // The admin console's own menu: the person's own vault, which may still be
-  // on screen for a moment, lists the same items and folders.
-  await expect(page.getByRole("link", { name: "Members", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: folder, exact: true }).first().click();
-  await expect(page).toHaveURL(/collectionId=/);
+  const org = `/#/organizations/${orgId}`;
+  if (folder === "Unassigned") {
+    // Not a shared folder, so it has no id of its own for openAdminFolder.
+    await page.goto(`${org}/vault`);
+    await adminVault(page).getByRole("button", { name: folder, exact: true }).first().click();
+    await expect(page).toHaveURL(/collectionId=unassigned/);
+  } else {
+    await openAdminFolder(page, org, folder);
+  }
   await attachFile(page, item, file);
   // Cancel in the edit window goes back to the item.
   const view = page.getByRole("dialog", { name: "View login" });
