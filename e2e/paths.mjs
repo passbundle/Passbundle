@@ -226,6 +226,9 @@ export const familyWeekStandinPort = process.env.KK_FAMILY_WEEK_STANDIN_PORT ?? 
 export const familyWeekStandinPagesPort = process.env.KK_FAMILY_WEEK_STANDIN_PAGES_PORT ?? "8273";
 // And one with the new-device check on (KK_NEW_DEVICE), for the API tests.
 export const familyWeekNewDeviceServerPort = process.env.KK_FAMILY_WEEK_NEW_DEVICE_SERVER_PORT ?? "8274";
+// A server whose database the tests take a table from for a moment
+// (tests/outage.spec.ts).
+export const outageServerPort = process.env.KK_OUTAGE_SERVER_PORT ?? "8290";
 // Tier 2 in Google Chrome (chrome/, playwright.chrome.config.ts): the site
 // with passkeys whose checks we didn't write (chrome/relying-party.mjs),
 // which Chrome reaches as www.harbor-books.test over HTTPS.
