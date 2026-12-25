@@ -11,7 +11,7 @@
 // (joining.spec.ts).
 import { expect, test } from "@playwright/test";
 
-import { reloadVault, signUp, webUserFor } from "./support/web";
+import { openAdminFolder, reloadVault, signUp, webUserFor } from "./support/web";
 
 const FAMILY = "Rivera Family";
 /** The one shared folder New organization makes for a family. */
@@ -38,9 +38,7 @@ test("Maria, invited to the family by email from the web vault with nothing else
   const org = dan.url().replace(/\/members.*$/, "");
 
   // Netflix, in the family's shared folder, from the admin console.
-  await dan.goto(`${org}/vault`);
-  await dan.getByRole("button", { name: FOLDER, exact: true }).first().click();
-  await expect(dan).toHaveURL(/collectionId=[0-9a-f-]{36}/);
+  await openAdminFolder(dan, org, FOLDER);
   await dan.getByRole("button", { name: "Add", exact: true }).click();
   await dan.getByRole("menuitem", { name: "Login" }).click();
   const login = dan.getByRole("dialog", { name: "Add login" });

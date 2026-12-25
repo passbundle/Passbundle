@@ -2328,6 +2328,20 @@ Our desktop and phone apps have Send: a text or a file, encrypted on the device,
 - **With the web vault** (`e2e/tests/core-send.spec.ts`): a Send the core makes opens on the web vault's access page, with and without a password, and a file Send's file the core makes downloads there byte for byte; the Sends the web vault makes, of a text and of a file, are listed and opened by the core.
 - **The app** (`app/test/send_test.dart`): a text Send made and its link copied, with the server seeing neither its text nor its password; a file Send made from a file the picker gives, with the picker asked for the limit and the link copied, the server seeing neither the file, its name, nor the password, and the phone's copy deleted; a file too large refused when it's picked; Cancel while it goes, with the Send the server made deleted; the plan's sentence from the server; an edit keeping the password unless a new one is typed, and Remove password; the confirmation before deleting; what each policy leaves; the server's refusal in plain words; and the window on a computer.
 
+## Attached files and exports
+
+An export has items, not the files attached to them. Upstream leaves them out without a word, and its dialog for deleting an organization lists the logins and notes that go but no files, so whoever exported an organization and then deleted it lost every file. (December 2026.)
+
+- **An organization's Export** (the admin console's, and the Password Manager's in the web vault and the extension with an organization chosen) says how many attached files aren't in it, and to download each one from its item. No format of an organization's export has them.
+- **A person's own Export** says how many the chosen format leaves out, and that `.zip (with attachments)` has them. With that format chosen it says nothing.
+- **Deleting an organization** lists the attached files with the items that go, and says that an export doesn't have them.
+- **Deleting an account** says how many files the person's own items have, and that only the `.zip` export has them.
+- **What's counted:** the files of the items that export would have, so none of those in the trash. For an organization's whole export (owners, admins, and a custom role with import and export and access to all items), every item the server has for it, with those in no folder; for anyone else, the shared folders where they can export, from their own synced items (see "Folders and permissions"). Export and deleting an account count without decrypting anything. With no files, nothing is said.
+- **When it can't be counted** (the items couldn't be read, or the plan's end closed them to this person) the same is said without a number. The delete dialog still opens then; it used to load forever.
+- **No new export format,** and nothing changes in what an export has.
+
+Tests: `e2e/tests/attached-files-and-exports.spec.ts`, and in passbundle-clients the specs beside `files-left-out.component.ts` (Export), `delete-organization-dialog.component.ts`, `delete-account-dialog.component.ts`, and `attached-files.ts` (the count).
+
 ## Archive, export, and import in the apps
 
 Our desktop and phone apps archive items, export the person's own items to a file, and import a file (November 2026). Until then each of these opened the web vault. The formats are the web vault's, so a file exported from either one imports in the other.
