@@ -116,6 +116,68 @@ test("a login saved from the save prompt, with the vault open in a tab, is in th
   await expect(again.getByLabel("Password")).toHaveValue("a-new-password-1");
 });
 
+// The prompt slid in from the edge of the window, and a click on Save while it moved
+// could miss it: nothing was saved, and nothing said so (DESIGN.md, "A click on Save
+// lost while the prompt slid in"). It has to be in its final place the first time it's
+// there, and take a click there and then. What moves on the page moves ten times slower
+// here, so a prompt that slides is caught on its way.
+test("the save prompt and the update prompt appear in place, and take a click at once", async ({
+  context,
+  extensionId,
+}, testInfo) => {
+  const user = userFor("prompt-in-place", testInfo.repeatEachIndex);
+  const site = "https://saved.example.test";
+  await (await createAccount(context, user)).close();
+  await logInPopup(await openPopup(context, extensionId), user);
+
+  for (const { password, button, done } of [
+    { password: "a-new-password-1", button: /^Save$/, done: "Login saved" },
+    { password: "a-new-password-2", button: /^Update/, done: "Login updated" },
+  ]) {
+    const page = await context.newPage();
+    const devTools = await context.newCDPSession(page);
+    await devTools.send("Animation.enable");
+    await devTools.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
+    await page.goto(`${site}/simple-login.html`);
+    await waitForExtensionScan(context, page, "username");
+    await page.getByLabel("Username").fill("ana-in-place");
+    await page.getByLabel("Password").fill(password);
+    await page.getByLabel("Password").press("Enter");
+    await page.waitForURL(`${site}/signed-in.html`);
+    await expect.poll(() => hasNotificationBar(page), { timeout: 10_000 }).toBe(true);
+    const bar = page.frames().find((f) => f.url().includes("notification/bar.html"))!;
+    const frame = await bar.frameElement();
+    const first = await frame.boundingBox();
+    // Takes clicks only once it can be seen.
+    const looks: string[] = [];
+    await expect
+      .poll(
+        async () => {
+          looks.push(
+            await frame.evaluate((element) => {
+              const { opacity, pointerEvents } = getComputedStyle(element as Element);
+              return `opacity ${opacity}, clicks ${pointerEvents}`;
+            }),
+          );
+          return looks.at(-1);
+        },
+        { intervals: [5] },
+      )
+      .toBe("opacity 1, clicks auto");
+    expect(new Set(looks.slice(0, -1))).toEqual(
+      new Set(looks.length > 1 ? ["opacity 0, clicks none"] : []),
+    );
+    await bar.getByRole("button", { name: button }).click();
+    await expect(bar.getByText(done, { exact: true }))
+      .toBeVisible()
+      .catch(async (error: Error) => {
+        throw new Error(`${error.message}\n${await savePromptReport(context, page, bar)}`);
+      });
+    expect(await frame.boundingBox()).toEqual(first);
+    await page.close();
+  }
+});
+
 // Calibration, not the thing under test: a real password change on the login
 // page must prompt, which proves the save detector is alive in this browser.
 // Upstream's detector itself sometimes misses a prompt (see DESIGN.md), so this
