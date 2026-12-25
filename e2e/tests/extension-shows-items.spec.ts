@@ -73,10 +73,11 @@ test("the items show to someone who signs in in a window of its own", async ({ c
   test.setTimeout(120_000);
   const ana = await newAccount(request);
   const popup = await openPopup(context, extensionId);
-  const opened = context.waitForEvent("page");
   await popup.getByRole("button", { name: "Pop out to a new window" }).click();
-  const popout = await opened;
-  await expect(popout).toHaveURL(/uilocation=popout/);
+  // By its address: a fresh install opens a page of its own about now.
+  const itsWindow = () => context.pages().find((page) => page.url().includes("uilocation=popout"));
+  await expect.poll(itsWindow).toBeDefined();
+  const popout = itsWindow()!;
 
   // The first time the vault opens after a sign-in, with no page to fill and
   // so no list of logins for one. Opened or unlocked again, it showed them.
