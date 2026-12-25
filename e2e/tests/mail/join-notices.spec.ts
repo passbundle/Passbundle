@@ -146,7 +146,7 @@ test("a client's own owners hear when someone joins with the install command, an
   expect((await join(api, insider, token)).status).toBe(200);
   const joined = await waitForMessage(owner.email, new RegExp(`^${insider.email} joined Notice Co$`));
   expect(joined.text).toContain(`${insider.email} joined Notice Co with your IT provider's install command.`);
-  expect(joined.text).toContain("They get access without anyone confirming them.");
+  expect(joined.text).toContain("They get access once an owner or admin has PassBundle open in a browser. Nobody has to confirm them.");
   expect(joined.text).toContain(`/#/organizations/${orgId}/members`);
   expect(joined.html).toContain("Open the Members page");
 
@@ -216,7 +216,7 @@ test("whoever sent an invitation hears the person joined, worded for whether an 
   await joinByEmail(api, owner, automatic, "Auto Join Co", newcomer, { type: 2 });
   const joined = await waitForMessage(owner.email, new RegExp(`^${newcomer.email} joined Auto Join Co$`));
   expect(joined.text).toContain(`${newcomer.email} accepted your invitation and joined Auto Join Co.`);
-  expect(joined.text).toContain("They get access without anyone confirming them.");
+  expect(joined.text).toContain("They get access once an owner or admin has PassBundle open in a browser. Nobody has to confirm them.");
 
   const approved = await api.organization(owner, "Approve Co");
   const set = await api.call(owner, "PUT", `/api/keykeeper/organizations/${approved}/joining`, {

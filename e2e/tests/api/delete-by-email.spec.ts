@@ -2,8 +2,8 @@
 // the link starts a request that waits 7 days, with the notices and Cancel
 // every wait has, and the account goes when it ends, which the link's answer
 // says; Cancel keeps the account and signs nobody out; the cancel email's
-// page learns what its link is about first; a family's only owner is kept;
-// and asking for the link says nothing about whether an address has an
+// page learns what its link is about first; an organization's only owner is
+// kept, and nothing says otherwise; and asking for the link says nothing about whether an address has an
 // account. From a signed-in app it's at once, but only with the master
 // password typed for it.
 //
@@ -47,14 +47,20 @@ async function emailedLink(who: Person) {
 const take = (link: Awaited<ReturnType<typeof emailedLink>>) =>
   server.api.call(null, "POST", "/api/accounts/delete-recover-token", link);
 
-/** Asks for the link and follows it. Its answer says when the request ends, for the page. */
-async function follow(who: Person) {
+/**
+ * Asks for the link and follows it. Its answer says when the request ends, for
+ * the page, and names the organizations whose only owner they are, which keep
+ * the account; so does the list their devices ask from.
+ */
+async function follow(who: Person, onlyOwnerOf?: string[]) {
   const followed = await take(await emailedLink(who));
   expect(followed.status, JSON.stringify(followed.body)).toBe(200);
   const [request] = (await server.waiting(who)).data;
   expect(request).toMatchObject({ kind: "delete", stage: "waiting", device: null });
   expect(RecoveryServer.hours(request)).toBe(7 * 24);
-  expect(followed.body).toEqual({ endsAt: request.endsAt, object: "keykeeperDeleteRequest" });
+  const kept = onlyOwnerOf ? { onlyOwnerOf } : {};
+  expect(followed.body).toEqual({ endsAt: request.endsAt, object: "keykeeperDeleteRequest", ...kept });
+  expect(request.onlyOwnerOf).toEqual(onlyOwnerOf);
   return request.id as string;
 }
 
@@ -154,18 +160,31 @@ test("the link ends with the Cancel, and the mailbox alone gets no link that sig
   expect((await take(before)).status).toBe(400);
 });
 
-test("an organization's only owner isn't deleted, and is told why", async () => {
+test("an organization's only owner isn't deleted, and every answer and email says so, with what to do", async () => {
   const owner = await server.person("delete-owner");
   await server.api.organization(owner, "Smith Family");
-  const id = await follow(owner);
-  expect((await waitForMessage(owner.email, /Someone asked to delete/)).text).toContain(
-    "You're the only owner of Smith Family",
+  await server.api.organization(owner, "Harbor Print Co");
+  const id = await follow(owner, ["Harbor Print Co", "Smith Family"]);
+  const text = async (subject: RegExp) => (await waitForMessage(owner.email, subject)).text.replace(/\s+/g, " ");
+  const whoCanHelp = "If you can't sign in to do that, ask the people who run PassBundle, at 127.0.0.1.";
+
+  const asked = await text(/Someone asked to delete/);
+  expect(asked).toContain("You're the only owner of Harbor Print Co and Smith Family, so it won't be deleted on ");
+  expect(asked).toContain("unless you first make someone else an owner of each or delete them.");
+  expect(asked).toContain(whoCanHelp);
+  expect(asked).not.toContain("It will be deleted");
+
+  await server.age(id, 6 * 24 + 1);
+  const reminder = await text(/won't be deleted tomorrow/);
+  expect(reminder).toContain("You're the only owner of Harbor Print Co and Smith Family, so it won't be deleted on ");
+  expect(reminder).not.toContain("It will be deleted");
+
+  await server.age(id, 2 * 24);
+  const told = await text(/wasn't deleted/);
+  expect(told).toContain(
+    "Your account wasn't deleted, because you're the only owner of Harbor Print Co and Smith Family. To delete it, first make someone else an owner of each or delete them, then ask again.",
   );
-  await server.age(id, 8 * 24);
-  const told = await waitForMessage(owner.email, /wasn't deleted/);
-  expect(told.text).toContain(
-    "Your account wasn't deleted, because you're the only owner of Smith Family. Make someone else an owner, or delete the family, then ask again.",
-  );
+  expect(told).toContain(whoCanHelp);
   expect(await exists(owner)).toBe(true);
 });
 
