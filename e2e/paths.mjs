@@ -229,6 +229,10 @@ export const familyWeekNewDeviceServerPort = process.env.KK_FAMILY_WEEK_NEW_DEVI
 // A server whose database the tests take a table from for a moment
 // (tests/outage.spec.ts).
 export const outageServerPort = process.env.KK_OUTAGE_SERVER_PORT ?? "8290";
+// A server with the new-device check on, as in production, and email, for the
+// two-step recovery code where a company requires two-step login
+// (tests/two-step-way-back.spec.ts).
+export const twoStepWayBackServerPort = process.env.KK_TWO_STEP_WAY_BACK_SERVER_PORT ?? "8296";
 // Tier 2 in Google Chrome (chrome/, playwright.chrome.config.ts): the site
 // with passkeys whose checks we didn't write (chrome/relying-party.mjs),
 // which Chrome reaches as www.harbor-books.test over HTTPS.
