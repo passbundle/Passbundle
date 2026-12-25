@@ -275,6 +275,55 @@ test("forgetting the master password: the words, the code by email, the wait, an
   await expect(device.getByText("This was canceled from one of your devices or your email.")).toBeVisible();
 });
 
+test("without a recovery code, the page says who can help and what nobody can do, the same for any address, and goes back to sign in", async ({
+  page,
+  browser,
+}) => {
+  // One has an account, and a code; the other has neither.
+  const someone = await server.person("forgot-lone");
+  const said: string[] = [];
+  for (const email of [someone.email, `nobody-${randomUUID().slice(0, 8)}@recovery.example.test`]) {
+    const device = await anotherDevice(browser, withEmail, email);
+    await device.getByRole("button", { name: "Forgot your master password?" }).click();
+    await expect(device.getByRole("button", { name: "Use my recovery code" })).toBeVisible();
+    const without = device.getByTestId("keykeeper-forgot-no-code");
+    await expect(without.getByRole("heading", { name: "If you don't have a recovery code" })).toBeVisible();
+    await expect(without).toContainText("Ask an owner or admin of your company.");
+    await expect(without).toContainText(
+      "nobody can open your vault. The people who run PassBundle don't have your master password and can't reset it.",
+    );
+    await expect(without).toContainText("The person who runs this server can help you start again with an empty vault.");
+    said.push(await without.innerText());
+
+    await device.getByRole("link", { name: "Back to sign in" }).click();
+    await expect(device).toHaveURL(/#\/login/);
+    await expect(device.getByLabel(/Email address/)).toBeVisible();
+    await device.context().close();
+  }
+  expect(said[1], "an address with no account").toBe(said[0]);
+});
+
+test("the emailed delete link tells an organization's only owner that the account stays, and what to do", async ({
+  page,
+}) => {
+  const owner = await server.person("delete-lone");
+  await server.api.organization(owner, "Harbor Print Co");
+  expect((await server.api.call(null, "POST", "/api/accounts/delete-recover", { email: owner.email })).status).toBe(200);
+  const mail = await waitForMessage(owner.email, /Delete Your Account/i);
+  const link = /https?:\/\/\S*verify-recover-delete\?\S+/.exec(mail.text)![0];
+
+  await page.goto(`${withEmail}/${link.slice(link.indexOf("#"))}`);
+  await page.getByRole("button", { name: "Delete account" }).click();
+  const stays = page.getByTestId("keykeeper-delete-stays");
+  await expect(stays).toContainText(
+    "You're the only owner of Harbor Print Co, so your account won't be deleted unless you first make someone else an owner or delete Harbor Print Co.",
+  );
+  await expect(stays).toContainText("If you can't sign in to do that, ask the person who runs this server.");
+  await expect(page.getByText(/Your account will be deleted on/)).toHaveCount(0);
+  await page.getByRole("link", { name: "Back to sign in" }).click();
+  await expect(page).toHaveURL(/#\/login/);
+});
+
 test("getting back in with the recovery code: after the wait, the words again, a new master password and a new recovery code, then signed in", async ({
   page,
   browser,

@@ -251,6 +251,59 @@ test("a business's only owner is told until a second owner is let in, and each p
   expect(JSON.stringify(await wayBack(stranger))).not.toContain("Harbor Dental");
 });
 
+test("only the invitation someone signed up with is said to wait for them, until they accept it or it's withdrawn", async () => {
+  test.setTimeout(120_000);
+  const waits = async (who: { token: string } | null) =>
+    people.api.call(who, "GET", "/api/keykeeper/organizations/waiting-to-join");
+  const said = async (who: Account) => {
+    const answer = await waits(who);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    return answer.body.data;
+  };
+  const owner = await people.person(at("iris"));
+  const orgId = await people.business(owner, "Harbor Bindery", false);
+
+  // Jo made his account from its invitation and never accepted it.
+  const link = await people.invites(owner, orgId, at("jo"), "user");
+  const jo = await people.signUp(at("jo"), link);
+  const bindery = [
+    { organizationId: orgId, name: "Harbor Bindery", automatic: false, ownersOnly: false, invited: true },
+  ];
+  expect(await said(jo)).toEqual(bindery);
+  expect(await said(owner)).toEqual([]);
+  expectRefused(await waits(null), "signed out");
+
+  // Anyone can invite him, under any name. Nor is someone told of an
+  // invitation that came after their account.
+  const stranger = await people.person(at("lure"));
+  const lure = await people.business(stranger, "Your vault is locked, call 555-0100", false);
+  await people.invites(stranger, lure, jo.email, "user");
+  expect(await said(jo)).toEqual(bindery);
+  const kit = await people.person(at("kit"));
+  await people.invites(owner, orgId, kit.email, "user");
+  expect(await said(kit)).toEqual([]);
+
+  // Sent again, the email says to sign in, as the first one couldn't.
+  const joins = async () => (await messagesTo(jo.email)).filter((mail) => mail.subject === "Join Harbor Bindery");
+  const again = await people.api.call(owner, "POST", `/api/organizations/${orgId}/users/${link.memberId}/reinvite`);
+  expect(again.status, JSON.stringify(again.body)).toBe(200);
+  await expect.poll(async () => (await joins()).length).toBe(2);
+  const SIGN_IN = "You already have an account here, so sign in to join.";
+  expect((await joins()).map((mail) => mail.text.includes(SIGN_IN))).toEqual([false, true]);
+  expect(await said(jo)).toEqual(bindery);
+
+  // Accepted, he waits to be let in instead.
+  await people.accepts(owner, orgId, jo, link);
+  expect(await said(jo)).toEqual([{ ...bindery[0], invited: false }]);
+
+  // Withdrawn, nothing waits.
+  const forLee = await people.invites(owner, orgId, at("lee"), "user");
+  const lee = await people.signUp(at("lee"), forLee);
+  expect(await said(lee)).toEqual(bindery);
+  expect((await people.api.call(owner, "DELETE", `/api/organizations/${orgId}/users/${forLee.memberId}`)).status).toBe(200);
+  expect(await said(lee)).toEqual([]);
+});
+
 test("someone who chose Strict chose no way back, so nothing reminds them", async () => {
   const strict = await people.person(at("strict-self"), { keykeeperStrict: true });
   expect(await wayBack(strict)).toMatchObject({ known: true, ways: [], strict: true, none: false, remind: false });
