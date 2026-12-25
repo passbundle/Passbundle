@@ -5,7 +5,7 @@
 // the run: no real provider is involved.
 //
 // - Plans turned on for a server that already has data, as they will be for
-//   the first customers: an organization with no plan gets its 30-day trial
+//   the first customers: an organization with no plan gets its 60-day trial
 //   from then, and nobody is refused; one the operator recorded by hand as
 //   paid through a date gets no trial, and once its card is on file the month
 //   job never bills a day it paid for; a person who had Premium's features is
@@ -48,7 +48,8 @@ const SECRET = made("whsec_");
 const standinBase = `http://127.0.0.1:${businessStandinPort}`;
 const pagesBase = `https://127.0.0.1:${businessStandinPagesPort}`;
 const ATTACHING_IS_PREMIUM = "Attaching files is part of Premium.";
-/** PLAN_GRACE_DAYS and PLAN_OWNERS_ONLY_DAYS as the server ships them. */
+/** PLAN_TRIAL_DAYS, PLAN_GRACE_DAYS, and PLAN_OWNERS_ONLY_DAYS as the server ships them. */
+const TRIAL_DAYS = 60;
 const GRACE_DAYS = 7;
 const OWNERS_ONLY_DAYS = 30;
 
@@ -394,13 +395,13 @@ test.describe("a Business billed by the day", () => {
       const turnedOn = Date.now();
       server = await start(playwright, dataDir, true);
 
-      // The organization with no plan: its 30-day trial from now, and nobody
+      // The organization with no plan: its 60-day trial from now, and nobody
       // is refused.
       const freshPlan = await planOf(api, fresh.owner, fresh.orgId);
       expect(freshPlan).toMatchObject({ plan: "business", state: "trial", freeWhy: "trial", canPay: true });
       const trialEnds = moment(freshPlan.freeUntil)!;
-      expect(trialEnds).toBeGreaterThanOrEqual(turnedOn + 30 * DAY - MINUTE);
-      expect(trialEnds).toBeLessThanOrEqual(Date.now() + 30 * DAY + MINUTE);
+      expect(trialEnds).toBeGreaterThanOrEqual(turnedOn + TRIAL_DAYS * DAY - MINUTE);
+      expect(trialEnds).toBeLessThanOrEqual(Date.now() + TRIAL_DAYS * DAY + MINUTE);
       await api.addMember(fresh.owner, fresh.orgId, await api.account("on-fresh-fourth"), "user");
 
       // The one paid by hand: no trial, its plan as the operator recorded it.
@@ -453,7 +454,7 @@ test.describe("a Business billed by the day", () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "keykeeper-e2e-business-year-"));
     const server = await start(playwright, dataDir, true);
     try {
-      // The trial: three people, 30 days, nothing to pay yet.
+      // The trial: three people, 60 days, nothing to pay yet.
       const { owner, orgId, first, second } = await threePeople(api, "year", "Three Person Co");
       const trial = await planOf(api, owner, orgId);
       expect(trial).toMatchObject({ plan: "business", state: "trial", freeWhy: "trial", canPay: true });

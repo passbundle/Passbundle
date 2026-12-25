@@ -4,7 +4,6 @@
   "legalName": "DFCE Holdings LLC",
   "offers": {
     "firstYearEnds": "December 31, 2027",
-    "mspTrialDays": "60",
     "referralShare": "20%"
   },
   "prices": {
@@ -19,7 +18,7 @@
     "msp3": "$1.00",
     "mspTier2From": "500",
     "mspTier3From": "2,500",
-    "trialDays": "30",
+    "trialDays": "60",
     "orgStorageGbPerPerson": "1",
     "orgStorageMinGb": "5"
   },

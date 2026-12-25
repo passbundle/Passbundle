@@ -921,7 +921,7 @@ test.describe("where plans are enforced, Stripe is the payment provider, and bil
     const api = new Api(request);
     const owner = await api.account("invoices-business");
     const orgId = await api.organization(owner, "Invoices Business Org");
-    // Its trial is unchanged: 30 days, no card asked.
+    // Its trial is unchanged: no card asked.
     expect(await planOf(api, owner, `?organization=${orgId}`)).toMatchObject({ plan: "business", state: "trial", canPay: true });
     // The daily reading of an organization with no MSP: its people who joined.
     const db = await database(server!);

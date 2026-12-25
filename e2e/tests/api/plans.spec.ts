@@ -3,7 +3,7 @@
 // gets from it, and tells the apps in the sync; and the second, Premium's
 // limits, where plans are enforced: attaching files (by the plan of whoever
 // owns the item), sending files, and the data breach report; and the fourth,
-// trials and endings: the 30 days a new organization, a new MSP's pool, and a
+// trials and endings: the 60 days a new organization, a new MSP's pool, and a
 // client that leaves its MSP get, and an ended organization, which adds
 // nothing new and keeps everything else working. The reminder emails are the
 // mail tests' (tests/mail/plans.spec.ts).
@@ -1082,7 +1082,7 @@ test.describe("where plans are enforced", () => {
       setBy: "server",
     });
     const freeUntil = moment(written.plan.freeUntil)!;
-    // PLAN_TRIAL_DAYS as the server ships it: 30 days from the moment it's made.
+    // PLAN_TRIAL_DAYS as the server ships it: 60 days from the moment it's made.
     expect(freeUntil).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000 + TRIAL);
     expect(freeUntil).toBeLessThanOrEqual(after + TRIAL);
 
