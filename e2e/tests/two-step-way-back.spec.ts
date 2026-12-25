@@ -1,14 +1,15 @@
 // The two-step recovery code where a company requires two-step login (DESIGN.md,
 // "The two-step recovery code where a company requires two-step login"), in the
 // web vault, on a server of its own with the new-device check on, as in
-// production, and email. A Business is made as the web vault makes one, so it
-// requires two-step login of its admins from the start. Its only owner uses
+// production, and email. The account and its Business are made with real keys
+// over the API, as the web vault makes them (the Business preset, so it
+// requires two-step login of its admins from the start), since a browser the
+// account has used would be one more device the check has to let in. Its only owner uses
 // her recovery code on the "Recover two-step login" page from a browser she
 // has never used, is taken to set up a new authenticator app, and signs in
 // with it; and given up halfway, the code works again, from a new browser and
 // from the same one.
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -27,8 +28,8 @@ import {
 import { twoStepWayBackServerPort } from "../paths.mjs";
 
 import { totp } from "./api/support";
-import { masterPasswordHash } from "./support/two-step";
-import { signUp, type WebUser } from "./support/web";
+import { type WebUser } from "./support/web";
+import { encrypt, newOrganizationKeys, realAccount } from "./support/vault-crypto";
 
 const e2eDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const server = `https://127.0.0.1:${twoStepWayBackServerPort}`;
@@ -66,11 +67,6 @@ test.afterAll(async () => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-const person = (name: string): WebUser => ({
-  email: `${name}-${randomUUID().slice(0, 8)}@example.test`,
-  name,
-  password: "correct horse battery staple 42",
-});
 
 /** A browser of its own, as a computer the account has never used. */
 async function newBrowser(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
@@ -79,31 +75,18 @@ async function newBrowser(browser: Browser): Promise<{ context: BrowserContext; 
 }
 
 /**
- * Turns on an authenticator app for someone, over the API, as the web vault's
- * two-step login settings do: its key, and the two-step recovery code the
- * first method makes.
+ * A Business's only owner, made with real keys over the API: her account,
+ * signed in there once (its first sign-in); an authenticator app, as the web
+ * vault's two-step login settings turn one on, with the two-step recovery code
+ * its first method makes; and the Business, as the web vault's New
+ * organization makes one. Returns how she signs in, and the code.
  */
-async function authenticatorWithCode(user: WebUser): Promise<{ key: string; code: string }> {
-  const hash = await masterPasswordHash(api, user);
-  const signIn = await api.post("/identity/connect/token", {
-    form: {
-      grant_type: "password",
-      username: user.email,
-      password: hash,
-      scope: "api offline_access",
-      client_id: "web",
-      deviceType: "10",
-      deviceIdentifier: randomUUID(),
-      deviceName: "e2e-authenticator",
-    },
-  });
-  const signedIn = await signIn.json();
-  expect(signedIn.access_token, JSON.stringify(signedIn)).toBeTruthy();
-  const headers = { Authorization: `Bearer ${signedIn.access_token}` };
-  const started = await (await api.post("/api/two-factor/get-authenticator", {
-    headers,
-    data: { masterPasswordHash: hash },
-  })).json();
+async function businessOwner(name: string, business: string): Promise<{ who: WebUser; code: string }> {
+  const owner = await realAccount(api, name);
+  const headers = { Authorization: `Bearer ${owner.token}` };
+  const started = await (
+    await api.post("/api/two-factor/get-authenticator", { headers, data: { masterPasswordHash: owner.passwordHash } })
+  ).json();
   const key = started.authenticator.key as string;
   const on = await api.post("/api/two-factor/authenticator", {
     headers,
@@ -112,16 +95,23 @@ async function authenticatorWithCode(user: WebUser): Promise<{ key: string; code
   const turnedOn = await on.json();
   expect(on.status(), JSON.stringify(turnedOn)).toBe(200);
   expect(turnedOn.keykeeperRecoveryCode, JSON.stringify(turnedOn)).toBeTruthy();
-  return { key, code: turnedOn.keykeeperRecoveryCode };
-}
 
-/** Makes a Business organization in the web vault, as its only owner. */
-async function makeBusiness(page: Page, name: string) {
-  await page.goto("/#/create-organization");
-  await page.getByRole("textbox", { name: /Organization name/ }).fill(name);
-  await page.getByRole("radio", { name: /A business/ }).check();
-  await page.getByRole("button", { name: "Create organization" }).click();
-  await page.waitForURL(/#\/organizations\/[0-9a-f-]{36}\/members/);
+  const made = newOrganizationKeys(owner);
+  const created = await api.post("/api/keykeeper/organizations", {
+    headers,
+    data: {
+      name: business,
+      preset: "business",
+      billingEmail: owner.email,
+      collectionName: encrypt(made.key, "Everyone"),
+      adminsCollectionName: encrypt(made.key, "Admins"),
+      ...made.body,
+    },
+  });
+  expect(created.status(), await created.text()).toBe(200);
+  const rule = await api.get(`/api/keykeeper/organizations/${made.id}/admin-two-step`, { headers });
+  expect((await rule.json()).required, "the Business preset requires it of admins").toBe(true);
+  return { who: { email: owner.email, name, password: owner.password }, code: turnedOn.keykeeperRecoveryCode };
 }
 
 /** The "Recover two-step login" page, filled in and sent. */
@@ -149,12 +139,7 @@ async function startSettingUp(page: Page, user: WebUser): Promise<string> {
 test("the only owner uses her two-step recovery code to the end from a browser she has never used, then signs in with her new authenticator app", async ({
   browser,
 }) => {
-  const ana = person("way-back-ana");
-  const own = await newBrowser(browser);
-  await signUp(own.page, ana);
-  const { code } = await authenticatorWithCode(ana);
-  await makeBusiness(own.page, "Acme Dental");
-  await own.context.close();
+  const { who: ana, code } = await businessOwner("way-back-ana", "Acme Dental");
 
   const other = await newBrowser(browser);
   await useRecoveryCode(other.page, ana, code);
@@ -188,12 +173,7 @@ test("the only owner uses her two-step recovery code to the end from a browser s
 test("given up halfway, the code works again, from a new browser and from the same one, and nothing changed meanwhile", async ({
   browser,
 }) => {
-  const ben = person("way-back-ben");
-  const own = await newBrowser(browser);
-  await signUp(own.page, ben);
-  const { code } = await authenticatorWithCode(ben);
-  await makeBusiness(own.page, "Contoso");
-  await own.context.close();
+  const { who: ben, code } = await businessOwner("way-back-ben", "Contoso");
 
   const first = await newBrowser(browser);
   await useRecoveryCode(first.page, ben, code);
