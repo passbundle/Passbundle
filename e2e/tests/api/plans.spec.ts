@@ -3,7 +3,7 @@
 // gets from it, and tells the apps in the sync; and the second, Premium's
 // limits, where plans are enforced: attaching files (by the plan of whoever
 // owns the item), sending files, and the data breach report; and the fourth,
-// trials and endings: the 30 days a new organization, a new MSP's pool, and a
+// trials and endings: the 60 days a new organization, a new MSP's pool, and a
 // client that leaves its MSP get, and an ended organization, which adds
 // nothing new and keeps everything else working. The reminder emails are the
 // mail tests' (tests/mail/plans.spec.ts).
@@ -1082,7 +1082,7 @@ test.describe("where plans are enforced", () => {
       setBy: "server",
     });
     const freeUntil = moment(written.plan.freeUntil)!;
-    // PLAN_TRIAL_DAYS as the server ships it: 30 days from the moment it's made.
+    // PLAN_TRIAL_DAYS as the server ships it: 60 days from the moment it's made.
     expect(freeUntil).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000 + TRIAL);
     expect(freeUntil).toBeLessThanOrEqual(after + TRIAL);
 
@@ -1157,7 +1157,7 @@ test.describe("where plans are enforced", () => {
     });
 
     // The pool ends; the client leaves its MSP, and from that moment has
-    // 30 days of its own to make its own arrangement.
+    // the trial's days to make its own arrangement, since it never had one.
     await operator.set("msps", mspId, paidUntil("msp", fromNow(-10 * DAY), false));
     expect((await orgOf(api, clientOwner, clientId)).keykeeperPlan.state).toBe("ended");
     const left = Date.now();
@@ -2300,7 +2300,7 @@ test.describe("where plans are enforced", () => {
     expect((await api.call(admin, "DELETE", `/api/keykeeper/msp/${mspId}/staff/${tech.userId}`)).status).toBe(200);
     expect((await api.orgsOf(tech)).includes(clientId)).toBe(false);
 
-    // Handing the client back works too, and it has 30 days of its own then.
+    // Handing the client back works too, and it has days of its own then.
     const handedBack = await api.call(clientOwner, "DELETE", `/api/keykeeper/organizations/${clientId}/msp`);
     expect(handedBack.status, JSON.stringify(handedBack.body)).toBe(200);
     expect((await orgOf(api, clientOwner, clientId)).keykeeperPlan).toMatchObject({ state: "trial", coveredBy: null });

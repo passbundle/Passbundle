@@ -750,6 +750,20 @@ async function approvedSession(request: APIRequestContext, api: Api, who: Accoun
   return { laptop, approved: { token: signedIn.body.access_token as string } };
 }
 
+test("a session another device approved isn't told whether its person has a way back in, and can't quiet the reminder", async ({
+  request,
+}) => {
+  const api = new Api(request);
+  const { laptop, approved } = await approvedSession(request, api, await api.account("ana"));
+  const wayBack = async (who: { token: string }) => (await api.call(who, "GET", "/api/keykeeper/way-back")).body;
+  expect(await wayBack(approved)).toEqual({ known: false, none: false, remind: false, object: "keykeeperWayBack" });
+  const refused = await api.call(approved, "POST", "/api/keykeeper/way-back/dismiss");
+  expect(refused.status).toBe(400);
+  expect(JSON.stringify(refused.body)).toContain("Sign in with your master password or single sign-on");
+  // Signed in with the master password, they're still reminded.
+  expect(await wayBack(laptop)).toMatchObject({ known: true, ways: [], none: true, remind: true });
+});
+
 const invite = (email: string) => ({ email, type: 1, waitTimeDays: 1 });
 
 test("someone signed in with single sign-on uses emergency access; an approval's session of theirs can't", async ({

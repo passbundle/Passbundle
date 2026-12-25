@@ -28,11 +28,11 @@ test("the operator's invitation to Dan, the family's first person, names PassBun
   await http.dispose();
 
   const mail = await waitForMessage(dan, /./);
-  expect(mail.subject).toBe("Join PassBundle");
+  expect(mail.subject).toBe("Your invitation to PassBundle");
   expect(mail.subject).not.toContain("Vaultwarden");
   expect(mail.text).not.toContain("Vaultwarden");
   // The page the link opens says the same.
-  const link = /https?:\/\/\S*accept-organization\S*/.exec(mail.text)![0];
+  const link = /https?:\/\/\S*accept-invitation\S*/.exec(mail.text)![0];
   await page.goto(link);
   await expect(page.getByRole("textbox", { name: /^Master password/ }).first()).toBeVisible();
   await expect(page.getByText("Vaultwarden")).toHaveCount(0);
