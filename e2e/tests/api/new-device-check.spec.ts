@@ -501,10 +501,21 @@ test("an admin two-step login is required of gets no code by email", async () =>
 
   // Turning it on signed them out everywhere ("Two-step login for admins":
   // they set up a method at their next sign-in, on a device they've used
-  // before), so none of their devices is signed in to approve, and a new
-  // device can't get in at all: no number to approve, and no code by email.
-  // A device approves only while it's signed in, so no setting back of when
-  // their sessions ended makes one approve.
+  // before), so none of their devices is signed in to approve. For 7 days
+  // they "have to set up two-step login", and a new device takes a code by
+  // email, as for someone no rule covers.
+  const marked = await signIn(who, device(BERLIN));
+  expect(marked.status).toBe(400);
+  expect(marked.body.KeykeeperNewDeviceCheck?.email, JSON.stringify(marked.body)).toBe("now");
+
+  // After those 7 days a new device can't get in at all: no number to
+  // approve, and no code by email. A device approves only while it's signed
+  // in, so no setting back of when their sessions ended makes one approve.
+  await sql(
+    `UPDATE two_step_setup_marks SET set_at = strftime('%Y-%m-%d %H:%M:%f', set_at, '-8 days')
+     WHERE user_uuid = ${accountUuid}`,
+    who.email.toLowerCase(),
+  );
   const refused = await signIn(who, device(BERLIN));
   expect(refused.status).toBe(400);
   expect(refused.body.KeykeeperNewDeviceCheck).toBeUndefined();

@@ -125,13 +125,14 @@ async function authenticatorWithCode(api: Api, who: Account): Promise<string> {
 const NEW_DEVICE_CODE = /Your code to sign in on a new device/;
 
 /**
- * A sign-in from `device` that the new-device check holds and offers a code by
- * email for at once; the emailed code then passes it, and the sign-in gets a
- * session to set up two-step login, never a login.
+ * A sign-in from `device`, as the web vault signs in (it asks for a new master
+ * password when one was given), that the new-device check holds and offers a
+ * code by email for at once; the emailed code then passes it, and the sign-in
+ * gets a session to set up two-step login, never a login.
  */
 async function inByEmailToSetUp(api: Api, who: Account, device: string, password = who.password) {
   const signIn = (extra: Record<string, string> = {}) =>
-    api.signIn(who.email, password, { deviceIdentifier: device, ...extra });
+    api.signIn(who.email, password, { deviceIdentifier: device, keykeeperChoosesPassword: "1", ...extra });
   const held = await signIn();
   expect(held.status, JSON.stringify(held.body)).toBe(400);
   const check = held.body.KeykeeperNewDeviceCheck;
@@ -309,6 +310,12 @@ test("a second owner's Recover account, two-step login alone and then with a new
     resetTwoFactor: true,
   });
   expect(both.status, JSON.stringify(both.body)).toBe(200);
+  // An app that doesn't ask for a new master password is sent to the web
+  // vault first, before any check or second step.
+  const older = await api.signIn(gail.email, newHash, { deviceIdentifier: randomUUID() });
+  expect(older.status, JSON.stringify(older.body)).toBe(400);
+  expect(older.body.KeykeeperChoosePassword, JSON.stringify(older.body)).toBe(true);
+  expect(older.body.KeykeeperNewDeviceCheck).toBeUndefined();
   await inByEmailToSetUp(api, gail, randomUUID(), newHash);
 });
 

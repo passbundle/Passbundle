@@ -345,6 +345,25 @@ async function signIn(page: Page, email: string, password: string) {
 }
 
 /**
+ * Signs in again where the web vault already is on its sign-in page: after
+ * setting up two-step login it goes there with the email filled in, on the
+ * master password's step.
+ */
+async function signInAgain(page: Page, email: string, password: string) {
+  const emailBox = page.getByLabel(/Email address/);
+  const passwordBox = page.getByRole("textbox", { name: /Master password/ });
+  await expect
+    .poll(async () => (await emailBox.isVisible()) || (await passwordBox.isVisible()), { timeout: 30_000 })
+    .toBe(true);
+  if (await emailBox.isVisible()) {
+    await emailBox.fill(email);
+    await page.getByRole("button", { name: "Continue" }).click();
+  }
+  await passwordBox.fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+/**
  * The contact takes over in their web vault: a new master password, saved
  * once the leaked-password check (a stand-in for the service here) says it's
  * in no list.
@@ -445,7 +464,7 @@ test("a legacy contact takes over a Business's only owner's account, sets up two
   await tab.waitForURL(/#\/login/);
 
   // Signed in with the new authenticator app: the company's vault.
-  await signIn(tab, dana.email, newPassword);
+  await signInAgain(tab, dana.email, newPassword);
   await tab.waitForURL(/#\/2fa/);
   await tab.getByRole("textbox", { name: /Verification code/ }).fill(totp(key, Date.now() + 30_000));
   await tab.getByRole("button", { name: "Continue" }).click();
@@ -560,7 +579,7 @@ test("an admin whose owner gave her a new master password and reset her two-step
   await page.waitForURL(/#\/login/);
 
   // Then her own master password.
-  await signIn(page, mia.email, GIVEN);
+  await signInAgain(page, mia.email, GIVEN);
   await page.waitForURL(/#\/2fa/);
   const second = await codeAfter(page, key, setUp.step);
   await page.getByRole("textbox", { name: /Verification code/ }).fill(second.code);
@@ -569,7 +588,7 @@ test("an admin whose owner gave her a new master password and reset her two-step
   await chooseOwnPassword(page, GIVEN, OWN);
 
   // Then her vault.
-  await signIn(page, mia.email, OWN);
+  await signInAgain(page, mia.email, OWN);
   await page.waitForURL(/#\/2fa/);
   const third = await codeAfter(page, key, second.step);
   await page.getByRole("textbox", { name: /Verification code/ }).fill(third.code);
