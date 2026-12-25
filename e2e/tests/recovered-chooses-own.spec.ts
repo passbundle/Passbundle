@@ -6,7 +6,7 @@
 // back button, or the extension; and with their own, their items are there.
 // Runs on the server that sends email, which only offers account recovery
 // with email. The server's part is in tests/mail/recovered-chooses-own.spec.ts.
-import { type APIRequestContext, request as requests } from "@playwright/test";
+import { type APIRequestContext, type Page, request as requests } from "@playwright/test";
 
 import { mailServerPort } from "../paths.mjs";
 
@@ -74,6 +74,31 @@ async function company(request: APIRequestContext, name: string) {
   const confirmed = await api.call(owner, "POST", `${place}/confirm`, { key: wrapOrganizationKey(mia, org.id, org.key) });
   expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
   return { api, owner, org, orgName, mia, place };
+}
+
+/**
+ * Holds what a browser asks the server as the person signed in, so it can't
+ * learn that its session ended, until the function this returns is called.
+ */
+async function holdRequests(page: Page) {
+  let letGo = () => {};
+  const held = new Promise<void>((resolve) => (letGo = resolve));
+  await page.context().route(`${mailServer}/api/**`, async (route) => {
+    if (route.request().headers().authorization != null) {
+      await held;
+    }
+    // One from before a reload has no page left to answer.
+    await route.continue().catch(() => {});
+  });
+  return letGo;
+}
+
+/** Does something that signs the web vault out, which loads the page again. */
+async function signsOut(page: Page, doing: () => Promise<void>) {
+  const loadedAgain = page.waitForEvent("load", { timeout: 60_000 });
+  await doing();
+  await loadedAgain;
+  await expect(page).toHaveURL(/#\/login/, { timeout: 30_000 });
 }
 
 test("a member whose company recovered their account can't reach their vault, in the web vault or the extension, until they've chosen their own master password", async ({
@@ -154,12 +179,17 @@ test("a member whose company recovered their account can't reach their vault, in
   await page.reload();
   await unlockIfAsked(page);
 
-  // Another browser is another sign-in, and asks too.
-  const secondContext = await browser.newContext({ baseURL: mailServer, ignoreHTTPSErrors: true });
-  await notInAnyLeak(secondContext);
-  const second = await secondContext.newPage();
-  await signInWithPassword(second, given);
-  await expectChoosesOwn(second);
+  // Another browser is another sign-in, and asks too. So does a third.
+  const anotherBrowser = async () => {
+    const itsContext = await browser.newContext({ baseURL: mailServer, ignoreHTTPSErrors: true });
+    await notInAnyLeak(itsContext);
+    const itsPage = await itsContext.newPage();
+    await signInWithPassword(itsPage, given);
+    await expectChoosesOwn(itsPage);
+    return itsPage;
+  };
+  const second = await anotherBrowser();
+  const third = await anotherBrowser();
 
   // So does the extension, and opening it again.
   await notInAnyLeak(context);
@@ -184,26 +214,49 @@ test("a member whose company recovered their account can't reach their vault, in
   expect(synced.length).toBeGreaterThan(0);
   expect(synced.every((items) => items === 0), `items in each sync: ${synced}`).toBe(true);
 
+  // The change ends the other browsers' sessions. A browser learns that from
+  // the first request it makes afterwards, and an unlocked one makes some every
+  // 10 seconds. So the test holds both browsers' requests until each is to learn.
+  const secondLearns = await holdRequests(second);
+  const thirdLearns = await holdRequests(third);
+
   // Her own: she's signed out, signs in with it, and her vault is there.
   await chooseOwnPassword(page, GIVEN, OWN);
   await signInWithPassword(page, { email: mia.email, password: OWN });
   await expect(page.getByText(ITEM).first()).toBeVisible({ timeout: 30_000 });
 
-  // The other browser's session ended with the change. Locked by the reload,
-  // it still unlocks with the one she was given, finds that out, and signs
-  // her out. That one no longer signs in.
+  // The second is reloaded before it learns. Locked by the reload, it still
+  // unlocks with the one she was given, finds out, and signs her out.
   await second.reload();
-  const loadedAgain = second.waitForEvent("load", { timeout: 60_000 });
   await second.getByRole("textbox", { name: /Master password/ }).fill(GIVEN);
-  await second.getByRole("button", { name: "Unlock", exact: true }).click();
-  await loadedAgain;
-  await expect(second).toHaveURL(/#\/login/, { timeout: 30_000 });
-  await expect(second.getByText(ITEM)).toHaveCount(0);
-  await signInWithPassword(second, given);
-  await expect(second.getByText(/incorrect|Invalid/i).first()).toBeVisible({ timeout: 30_000 });
+  await signsOut(second, async () => {
+    await second.getByRole("button", { name: "Unlock", exact: true }).click();
+    secondLearns();
+  });
+
+  // The third learns before its reload, when she tries to choose one there
+  // too: it signs her out, and the reload opens on the sign-in page.
+  await signsOut(third, async () => {
+    await fillOwnPassword(third, GIVEN, "another one Mia thought of 2026");
+    thirdLearns();
+  });
+  await third.reload();
+
+  // Either way she's at the sign-in page, nothing of her vault shows, and the
+  // one she was given no longer signs in.
+  for (const other of [second, third]) {
+    await expect(other.getByLabel(/Email address/)).toBeVisible({ timeout: 30_000 });
+    await expect(other).toHaveURL(/#\/login/);
+    await expect(other.getByText(ITEM)).toHaveCount(0);
+    await signInWithPassword(other, given);
+    await expect(other.getByText(/incorrect|Invalid/i).first()).toBeVisible({ timeout: 30_000 });
+    await expect(other).toHaveURL(/#\/login/);
+    await expect(other.getByText(ITEM)).toHaveCount(0);
+  }
 
   await miaContext.close();
-  await secondContext.close();
+  await second.context().close();
+  await third.context().close();
   await request.dispose();
 });
 
