@@ -18,7 +18,7 @@ import { type APIRequestContext, expect, request as apiRequest, test } from "@pl
 import { mailHttpPort, twoStepWayBackApiServerPort } from "../../paths.mjs";
 import { joinByEmail, waitForMessage } from "../mail/mailbox";
 
-import { type Account, Api, type Result, totp, withMasterPassword } from "./support";
+import { type Account, Api, encString, nextTotp, type Result, totp, withMasterPassword } from "./support";
 
 const e2eDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -120,6 +120,53 @@ async function authenticatorWithCode(api: Api, who: Account): Promise<string> {
   expect(on.status, JSON.stringify(on.body)).toBe(200);
   expect(on.body.keykeeperRecoveryCode, JSON.stringify(on.body)).toBeTruthy();
   return on.body.keykeeperRecoveryCode as string;
+}
+
+const NEW_DEVICE_CODE = /Your code to sign in on a new device/;
+
+/**
+ * A sign-in from `device` that the new-device check holds and offers a code by
+ * email for at once; the emailed code then passes it, and the sign-in gets a
+ * session to set up two-step login, never a login.
+ */
+async function inByEmailToSetUp(api: Api, who: Account, device: string, password = who.password) {
+  const signIn = (extra: Record<string, string> = {}) =>
+    api.signIn(who.email, password, { deviceIdentifier: device, ...extra });
+  const held = await signIn();
+  expect(held.status, JSON.stringify(held.body)).toBe(400);
+  const check = held.body.KeykeeperNewDeviceCheck;
+  expect(check, JSON.stringify(held.body)).toBeTruthy();
+  expect(check.email).toBe("now");
+  const before = await messages(who.email, NEW_DEVICE_CODE);
+  const sent = await http.post("/api/keykeeper/new-device-check/email", { data: { id: check.id, token: check.token } });
+  expect(sent.status(), await sent.text()).toBe(200);
+  await expect.poll(() => messages(who.email, NEW_DEVICE_CODE), { timeout: 15_000 }).toBeGreaterThan(before);
+  const mail = await waitForMessage(who.email, NEW_DEVICE_CODE);
+  const code = /\b(\d{8})\b/.exec(mail.text)?.[1];
+  expect(code, mail.text).toBeTruthy();
+  const passed = await signIn({ newDeviceOtp: code! });
+  expectSetup(passed);
+  expect(passed.body).not.toHaveProperty("access_token");
+}
+
+/** A Business-like organization requiring two-step login, with account recovery on. */
+async function company(api: Api, everyone = false): Promise<{ owner: Account; orgId: string; orgName: string }> {
+  const owner = await api.account("way-back-company-owner");
+  await api.giveAuthenticator(owner);
+  const orgName = `Harbor Print ${randomUUID().slice(0, 6)}`;
+  const orgId = await api.organization(owner, orgName);
+  const on = await api.call(
+    owner,
+    "PUT",
+    `/api/keykeeper/organizations/${orgId}/admin-two-step`,
+    withMasterPassword(owner, { required: true, everyone }),
+  );
+  expect(on.status, JSON.stringify(on.body)).toBe(200);
+  const policy = await api.call(owner, "PUT", `/api/organizations/${orgId}/policies/8`, {
+    policy: { enabled: true, data: { autoEnrollEnabled: true } },
+  });
+  expect(policy.status, JSON.stringify(policy.body)).toBe(200);
+  return { owner, orgId, orgName };
 }
 
 const STARTED = /Your two-step recovery code was used/;
@@ -230,4 +277,90 @@ test("with the mark and a device that can approve, the new device waits as anyon
   expect(held.status, JSON.stringify(held.body)).toBe(400);
   expect(held.body.KeykeeperNewDeviceCheck, JSON.stringify(held.body)).toBeTruthy();
   expect(held.body.KeykeeperNewDeviceCheck.email).toBe("later");
+});
+
+test("a second owner's Recover account, two-step login alone and then with a new master password: she gets in by email, only to set it up, on her usual browser and on a new device", async () => {
+  const api = new Api(http);
+  const { owner, orgId, orgName } = await company(api);
+  const gail = await api.account("way-back-gail");
+  await api.giveAuthenticator(gail);
+  const memberId = await joinByEmail(api, owner, orgId, orgName, gail, { type: 0 });
+  // Her usual browser, signed in with her authenticator app: no device token.
+  const usual = randomUUID();
+  const signedIn = await api.signIn(gail.email, gail.password, {
+    deviceIdentifier: usual,
+    twoFactorProvider: "0",
+    twoFactorToken: await nextTotp(gail.email),
+  });
+  expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+
+  const recover = (data: Record<string, unknown>) =>
+    api.call(owner, "PUT", `/api/organizations/${orgId}/users/${memberId}/recover-account`, data);
+  const reset = await recover({ resetMasterPassword: false, resetTwoFactor: true });
+  expect(reset.status, JSON.stringify(reset.body)).toBe(200);
+  await inByEmailToSetUp(api, gail, usual);
+  await inByEmailToSetUp(api, gail, randomUUID());
+
+  const newHash = Buffer.from(`new-hash-${gail.email}`).toString("base64");
+  const both = await recover({
+    newMasterPasswordHash: newHash,
+    key: encString(`user-key-after-recovery-${gail.email}`),
+    resetMasterPassword: true,
+    resetTwoFactor: true,
+  });
+  expect(both.status, JSON.stringify(both.body)).toBe(200);
+  await inByEmailToSetUp(api, gail, randomUUID(), newHash);
+});
+
+test("an ordinary member, where the rule is on for everyone, whose two-step login an admin resets gets in by email, only to set it up", async () => {
+  const api = new Api(http);
+  const { owner, orgId, orgName } = await company(api, true);
+  const hugo = await api.account("way-back-hugo");
+  await api.giveAuthenticator(hugo);
+  const memberId = await joinByEmail(api, owner, orgId, orgName, hugo, { type: 2 });
+  const reset = await api.call(owner, "PUT", `/api/organizations/${orgId}/users/${memberId}/recover-account`, {
+    resetMasterPassword: false,
+    resetTwoFactor: true,
+  });
+  expect(reset.status, JSON.stringify(reset.body)).toBe(200);
+  await inByEmailToSetUp(api, hugo, randomUUID());
+});
+
+test("someone just made an owner, whose first sign-in after that is on another computer, gets in by email, only to set it up", async () => {
+  const api = new Api(http);
+  const { owner, orgId, orgName } = await company(api);
+  const iris = await api.account("way-back-iris");
+  const memberId = await joinByEmail(api, owner, orgId, orgName, iris, { type: 2 });
+  const promoted = await api.call(owner, "PUT", `/api/organizations/${orgId}/users/${memberId}`, {
+    type: 0,
+    collections: [],
+    groups: [],
+    accessAll: false,
+    permissions: {},
+  });
+  expect(promoted.status, JSON.stringify(promoted.body)).toBe(200);
+  await inByEmailToSetUp(api, iris, randomUUID());
+});
+
+test("someone who closes the tab halfway through setting up gets in again by email from another browser and from our app", async () => {
+  const api = new Api(http);
+  const { owner, orgId, orgName } = await company(api);
+  const jon = await api.account("way-back-jon");
+  const memberId = await joinByEmail(api, owner, orgId, orgName, jon, { type: 2 });
+  const promoted = await api.call(owner, "PUT", `/api/organizations/${orgId}/users/${memberId}`, {
+    type: 1,
+    collections: [],
+    groups: [],
+    accessAll: false,
+    permissions: {},
+  });
+  expect(promoted.status, JSON.stringify(promoted.body)).toBe(200);
+  // Set-up started on one browser and given up.
+  await inByEmailToSetUp(api, jon, randomUUID());
+  // Another browser, then the app (an Android phone).
+  await inByEmailToSetUp(api, jon, randomUUID());
+  const phone = randomUUID();
+  const held = await api.signIn(jon.email, jon.password, { deviceIdentifier: phone, deviceType: "0", deviceName: "pixel" });
+  expect(held.status, JSON.stringify(held.body)).toBe(400);
+  expect(held.body.KeykeeperNewDeviceCheck?.email, JSON.stringify(held.body)).toBe("now");
 });
