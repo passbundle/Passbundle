@@ -545,6 +545,8 @@ test("an organization that turns the browser's card and address autofill off has
   await logInPopup(popup, { email: member.email, password: member.password, name: "ba-member" });
   await syncExtension(context);
   expect(await browserSwitches(context)).toEqual({ cards: theBrowsers, addresses: theBrowsers });
+  // One notice shows each time the popup opens, and the nudge comes first (extension-shows-items.spec.ts).
+  await popup.getByTestId("two-step-nudge").getByRole("button", { name: "Not now" }).click();
 
   // The owner turns them off, with the offer, on the organization's Settings page.
   const web = await context.newPage();
@@ -566,17 +568,18 @@ test("an organization that turns the browser's card and address autofill off has
   await syncExtension(context);
   await expect.poll(() => browserSwitches(context), { timeout: 15_000 }).toEqual({ cards: ours, addresses: ours });
 
-  // The popup says so once, and offers to bring them in.
+  // The popup says so once, and the next time it opens, offers to bring them in.
   await popup.reload();
   await expect(popup.getByTestId("browser-autofill-note")).toContainText(
     "Acme Dental turned off Chrome's own card and address autofill in this profile",
   );
+  await popup.getByTestId("browser-autofill-note").getByRole("button", { name: "Got it" }).click();
+  await popup.reload();
   const offer = popup.getByTestId("browser-autofill-offer");
   await expect(offer.getByRole("button", { name: "New card" })).toBeVisible();
-  await popup.getByTestId("browser-autofill-note").getByRole("button", { name: "Got it" }).click();
   await offer.getByRole("button", { name: "Done" }).click();
   await popup.reload();
-  await expect(popup.locator("app-keykeeper-browser-autofill-notice")).toBeAttached({ timeout: 30_000 });
+  await expect(popup.getByTestId("way-back-reminder")).toBeVisible({ timeout: 30_000 });
   await expect(popup.getByTestId("browser-autofill-note")).toHaveCount(0);
   await expect(popup.getByTestId("browser-autofill-offer")).toHaveCount(0);
 

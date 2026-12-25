@@ -210,8 +210,10 @@ test("an MSP resets a client admin's two-step login, which signs them out at onc
   expect(recovered.status, JSON.stringify(recovered.body)).toBe(200);
   expect((await api.call(setup, "GET", "/api/keykeeper/two-step-setup")).status).toBe(401);
 
-  // The new password works, and leads straight to setting up two-step login.
-  const next = await api.signIn(admin.email, newHash);
+  // The new password works, and leads straight to setting up two-step login,
+  // in an app that then has them choose their own (DESIGN.md, "Someone
+  // recovered chooses their own").
+  const next = await api.signIn(admin.email, newHash, { keykeeperChoosesPassword: "1" });
   expectSetup(next);
   const key = await api.turnOnAuthenticator({ token: next.body.KeykeeperTwoStepSetup }, newHash);
   expect(key).toMatch(/^[A-Z2-7]+$/);

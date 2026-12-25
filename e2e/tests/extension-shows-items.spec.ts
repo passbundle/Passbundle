@@ -1,0 +1,168 @@
+// What a new account sees when it opens the extension: its items, in the small
+// popup, and in a window of its own, which single sign-on opens
+// (extension-sso.spec.ts) and so does the pop-out button. The notices over the
+// popup's list don't scroll away with it and take the room it has, so one of
+// them shows each time the popup opens (DESIGN.md, "Nobody signs up without a
+// way back in, or being told", "In the extension, one notice at a time").
+import type { APIRequestContext, Page } from "@playwright/test";
+
+import { expect, logInPopup, openPopup, test } from "./support/extension";
+import { type RealAccount, realAccount, realMember, realOrganization, realPersonalLogin } from "./support/vault-crypto";
+
+/** Someone with no way back in and no two-step login, so every notice is for her. */
+async function newAccount(request: APIRequestContext) {
+  const ana = await realAccount(request, "ext-items");
+  await itemsOfHerOwn(request, ana);
+  return { email: ana.email, name: "ana", password: ana.password };
+}
+
+/** Short enough that the row never cuts it off sideways, with its buttons there too. */
+const USERNAME = "ana@harbor.test";
+
+async function itemsOfHerOwn(request: APIRequestContext, account: RealAccount) {
+  for (const name of ["Payroll portal", "Supplier orders"]) {
+    await realPersonalLogin(request, account, {
+      name,
+      username: USERNAME,
+      password: "correct horse battery staple 42",
+      uri: `https://${name.split(" ")[0].toLowerCase()}.example.test`,
+    });
+  }
+}
+
+/** All of the first item is on screen, its name and the line under it, with nothing scrolled. */
+async function firstItemShows(popup: Page) {
+  const first = popup.locator("#allItems bit-item").first();
+  await expect(first).toBeInViewport({ ratio: 1 });
+  await expect(first.getByText("Payroll portal", { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(first.getByText(USERNAME, { exact: true })).toBeInViewport({ ratio: 1 });
+  const list = popup.getByTestId("popup-layout-scroll-region");
+  expect(await list.evaluate((region) => region.scrollTop)).toBe(0);
+}
+
+/** What can stand over the list, in the order they take their turns. */
+const notices = (popup: Page) => ({
+  nudge: popup.getByTestId("two-step-nudge"),
+  autofillNote: popup.getByTestId("browser-autofill-note"),
+  autofillOffer: popup.getByTestId("browser-autofill-offer"),
+  reminder: popup.getByTestId("way-back-reminder"),
+  welcome: popup.getByRole("complementary", { name: "Welcome!" }),
+});
+type Notice = keyof ReturnType<typeof notices>;
+
+/** This notice and no other, or none at all, with all of the first item on screen. */
+async function onlyNotice(popup: Page, notice: Notice | null) {
+  const all = notices(popup);
+  if (notice != null) {
+    await expect(all[notice]).toBeVisible();
+  }
+  await firstItemShows(popup);
+  for (const [name, other] of Object.entries(all)) {
+    if (name !== notice) {
+      await expect(other, `${name} beside ${notice ?? "nothing"}`).toBeHidden();
+    }
+  }
+}
+
+/**
+ * Each notice by itself, the same one again until it's answered, and nothing in its place then,
+ * also after a look at another page of the popup, until it opens again.
+ */
+async function oneAtEachOpening(popup: Page, turns: [Notice, string][]) {
+  for (const [notice, answer] of turns) {
+    await onlyNotice(popup, notice);
+    await popup.reload();
+    await onlyNotice(popup, notice);
+    await notices(popup)[notice].getByRole("button", { name: answer }).click();
+    await expect(notices(popup)[notice]).toBeHidden();
+    await onlyNotice(popup, null);
+    await popup.getByRole("link", { name: "Settings" }).click();
+    await expect(popup.getByText("Account security", { exact: true })).toBeVisible();
+    // Every notice asks again there, the reminder's answer the last to be waited for.
+    const answers = Promise.all(
+      ["/two-step-nudge", "/way-back"].map((asks) =>
+        popup.waitForResponse((response) => response.url().endsWith(`/api/keykeeper${asks}`)),
+      ),
+    );
+    await popup.getByRole("link", { name: "Items" }).click();
+    await answers;
+    await onlyNotice(popup, null);
+    await popup.reload();
+  }
+  await onlyNotice(popup, null);
+}
+
+/** The narrowest the popup can be set to, and as tall as a browser makes one. */
+const SMALL = { width: 380, height: 600 };
+
+test("a new account's first item shows in the popup with no scrolling, with one notice over it each time it opens", async ({
+  context,
+  extensionId,
+  request,
+}) => {
+  test.setTimeout(180_000);
+  const ana = await newAccount(request);
+  const popup = await openPopup(context, extensionId);
+  await popup.setViewportSize(SMALL);
+  await logInPopup(popup, ana);
+  await oneAtEachOpening(popup, [
+    ["nudge", "Not now"],
+    ["reminder", "No thanks"],
+    ["welcome", "Close"],
+  ]);
+});
+
+for (const who of ["member", "owner"] as const) {
+  for (const mode of ["off", "offAndImport"] as const) {
+    test(`a business's new ${who} sees the first item too, where it turned the browsers' autofill off${mode === "off" ? "" : ", with the offer"}`, async ({
+      context,
+      extensionId,
+      request,
+    }) => {
+      test.setTimeout(180_000);
+      const owner = await realAccount(request, "ext-items-owner");
+      const org = await realOrganization(request, owner, "Harbor Print Co");
+      let mia = owner;
+      if (who === "member") {
+        mia = await realAccount(request, "ext-items-mia");
+        await realMember(request, owner, org, mia, []);
+      }
+      await itemsOfHerOwn(request, mia);
+      const put = await request.put(`/api/keykeeper/organizations/${org.id}/browser-autofill`, {
+        headers: { authorization: `Bearer ${owner.token}` },
+        data: { mode },
+      });
+      expect(put.status(), await put.text()).toBe(200);
+
+      const popup = await openPopup(context, extensionId);
+      await popup.setViewportSize(SMALL);
+      await logInPopup(popup, { email: mia.email, name: mia.email.split("@")[0], password: mia.password });
+      await oneAtEachOpening(popup, [
+        ["nudge", "Not now"],
+        ["autofillNote", "Got it"],
+        ...(mode === "offAndImport" ? ([["autofillOffer", "Done"]] as [Notice, string][]) : []),
+        ["reminder", "No thanks"],
+        ["welcome", "Close"],
+      ]);
+    });
+  }
+}
+
+test("the items show to someone who signs in in a window of its own", async ({ context, extensionId, request }) => {
+  test.setTimeout(120_000);
+  const ana = await newAccount(request);
+  const popup = await openPopup(context, extensionId);
+  await popup.getByRole("button", { name: "Pop out to a new window" }).click();
+  // By its address: a fresh install opens a page of its own about now.
+  const itsWindow = () => context.pages().find((page) => page.url().includes("uilocation=popout"));
+  await expect.poll(itsWindow).toBeDefined();
+  const popout = itsWindow()!;
+
+  // The first time the vault opens after a sign-in, with no page to fill and
+  // so no list of logins for one. Opened or unlocked again, it showed them.
+  await logInPopup(popout, ana);
+  await expect(popout).toHaveURL(/uilocation=popout.*#\/tabs\/vault/);
+  const items = popout.locator("#allItems bit-item");
+  await expect(items).toHaveCount(2);
+  await expect(items.filter({ hasText: "Payroll portal" })).toBeInViewport();
+});
