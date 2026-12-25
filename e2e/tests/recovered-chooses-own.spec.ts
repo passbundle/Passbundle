@@ -189,9 +189,16 @@ test("a member whose company recovered their account can't reach their vault, in
   await signInWithPassword(page, { email: mia.email, password: OWN });
   await expect(page.getByText(ITEM).first()).toBeVisible({ timeout: 30_000 });
 
-  // The other browser's session ended with the change. The one she was given
-  // no longer signs in.
+  // The other browser's session ended with the change. Locked by the reload,
+  // it still unlocks with the one she was given, finds that out, and signs
+  // her out. That one no longer signs in.
   await second.reload();
+  const loadedAgain = second.waitForEvent("load", { timeout: 60_000 });
+  await second.getByRole("textbox", { name: /Master password/ }).fill(GIVEN);
+  await second.getByRole("button", { name: "Unlock", exact: true }).click();
+  await loadedAgain;
+  await expect(second).toHaveURL(/#\/login/, { timeout: 30_000 });
+  await expect(second.getByText(ITEM)).toHaveCount(0);
   await signInWithPassword(second, given);
   await expect(second.getByText(/incorrect|Invalid/i).first()).toBeVisible({ timeout: 30_000 });
 
@@ -226,8 +233,9 @@ test("they can choose it in the extension", async ({ context, extensionId }) => 
     (self as any).bitwardenMain.processReloadService.reloadProcess = async () => {};
   });
   await fillOwnPassword(popup, GIVEN, OWN);
-  // Signed out, with the server and the address kept: her own signs in.
-  await popup.getByRole("button", { name: "Continue" }).click({ timeout: 30_000 });
+  // Signed out, with the server kept: her own signs in.
+  await popup.getByLabel(/Email address/).fill(mia.email, { timeout: 30_000 });
+  await popup.getByRole("button", { name: "Continue" }).click();
   await popup.getByRole("textbox", { name: /Master password/ }).fill(OWN);
   await popup.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(popup.getByText(ITEM).first()).toBeVisible({ timeout: 30_000 });
