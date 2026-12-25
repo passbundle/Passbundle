@@ -118,10 +118,15 @@ test("someone an organization requires two-step login of can't skip it, here or 
   });
   expect(required.status, JSON.stringify(required.body)).toBe(200);
 
-  // She has a two-step recovery code, and another owner could help her.
-  const refusal = `${name} requires two-step login for your role, so it can't be skipped. Use your two-step recovery code, or ask an owner of ${name} for help.`;
-  expect(said(await server.passwordGrant(newDevice(), dana, START))).toBe(refusal);
-  expect(said(await server.codeGrant(newDevice(), dana.email, dana.code.proof, START))).toBe(refusal);
+  // She has a two-step recovery code, and another owner could help her. The
+  // code needs her master password, so only where she proved it is it named.
+  const cant = `${name} requires two-step login for your role, so it can't be skipped.`;
+  expect(said(await server.passwordGrant(newDevice(), dana, START))).toBe(
+    `${cant} Use your two-step recovery code, or ask an owner of ${name} for help.`,
+  );
+  expect(said(await server.codeGrant(newDevice(), dana.email, dana.code.proof, START))).toBe(
+    `${cant} Ask an owner of ${name} for help.`,
+  );
   // The recovery code itself works for her, with the second step.
   const asked = await server.codeGrant(newDevice(), dana.email, dana.code.proof);
   expect(asked.body.KeykeeperRecovery).toEqual({ stage: "second-step", lostSecondStep: false });
