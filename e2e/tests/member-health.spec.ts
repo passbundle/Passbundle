@@ -178,9 +178,11 @@ test("a member's Reports doesn't show Members' own passwords, and its address sh
   await confirmMember(page, memberUser.email);
   await reloadVault(member);
   await member.goto(`/#/organizations/${orgId}/reporting/reports/member-health-report`);
+  await expect(member.getByText("You can't do that here.").first()).toBeVisible({ timeout: 30_000 });
   await expect(member.getByTestId("member-health-row")).toHaveCount(0);
   // Still signed in: the vault is there.
   await member.goto("/#/vault");
+  await expect(member.getByRole("heading", { name: "All items" }).first()).toBeVisible();
   await expect(member.getByRole("textbox", { name: /^Master password/ })).toHaveCount(0);
   await expect(member).toHaveURL(/#\/vault/);
 
