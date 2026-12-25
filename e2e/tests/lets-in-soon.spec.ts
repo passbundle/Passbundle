@@ -399,7 +399,8 @@ test("the extension reminds someone nobody could get back in, in the web vault's
   // She joined a business that can't reset anyone, so she has no way back.
   const dana = await people.person(at("dana"));
   const email = at("rosa");
-  const invitation = await people.invites(dana, await people.business(dana, "Harbor Signs", false), email, "user");
+  const signs = await people.business(dana, "Harbor Signs", false);
+  const invitation = await people.invites(dana, signs, email, "user");
   const web = await context.newPage();
   await makeAccount(web, linkIn(invitation.mail));
   await skipImport(web);
@@ -409,6 +410,17 @@ test("the extension reminds someone nobody could get back in, in the web vault's
   const popup = await openPopup(context, extensionId);
   await logInPopup(popup, { email, name: "rosa", password: PASSWORD }, familyWeekServer);
   const reminder = popup.getByTestId("way-back-reminder");
+  // What keeps her out of the business comes first, by itself. The web vault
+  // has room for both.
+  await expect(waiting(popup)).toContainText("You've joined Harbor Signs.");
+  await expect(reminder).toBeHidden();
+  const turnedDown = await people.api.call(
+    dana,
+    "DELETE",
+    `/api/organizations/${signs}/users/${invitation.memberId}`,
+  );
+  expect(turnedDown.status, JSON.stringify(turnedDown.body)).toBe(200);
+  await popup.reload();
   await expect(reminder).toContainText("If you forget your master password, nobody can reset it for you.");
   // What it offers is in the web vault, in a tab of its own.
   const [settings] = await Promise.all([
