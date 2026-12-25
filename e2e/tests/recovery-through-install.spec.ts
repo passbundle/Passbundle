@@ -3,7 +3,8 @@
 // its admins could then reset their master password; they join, and the
 // extension encrypts their user key to the client's public key; an MSP admin
 // approves them and recovers their account; and they sign in with the new
-// password to an intact vault. If the extension's recovery key were wrong in any way,
+// password, choose their own (DESIGN.md, "Someone recovered chooses their
+// own"), and have an intact vault. If the extension's recovery key were wrong in any way,
 // the last step would fail. Runs on the server that sends email, since the
 // server only offers account recovery with email.
 import type { Page } from "@playwright/test";
@@ -20,10 +21,12 @@ import {
   test,
   userFor,
 } from "./support/extension";
+import { chooseOwnPassword, notInAnyLeak, signInWithPassword } from "./support/recovered";
 import { confirmMember, signUpWithAuthenticator, webUserFor } from "./support/web";
 
 const mailServer = `https://127.0.0.1:${mailServerPort}`;
 const newPassword = "a brand new passphrase for 2026";
+const ownPassword = "only the person knows this one 2026";
 
 test("an MSP admin recovers the account of someone who joined through the install command", async ({
   browser,
@@ -157,20 +160,12 @@ test("an MSP admin recovers the account of someone who joined through the instal
   ).toBeVisible();
   await expect(dialog).toBeVisible();
   // In a moment, a stand-in for the service answers: not in a list.
-  await adminContext.route("https://api.pwnedpasswords.com/**", async (route) => {
-    const prefix = new URL(route.request().url()).pathname.slice("/range/".length);
-    const lines = Array.from({ length: 400 }, (_, i) => `${prefix}${i}`.padEnd(35, "0").slice(0, 35).toUpperCase() + ":0");
-    await route.fulfill({
-      status: 200,
-      contentType: "text/plain",
-      headers: { "access-control-allow-origin": "*" },
-      body: lines.join("\r\n"),
-    });
-  });
+  await notInAnyLeak(adminContext);
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
 
-  // The person signs in with the new password, and their item decrypts.
+  // The person signs in with the new password, chooses their own, and their
+  // item decrypts.
   const later = await (
     await browser.newContext({ baseURL: mailServer, ignoreHTTPSErrors: true })
   ).newPage();
@@ -181,6 +176,9 @@ test("an MSP admin recovers the account of someone who joined through the instal
     .getByRole("textbox", { name: /^Master password/ })
     .fill(newPassword);
   await later.getByRole("button", { name: "Sign in", exact: true }).click();
+  await notInAnyLeak(later.context());
+  await chooseOwnPassword(later, newPassword, ownPassword);
+  await signInWithPassword(later, { email: person.email, password: ownPassword });
   await expect(later.getByText("Before recovery").first()).toBeVisible({
     timeout: 30_000,
   });

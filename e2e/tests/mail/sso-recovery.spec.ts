@@ -3,7 +3,8 @@
 // email, so this runs on the mail test server. An owner resets a member's
 // master password; the member, who must sign in with single sign-on, does,
 // and the answer carries the account key wrapped by the new master password,
-// so the new password unlocks.
+// so the new password unlocks. They choose their own before anything else
+// (DESIGN.md, "Someone recovered chooses their own").
 import { randomUUID } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
@@ -55,7 +56,7 @@ test("an owner recovers a member who must sign in with single sign-on, and the n
     resetTwoFactor: false,
   });
   expect(recovered.status, JSON.stringify(recovered.body)).toBe(200);
-  await waitForMessage(member.email, /Admin account recovery/);
+  await waitForMessage(member.email, /recovered your .* account$/);
 
   // Their password still sends them to single sign-on (the new one checks out first).
   const byPassword = await request.post("/identity/connect/token", {
@@ -73,14 +74,36 @@ test("an owner recovers a member who must sign in with single sign-on, and the n
   expect(byPassword.status()).toBe(400);
   expect((await byPassword.json()).SsoOrganizationIdentifier).toBe(identifier);
 
+  // Single sign-on doesn't let them in either in an app that doesn't ask for
+  // a master password of their own.
+  await tenant.next(gus);
+  const older = await ssoSignIn(request, origin, identifier);
+  expect(older.token?.status).toBe(400);
+  expect(message(older.token?.body)).toContain("choose your own there");
+
   // Single sign-on signs them in, and the new master password unlocks: the
   // account key comes wrapped by it.
   await tenant.next(gus);
-  const signedIn = await ssoSignIn(request, origin, identifier);
+  const signedIn = await ssoSignIn(request, origin, identifier, { extra: { keykeeperChoosesPassword: "1" } });
   expect(signedIn.token?.status, message(signedIn.token?.body)).toBe(200);
   expect(signedIn.token!.body.Key).toBe(newKey);
   expect(signedIn.token!.body.UserDecryptionOptions.HasMasterPassword).toBe(true);
   expect(signedIn.token!.body.UserDecryptionOptions.MasterPasswordUnlock.MasterKeyWrappedUserKey).toBe(newKey);
+
+  // Their vault waits until they've chosen their own.
+  const session = { token: signedIn.token!.body.access_token as string };
+  expect((await api.call(session, "GET", "/api/ciphers")).status).toBe(423);
+  const own = Buffer.from(`own-hash-${member.email}`).toString("base64");
+  const chosen = await api.call(session, "POST", "/api/accounts/password", {
+    masterPasswordHash: newHash,
+    newMasterPasswordHash: own,
+    key: encString(`user-key-of-their-own-${member.email}`),
+  });
+  expect(chosen.status, JSON.stringify(chosen.body)).toBe(200);
+  await tenant.next(gus);
+  const after = await ssoSignIn(request, origin, identifier);
+  expect(after.token?.status, message(after.token?.body)).toBe(200);
+  expect((await api.call({ token: after.token!.body.access_token }, "GET", "/api/ciphers")).status).toBe(200);
 
   // And the owner, who recovered them, still signs in with a password.
   const ownerLogin = await request.post("/identity/connect/token", {
