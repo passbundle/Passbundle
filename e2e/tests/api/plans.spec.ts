@@ -1157,7 +1157,7 @@ test.describe("where plans are enforced", () => {
     });
 
     // The pool ends; the client leaves its MSP, and from that moment has
-    // 30 days of its own to make its own arrangement.
+    // the trial's days to make its own arrangement, since it never had one.
     await operator.set("msps", mspId, paidUntil("msp", fromNow(-10 * DAY), false));
     expect((await orgOf(api, clientOwner, clientId)).keykeeperPlan.state).toBe("ended");
     const left = Date.now();
@@ -2300,7 +2300,7 @@ test.describe("where plans are enforced", () => {
     expect((await api.call(admin, "DELETE", `/api/keykeeper/msp/${mspId}/staff/${tech.userId}`)).status).toBe(200);
     expect((await api.orgsOf(tech)).includes(clientId)).toBe(false);
 
-    // Handing the client back works too, and it has 30 days of its own then.
+    // Handing the client back works too, and it has days of its own then.
     const handedBack = await api.call(clientOwner, "DELETE", `/api/keykeeper/organizations/${clientId}/msp`);
     expect(handedBack.status, JSON.stringify(handedBack.body)).toBe(200);
     expect((await orgOf(api, clientOwner, clientId)).keykeeperPlan).toMatchObject({ state: "trial", coveredBy: null });

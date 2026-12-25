@@ -4,12 +4,12 @@
 // when payment stops"). Against billing-standin.mjs, with secrets made up for
 // the run: no real provider is involved.
 //
-// - Plans turned on for a server that already has data, as they will be for
-//   the first customers: an organization with no plan gets its 60-day trial
-//   from then, and nobody is refused; one the operator recorded by hand as
-//   paid through a date gets no trial, and once its card is on file the month
-//   job never bills a day it paid for; a person who had Premium's features is
-//   on Free and keeps the files they attached; and no day before is billed.
+// - Plans turned on for a server that already has data: an organization with
+//   no plan gets its 60-day trial from then, and nobody is refused; one the
+//   operator recorded by hand as paid through a date gets no trial, and once
+//   its card is on file the month job never bills a day it paid for; a person
+//   who had Premium's features is on Free and keeps the files they attached;
+//   and no day before is billed.
 // - Three people on Business: the trial, a card put on file, someone joining
 //   and someone leaving, a month's invoice from the month job, a payment that
 //   fails, grace, grace over with the invoice still unpaid, paying again, and
@@ -430,7 +430,7 @@ test.describe("a Business billed by the day", () => {
       await press(browser, page.body.url);
       await expect.poll(async () => (await rowOf(server!, hand.orgId)).setBy).toBe("provider");
       const row = await rowOf(server, hand.orgId);
-      expect(row).toMatchObject({ plan: "business", standing: "open", billed: "by_the_day", freeWhy: "offer" });
+      expect(row).toMatchObject({ plan: "business", standing: "open", billed: "by_the_day", freeWhy: "paid" });
       expect(moment(row.freeUntil)).toBe(moment(paidThrough));
 
       // The month job bills nothing it shouldn't, whatever readings it finds
