@@ -527,6 +527,49 @@ test("in the admin console the shared folder you're in stays open when a colleag
   await expectStillIn(page, ovens, all);
 });
 
+// The folder that's gone had an empty page with the organization's name, as if none were left.
+test("in the admin console a shared folder that a colleague deletes while you're in it takes you to the ones that are left", async ({
+  page,
+  request,
+}) => {
+  const owner = await realAccount(request, "select-gone-owner");
+  const admin = await realAccount(request, "select-gone-admin");
+  const org = await realOrganization(request, owner, "Corner Bakery");
+  const ovens = await realCollection(request, owner, org, "Ovens");
+  await realCollection(request, owner, org, "Fridges");
+  await realLogin(request, owner, org, ovens, login("Flour order"));
+  await realMember(request, owner, org, admin, [], { type: 1, permissions: {} });
+  const own = await realPersonalLogin(request, admin, login("Bus pass"));
+  await logIn(page, admin);
+  await openSharedFolder(page, org.id, "Ovens");
+  await expectListed(page, ["Flour order"]);
+  // An item being typed there stays as it is while the page moves behind it.
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Login" }).click();
+  const form = page.getByRole("dialog", { name: "Add login" });
+  await form.getByRole("textbox", { name: /Item name/ }).fill("Gas meter");
+
+  const deleted = await request.delete(`/api/organizations/${org.id}/collections/${ovens}`, {
+    headers: auth(owner),
+  });
+  expect(deleted.status(), await deleted.text()).toBe(200);
+  // A bulk delete on another device of the admin's makes this browser sync.
+  const synced = await request.put("/api/ciphers/delete", {
+    headers: auth(admin),
+    data: { ids: [own] },
+  });
+  expect(synced.status(), await synced.text()).toBe(200);
+
+  await expect(page).not.toHaveURL(/(collectionId|sharedFolderId)=/);
+  // Long enough for the window to have closed, had the move closed it.
+  await page.waitForTimeout(1000);
+  await expect(form.getByRole("textbox", { name: /Item name/ })).toHaveValue("Gas meter");
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(form).toBeHidden();
+  await expect(box(page, "Fridges")).toBeVisible();
+  await expect(box(page, "Ovens")).toHaveCount(0);
+});
+
 test("in the admin console switching to another organization starts at its top level", async ({
   page,
   request,
