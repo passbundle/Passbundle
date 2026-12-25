@@ -14,7 +14,14 @@ import { type APIRequestContext, expect, test, type Page } from "@playwright/tes
 import { groupsServerPort } from "../paths.mjs";
 
 import { Api } from "./api/support";
-import { acceptRole, confirmMember, reloadVault, signUpWithAuthenticator, webUserFor } from "./support/web";
+import {
+  acceptRole,
+  confirmMember,
+  openAdminFolder,
+  reloadVault,
+  signUpWithAuthenticator,
+  webUserFor,
+} from "./support/web";
 
 test.use({ baseURL: `https://127.0.0.1:${groupsServerPort}` });
 
@@ -34,14 +41,6 @@ function tokenOf(page: Page) {
     }
   });
   return () => ({ token });
-}
-
-/** Picks a shared folder in the admin console's vault, and returns its id. */
-async function openFolder(page: Page, org: string, name: string) {
-  await page.goto(`${org}/vault`);
-  await page.getByRole("button", { name, exact: true }).first().click();
-  await expect(page).toHaveURL(/collectionId=[0-9a-f-]{36}/);
-  return /collectionId=([0-9a-f-]{36})/.exec(page.url())![1];
 }
 
 /** Adds an item to the shared folder picked in the admin console's vault. */
@@ -85,10 +84,10 @@ async function harborDental(page: Page, request: APIRequestContext) {
   const org = page.url().replace(/\/members.*$/, "");
   const orgId = /organizations\/([0-9a-f-]{36})/.exec(org)![1];
 
-  const everyone = await openFolder(page, org, "Everyone");
+  const everyone = await openAdminFolder(page, org, "Everyone");
   await addItem(page, "Login", "Front desk PC");
   await addItem(page, "Note", "Door codes");
-  const admins = await openFolder(page, org, "Admins");
+  const admins = await openAdminFolder(page, org, "Admins");
   await addItem(page, "Login", "Payroll portal");
 
   const api = new Api(request);

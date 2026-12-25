@@ -27,7 +27,7 @@ import {
   type LoginValues,
   type RealAccount,
 } from "./support/vault-crypto";
-import { menu, pick, reloadVault } from "./support/web";
+import { menu, openAdminFolder, pick, reloadVault } from "./support/web";
 
 const auth = (account: RealAccount) => ({ Authorization: `Bearer ${account.token}` });
 
@@ -113,16 +113,6 @@ async function offered(page: Page) {
     await expect(page.getByRole("menuitem")).toHaveCount(0);
   }
   return labels.filter((label) => label !== "Clear" && label !== "Additional actions");
-}
-
-/** Opens one of an organization's shared folders in the admin console. */
-async function openSharedFolder(page: Page, org: string, name: string) {
-  await page.goto(`/#/organizations/${org}/vault`);
-  // The admin console's own menu is there first: your vault, which may still
-  // be on screen for a moment, has a button by the folder's name too.
-  await expect(page.getByRole("link", { name: "Members", exact: true })).toBeVisible();
-  await page.getByRole("button", { name, exact: true }).first().click();
-  await expect(page).toHaveURL(/collectionId=[0-9a-f-]{36}/);
 }
 
 /** An item as the server has it. */
@@ -491,7 +481,7 @@ test("in the admin console the shared folder you're in stays open when a bulk de
   const all = ["Flour order", "Gas meter", "Till"];
   for (const name of all) await realLogin(request, owner, org, ovens, login(name));
   await logIn(page, owner);
-  await openSharedFolder(page, org.id, "Ovens");
+  await openAdminFolder(page, `/#/organizations/${org.id}`, "Ovens");
   await expectListed(page, all, { anyOrder: true });
   await rename(request, owner, org);
 
@@ -518,7 +508,7 @@ test("in the admin console the shared folder you're in stays open when a colleag
   const cafe = await realOrganization(request, owner, "Harbor Cafe");
   await realMember(request, owner, org, admin, [], { type: 1, permissions: {} });
   await logIn(page, admin);
-  await openSharedFolder(page, org.id, "Ovens");
+  await openAdminFolder(page, `/#/organizations/${org.id}`, "Ovens");
   await expectListed(page, all, { anyOrder: true });
   await rename(request, owner, org);
 
@@ -541,7 +531,7 @@ test("in the admin console a shared folder that a colleague deletes while you're
   await realMember(request, owner, org, admin, [], { type: 1, permissions: {} });
   const own = await realPersonalLogin(request, admin, login("Bus pass"));
   await logIn(page, admin);
-  await openSharedFolder(page, org.id, "Ovens");
+  await openAdminFolder(page, `/#/organizations/${org.id}`, "Ovens");
   await expectListed(page, ["Flour order"]);
   // An item being typed there stays as it is while the page moves behind it.
   await page.getByRole("button", { name: "Add", exact: true }).click();
@@ -581,7 +571,7 @@ test("in the admin console switching to another organization starts at its top l
   const cafe = await realOrganization(request, owner, "Harbor Cafe");
   await realCollection(request, owner, cafe, "Coffee");
   await logIn(page, owner);
-  await openSharedFolder(page, bakery.id, "Ovens");
+  await openAdminFolder(page, `/#/organizations/${bakery.id}`, "Ovens");
   await expectListed(page, ["Flour order"]);
 
   // The menu's switcher.
@@ -617,7 +607,7 @@ test("in the admin console several of an organization's items are added to anoth
 
   // The same gestures as in your own vault, in whatever order this list shows its rows.
   const all = ["Flour order", "Gas meter", "Till"];
-  await openSharedFolder(page, org.id, "Ovens");
+  await openAdminFolder(page, `/#/organizations/${org.id}`, "Ovens");
   await expectListed(page, all, { anyOrder: true });
   const shown = await rowNames(page);
   await box(page, shown[0]).click();
@@ -646,7 +636,7 @@ test("in the admin console several of an organization's items are added to anoth
   expect((await stored(request, owner, till)).collectionIds).toEqual([ovens]);
 
   // Delete, then Restore from the organization's Trash.
-  await openSharedFolder(page, org.id, "Ovens");
+  await openAdminFolder(page, `/#/organizations/${org.id}`, "Ovens");
   await expectListed(page, all, { anyOrder: true });
   await box(page, "Gas meter").check();
   await box(page, "Till").check();
