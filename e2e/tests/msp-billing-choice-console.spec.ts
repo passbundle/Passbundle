@@ -143,7 +143,7 @@ test("an MSP admin chooses who pays for a client, is told what it means, and the
   await choice.selectOption("client");
   const toDirect = page.getByRole("dialog").filter({ hasText: "Have Acme Dental pay directly?" });
   await expect(toDirect).toContainText("its own owners see its plan and pay for it on its Plan page");
-  await expect(toDirect).toContainText("If it has never had a plan of its own, its 30-day trial starts now.");
+  await expect(toDirect).toContainText("If it has never had a plan of its own, its trial starts now.");
   await expect(toDirect).toContainText("Acme Dental's owners can see this change.");
   await toDirect.getByRole("button", { name: "Cancel" }).click();
   await expect(choice).toHaveValue("pool");

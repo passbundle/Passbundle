@@ -97,6 +97,13 @@ export const billingRefusedServerPort = process.env.KK_BILLING_REFUSED_SERVER_PO
 export const billingStandinPort = process.env.KK_BILLING_STANDIN_PORT ?? "8127";
 // The stand-in's pages, over HTTPS, where people are sent to pay or manage.
 export const billingStandinPagesPort = process.env.KK_BILLING_STANDIN_PAGES_PORT ?? "8126";
+// The tests of a Business billed by the day from its trial on, and of plans
+// turned on for a server that already has data
+// (tests/api/business-billing.spec.ts): the payment provider's stand-in, its
+// pages, and a server of the tests' own on the job's database.
+export const businessStandinPort = process.env.KK_BUSINESS_STANDIN_PORT ?? "8280";
+export const businessStandinPagesPort = process.env.KK_BUSINESS_STANDIN_PAGES_PORT ?? "8281";
+export const businessServerPort = process.env.KK_BUSINESS_SERVER_PORT ?? "8282";
 // The tests of the Stripe adapter (tests/api/stripe.spec.ts): the stand-in for
 // Stripe's API (stripe-standin.mjs) and its pages, over HTTPS; a server with
 // Stripe as its provider, which sends email; one while a signing secret is
