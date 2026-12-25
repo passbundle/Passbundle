@@ -126,7 +126,7 @@ An account or item that needs them gets "made by a newer app" or "damaged", neve
 
 **Unlocking later** is steps 1 and 3 without the network: the KDF settings are kept with the email, and the encrypted user key is in the cached sync.
 
-**The session.** The access token is refreshed with the refresh token a minute before it expires. When the server refuses the refresh token, the app is signed out and asks for the master password.
+**The session.** The access token is refreshed with the refresh token a minute before it expires. When the server refuses the refresh token (its `invalid_grant`, and nothing else), the app is signed out and asks for the master password, and what organizations shared leaves this device until the next sign-in; the person's own items stay, to read (DESIGN.md, "When access goes"). A 401 to any other call only asks for a new access token first, and the call is made once more with it.
 
 **Saving an item** sends it encrypted, under its organization's key or the user key, with the revision it was edited from. The server refuses an edit made from a copy that's since changed (more than two seconds older), so one device can't overwrite another's newer edit; the app syncs and the person tries again.
 

@@ -64,6 +64,7 @@ The phone's own fingerprint or face unlock, standing in for the desktop agent's 
 
 - **Android:** Kotlin takes the value from the core (the screen asks Kotlin to copy an item's field; the value never passes through Dart) and puts it on the clipboard marked sensitive (`ClipDescription.EXTRA_IS_SENSITIVE`, Android 13 and later), so the keyboard's clipboard preview and the system's copy notice don't show it. After 30 seconds it clears it if it's still ours. Android hides the clipboard from apps in the background, so there the app can't tell what's on it, and it clears it anyway: the 30 seconds are the promise.
 - **iOS:** Swift puts it on the pasteboard for this device only (`localOnly`, so not Universal Clipboard) with a 30-second expiry (`expirationDate`), which iOS enforces even if the app is suspended.
+- **When access to an item goes** (DESIGN.md, "When access goes"), what the app copied is cleared at once, on both, if it's still there: Android knows its own by the mark it put on it, iOS by the pasteboard's change count, which reading doesn't need.
 - **Copy and Cut in a field the person showed** (a password they're editing, the master password, a PIN): the screen hands what's selected to the core, and Kotlin or Swift takes it from there the same way, once (`copy` with no id and `typed`; docs/core.md, "Memory").
 
 ## Attachments
