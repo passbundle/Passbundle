@@ -24,8 +24,9 @@
 //
 // A test's controls (/control/...): reset, refuse every call, hold the
 // answers about one customer's standing for a while (each as it stood when
-// asked), read the customers and the calls made, set a customer's standing,
-// and send a webhook.
+// asked), hold every page to pay or manage for a while (as a provider slow to
+// make one), read the customers, the calls made, and the invoices asked
+// for, set a customer's standing, and send a webhook.
 import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -92,11 +93,15 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
   const checkouts = new Map();
   /** key -> invoice id */
   const invoices = new Map();
+  /** key -> the invoice as the server asked for it: { id, customer, month, lines } */
+  const invoiced = new Map();
   /** Every call the server made: { method, path, customer }. */
   const calls = [];
   let refuse = false;
   /** customer -> how long an answer about their standing waits, in milliseconds */
   const holds = new Map();
+  /** How long each page to pay or manage waits before it's answered, in milliseconds. */
+  let pageHold = 0;
   let next = 0;
   const id = (prefix) => `${prefix}_${(next += 1)}${randomUUID().slice(0, 8)}`;
 
@@ -140,9 +145,11 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
     if (path === "/control/reset" && req.method === "POST") {
       customers.clear();
       invoices.clear();
+      invoiced.clear();
       calls.length = 0;
       refuse = false;
       holds.clear();
+      pageHold = 0;
       return json(res, 200, {});
     }
     if (path === "/control/refuse" && req.method === "POST") {
@@ -155,6 +162,13 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       if (hold > 0) holds.set(customer, hold);
       else holds.delete(customer);
       return json(res, 200, { hold });
+    }
+    if (path === "/control/hold-pages" && req.method === "POST") {
+      pageHold = Math.max(0, Number((await readJson(req)).ms) || 0);
+      return json(res, 200, { hold: pageHold });
+    }
+    if (path === "/control/invoices" && req.method === "GET") {
+      return json(res, 200, [...invoiced.values()]);
     }
     if (path === "/control/customers" && req.method === "GET") {
       return json(res, 200, [...customers].map(([id, customer]) => ({ id, ...customer })));
@@ -186,6 +200,9 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
     calls.push({ method: req.method, path, customer: customerInPath ?? body.customer ?? null });
     if (refuse) {
       return json(res, 503, { error: "refusing every call" });
+    }
+    if ((path === "/pay" || path === "/manage") && req.method === "POST" && pageHold > 0) {
+      await new Promise((resolve) => setTimeout(resolve, pageHold));
     }
     if (path === "/pay" && req.method === "POST") {
       let customer = body.customer;
@@ -223,6 +240,7 @@ export async function startStandin({ port, pagesPort, apiKey, webhookSecret }) {
       }
       if (!invoices.has(body.key)) {
         invoices.set(body.key, id("in"));
+        invoiced.set(body.key, { id: invoices.get(body.key), customer: body.customer, month: body.month, lines: body.lines });
       }
       return json(res, 200, { id: invoices.get(body.key) });
     }
