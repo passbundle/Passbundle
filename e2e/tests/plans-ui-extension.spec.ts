@@ -145,11 +145,13 @@ test("the extension tells whoever pays that a payment is due, and an owner that 
     standing: "none",
     renews: false,
   });
-  // Opened again after a sync, as a popup is each time it's clicked.
+  // Opened again after a sync, as a popup is each time it's clicked. One shows
+  // at a time, the person's own first.
+  const banner = popup.getByTestId("keykeeper-plan-banner");
   await expect(async () => {
     await popup.goto(`chrome-extension://${extensionId}/popup/index.html#/tabs/settings`);
     await popup.goto(`chrome-extension://${extensionId}/popup/index.html#/tabs/vault`);
-    await expect(popup.getByTestId("keykeeper-plan-banner")).toHaveCount(2, { timeout: 3_000 });
+    await expect(banner).toHaveAttribute("data-whose", "person", { timeout: 3_000 });
   }).toPass({ timeout: 60_000 });
 
   const due = popup.locator('[data-testid="keykeeper-plan-banner"][data-whose="person"]');
@@ -162,6 +164,17 @@ test("the extension tells whoever pays that a payment is due, and an owner that 
   await expect(due.getByRole("link", { name: "See plan" })).toHaveAttribute("href", `${enforced.url}/#/settings/plan`);
   await expect(due.getByRole("link", { name: "See plan" })).toHaveAttribute("target", "_blank");
 
+  // The link opens the web vault's Plan page in a tab of its own.
+  const opened = context.waitForEvent("page");
+  await due.getByRole("link", { name: "See plan" }).click();
+  const tab = await opened;
+  await tab.waitForLoadState();
+  expect(tab.url()).toBe(`${enforced.url}/#/settings/plan`);
+  await tab.close();
+
+  // Closed, the next one comes.
+  await due.getByRole("button", { name: "Close" }).click();
+  await expect(due).toHaveCount(0);
   const ended = popup.locator(`[data-testid="keykeeper-plan-banner"][data-whose="organization:${orgId}"]`);
   await expect(ended).toHaveAttribute("data-kind", "ended");
   // From 30 days after it ended (PLAN_OWNERS_ONLY_DAYS), only its owners open its shared items.
@@ -174,17 +187,7 @@ test("the extension tells whoever pays that a payment is due, and an owner that 
     `${enforced.url}/#/organizations/${orgId}/plan`,
   );
 
-  // The link opens the web vault's Plan page in a tab of its own.
-  const opened = context.waitForEvent("page");
-  await due.getByRole("link", { name: "See plan" }).click();
-  const tab = await opened;
-  await tab.waitForLoadState();
-  expect(tab.url()).toBe(`${enforced.url}/#/settings/plan`);
-  await tab.close();
-
   // Put away for the day, even when the popup opens again.
-  await due.getByRole("button", { name: "Close" }).click();
-  await expect(due).toHaveCount(0);
   await popup.goto(`chrome-extension://${extensionId}/popup/index.html#/tabs/settings`);
   await popup.goto(`chrome-extension://${extensionId}/popup/index.html#/tabs/vault`);
   await expect(popup.getByRole("heading", { name: /Items/ }).first()).toBeVisible();

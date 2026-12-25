@@ -151,7 +151,7 @@ test("Joining and security requires two-step login of everyone, and the vault nu
   await enterPassword(member, memberUser);
   await member.waitForURL(/#\/two-step-setup/);
   await expect(member.getByTestId("two-step-setup-why")).toContainText(
-    "Two-step login is required for your role by Bright Smiles",
+    "Two-step login is required at Bright Smiles, so set it up before you go on.",
   );
 
   // The owner's card lists them now. (Reloading would lock the vault: move

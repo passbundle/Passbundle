@@ -4,9 +4,15 @@
 // popup's list don't scroll away with it and take the room it has, so one of
 // them shows each time the popup opens (DESIGN.md, "Nobody signs up without a
 // way back in, or being told", "In the extension, one notice at a time").
+import { randomBytes } from "node:crypto";
+
 import type { APIRequestContext, Page } from "@playwright/test";
 
+import { plansUiServerPort } from "../paths.mjs";
+
 import { expect, logInPopup, openPopup, test } from "./support/extension";
+import { DAY, fromNow, inWords, Operator } from "./support/plans";
+import { newDevice, RecoveryServer, stage } from "./support/recovery-server";
 import { type RealAccount, realAccount, realMember, realOrganization, realPersonalLogin } from "./support/vault-crypto";
 
 /** Someone with no way back in and no two-step login, so every notice is for her. */
@@ -19,7 +25,7 @@ async function newAccount(request: APIRequestContext) {
 /** Short enough that the row never cuts it off sideways, with its buttons there too. */
 const USERNAME = "ana@harbor.test";
 
-async function itemsOfHerOwn(request: APIRequestContext, account: RealAccount) {
+async function itemsOfHerOwn(request: APIRequestContext, account: Pick<RealAccount, "token" | "userId" | "userKey">) {
   for (const name of ["Payroll portal", "Supplier orders"]) {
     await realPersonalLogin(request, account, {
       name,
@@ -42,6 +48,9 @@ async function firstItemShows(popup: Page) {
 
 /** What can stand over the list, in the order they take their turns. */
 const notices = (popup: Page) => ({
+  recovery: popup.getByTestId("keykeeper-recovery-banner"),
+  plan: popup.getByTestId("keykeeper-plan-banner"),
+  message: popup.locator("vault-organization-user-notifications bit-banner"),
   nudge: popup.getByTestId("two-step-nudge"),
   autofillNote: popup.getByTestId("browser-autofill-note"),
   autofillOffer: popup.getByTestId("browser-autofill-offer"),
@@ -147,6 +156,70 @@ for (const who of ["member", "owner"] as const) {
     });
   }
 }
+
+test("what has happened comes before the other notices, one at a time: a recovery request, a trial ending, and the organization's own message", async ({
+  context,
+  extensionId,
+}) => {
+  test.setTimeout(240_000);
+  // A server of its own that enforces plans, with the operator's page on. It
+  // sends no email, so a recovery code's request waits from the start.
+  const adminToken = randomBytes(32).toString("base64url");
+  const server = new RecoveryServer(plansUiServerPort);
+  try {
+    await server.start({ KK_MAIL: "0", KK_PLANS_ENFORCED: "1", KK_ADMIN_TOKEN: adminToken });
+    const ana = await server.person("ext-events");
+    await itemsOfHerOwn(server.http, ana);
+
+    // Someone tried to get into her account, and she canceled it elsewhere.
+    const asked = stage(await server.codeGrant(newDevice(), ana.email, ana.code.proof), "waiting");
+    const canceled = await server.api.call(ana, "POST", `/api/keykeeper/recovery/requests/${asked.id}/cancel`);
+    expect(canceled.status, JSON.stringify(canceled.body)).toBe(200);
+    // Her business's trial ends in five days, and it has a message for its people.
+    const org = await realOrganization(server.http, ana as unknown as RealAccount, "Harbor Print Co");
+    expect((await server.http.post("/admin", { form: { token: adminToken } })).status()).toBe(200);
+    const freeUntil = fromNow(5 * DAY);
+    await new Operator(server.http).setPlan("organizations", org.id, {
+      plan: "business",
+      freeUntil,
+      freeWhy: "trial",
+      standing: "none",
+      renews: false,
+    });
+    const message = await server.api.call(ana, "PUT", `/api/organizations/${org.id}/policies/20`, {
+      policy: { enabled: true, data: { header: "Closed on Friday", description: "The shop opens again on Monday." } },
+    });
+    expect(message.status, JSON.stringify(message.body)).toBe(200);
+
+    const popup = await openPopup(context, extensionId);
+    await popup.setViewportSize(SMALL);
+    await logInPopup(
+      popup,
+      { email: ana.email, name: "ext-events", password: "correct horse ext-events" },
+      `https://127.0.0.1:${plansUiServerPort}`,
+    );
+
+    // Each shows as soon as the one before is closed.
+    const all = notices(popup);
+    await onlyNotice(popup, "recovery");
+    await expect(all.recovery).toContainText("A request to get into your account from");
+    await all.recovery.getByRole("button", { name: "Close" }).click();
+    await onlyNotice(popup, "plan");
+    await expect(all.plan).toContainText(`The trial for Harbor Print Co ends on ${inWords(freeUntil)}.`);
+    await all.plan.getByRole("button", { name: "Close" }).click();
+    await onlyNotice(popup, "message");
+    await expect(all.message).toContainText("The shop opens again on Monday.");
+    await all.message.getByRole("button", { name: "Close" }).click();
+
+    // What isn't about something that happened waits until the popup opens again.
+    await expect(all.message).toBeHidden();
+    await onlyNotice(popup, null);
+    await popup.reload();
+    await onlyNotice(popup, "nudge");
+  } finally {
+    await server.end();
+  }
+});
 
 test("the items show to someone who signs in in a window of its own", async ({ context, extensionId, request }) => {
   test.setTimeout(120_000);

@@ -44,8 +44,11 @@ async function openFolder(page: Page, org: string, name: string) {
   return /collectionId=([0-9a-f-]{36})/.exec(page.url())![1];
 }
 
+/** Front desk PC's authenticator key. */
+const CODE_KEY = "JBSWY3DPEHPK3PXP";
+
 /** Adds an item to the shared folder picked in the admin console's vault. */
-async function addItem(page: Page, kind: "Login" | "Note", name: string) {
+async function addItem(page: Page, kind: "Login" | "Note", name: string, authenticatorKey?: string) {
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByRole("menuitem", { name: kind }).click();
   const item = page.getByRole("dialog", { name: `Add ${kind}` });
@@ -53,6 +56,9 @@ async function addItem(page: Page, kind: "Login" | "Note", name: string) {
   if (kind === "Login") {
     await item.getByRole("textbox", { name: "Username", exact: true }).fill("frontdesk@harbor.test");
     await item.getByRole("textbox", { name: "Password", exact: true }).fill(`${name} 2026!`);
+  }
+  if (authenticatorKey) {
+    await item.getByRole("textbox", { name: /Authenticator key/ }).fill(authenticatorKey);
   }
   await item.getByRole("button", { name: "Save" }).click();
   await expect(item).toBeHidden();
@@ -86,7 +92,7 @@ async function harborDental(page: Page, request: APIRequestContext) {
   const orgId = /organizations\/([0-9a-f-]{36})/.exec(org)![1];
 
   const everyone = await openFolder(page, org, "Everyone");
-  await addItem(page, "Login", "Front desk PC");
+  await addItem(page, "Login", "Front desk PC", CODE_KEY);
   await addItem(page, "Note", "Door codes");
   const admins = await openFolder(page, org, "Admins");
   await addItem(page, "Login", "Payroll portal");
@@ -220,12 +226,20 @@ test("the Access page shows who reaches each shared folder and how, and removing
   await expect(seen).not.toContainText("Payroll portal");
   await expect(seen).not.toContainText("Door codes");
   await expect(seen).toContainText("This list won't be shown again");
+  // A new password alone leaves its one-time code working for whoever copied the key.
+  await expect(logins.first().getByTestId("seen-password-username")).toHaveText("frontdesk@harbor.test");
+  await expect(logins.first().getByTestId("seen-password-code")).toHaveText("Has a one-time code");
+  await expect(seen.getByTestId("seen-passwords-codes")).toHaveText(
+    "One of these logins has a one-time code saved with it. Whoever saw the password could have copied the code's key, so set up two-step login again on that site too.",
+  );
 
-  // Copy list: names and folders, never a username or password.
+  // Copy list: names, usernames, and folders, never a password or the code's key.
   await seen.getByRole("button", { name: "Copy list" }).click();
   await expect(toast(page, "Copied the list")).toBeVisible();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toBe("Name\tShared folders\nFront desk PC\tEveryone\n");
+  expect(copied).toBe(
+    "Name\tUsername\tShared folders\tHas a one-time code\nFront desk PC\tfrontdesk@harbor.test\tEveryone\tYes\n",
+  );
 
   // Open shows the item over the list, which stays open to work through.
   await seen.getByRole("button", { name: "Open Front desk PC" }).click();
@@ -311,11 +325,13 @@ test("revoking or removing several people at once says what each can open, then 
   await expect(login("Payroll portal").getByTestId("seen-password-folders")).toHaveText("Admins");
   await expect(seen).not.toContainText("Door codes");
 
-  // Copy list says who, and nothing from inside an item.
+  // Copy list says who, and never a password or a code's key.
   await seen.getByRole("button", { name: "Copy list" }).click();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toBe(
-    "Name\tShared folders\tWho could see it\nFront desk PC\tEveryone\tAlex Rivera, Sam Lee\nPayroll portal\tAdmins\tSam Lee\n",
+    "Name\tUsername\tShared folders\tHas a one-time code\tWho could see it\n" +
+      "Front desk PC\tfrontdesk@harbor.test\tEveryone\tYes\tAlex Rivera, Sam Lee\n" +
+      "Payroll portal\tfrontdesk@harbor.test\tAdmins\t\tSam Lee\n",
   );
   await seen.getByRole("button", { name: "Done" }).click();
   await expect(seen).toBeHidden();
