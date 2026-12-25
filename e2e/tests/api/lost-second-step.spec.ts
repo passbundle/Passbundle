@@ -118,7 +118,8 @@ test("someone an organization requires two-step login of can't skip it, here or 
   });
   expect(required.status, JSON.stringify(required.body)).toBe(200);
 
-  const refusal = `${name} requires two-step login for your role, so it can't be skipped. Ask an admin of ${name} for help.`;
+  // She has a two-step recovery code, and another owner could help her.
+  const refusal = `${name} requires two-step login for your role, so it can't be skipped. Use your two-step recovery code, or ask an owner of ${name} for help.`;
   expect(said(await server.passwordGrant(newDevice(), dana, START))).toBe(refusal);
   expect(said(await server.codeGrant(newDevice(), dana.email, dana.code.proof, START))).toBe(refusal);
   // The recovery code itself works for her, with the second step.
