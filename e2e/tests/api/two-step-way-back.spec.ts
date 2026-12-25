@@ -364,3 +364,26 @@ test("someone who closes the tab halfway through setting up gets in again by ema
   expect(held.status, JSON.stringify(held.body)).toBe(400);
   expect(held.body.KeykeeperNewDeviceCheck?.email, JSON.stringify(held.body)).toBe("now");
 });
+
+test("resetting your own two-step login while a rule covers you is refused, pointing to the recovery code; another owner's reset of you works", async () => {
+  const api = new Api(http);
+  const { owner, orgId, orgName } = await company(api);
+  const gail = await api.account("way-back-gail-own");
+  await api.giveAuthenticator(gail);
+  const gailId = await joinByEmail(api, owner, orgId, orgName, gail, { type: 0 });
+
+  const own = await api.call(gail, "PUT", `/api/organizations/${orgId}/users/${gailId}/recover-account`, {
+    resetMasterPassword: false,
+    resetTwoFactor: true,
+  });
+  expect(own.status, JSON.stringify(own.body)).toBe(400);
+  expect(own.body.message).toBe(
+    `${orgName} requires two-step login for your role, so you can't reset your own. Sign out, then use your two-step recovery code when you sign in: it sets up a new method, and the old one works until that's done.`,
+  );
+
+  const theirs = await api.call(owner, "PUT", `/api/organizations/${orgId}/users/${gailId}/recover-account`, {
+    resetMasterPassword: false,
+    resetTwoFactor: true,
+  });
+  expect(theirs.status, JSON.stringify(theirs.body)).toBe(200);
+});

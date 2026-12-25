@@ -81,7 +81,10 @@ async function newBrowser(browser: Browser): Promise<{ context: BrowserContext; 
  * its first method makes; and the Business, as the web vault's New
  * organization makes one. Returns how she signs in, and the code.
  */
-async function businessOwner(name: string, business: string): Promise<{ who: WebUser; code: string }> {
+async function businessOwner(
+  name: string,
+  business: string,
+): Promise<{ who: WebUser; code: string; key: string }> {
   const owner = await realAccount(api, name);
   const headers = { Authorization: `Bearer ${owner.token}` };
   const started = await (
@@ -111,7 +114,11 @@ async function businessOwner(name: string, business: string): Promise<{ who: Web
   expect(created.status(), await created.text()).toBe(200);
   const rule = await api.get(`/api/keykeeper/organizations/${made.id}/admin-two-step`, { headers });
   expect((await rule.json()).required, "the Business preset requires it of admins").toBe(true);
-  return { who: { email: owner.email, name, password: owner.password }, code: turnedOn.keykeeperRecoveryCode };
+  return {
+    who: { email: owner.email, name, password: owner.password },
+    code: turnedOn.keykeeperRecoveryCode,
+    key,
+  };
 }
 
 /** The "Recover two-step login" page, filled in and sent. */
@@ -190,4 +197,62 @@ test("given up halfway, the code works again, from a new browser and from the sa
   await startSettingUp(again, ben);
   await first.context.close();
   await second.context.close();
+});
+
+test("the only owner can't turn off her last authenticator app, and moves to a new phone with her two-step recovery code instead", async ({
+  browser,
+}) => {
+  const { who: cleo, code, key } = await businessOwner("way-back-cleo", "Harbor Print");
+
+  // Her laptop, signed in with her authenticator app.
+  const laptop = await newBrowser(browser);
+  await laptop.page.goto("/#/login");
+  await laptop.page.getByLabel(/Email address/).fill(cleo.email);
+  await laptop.page.getByRole("button", { name: "Continue" }).click();
+  await laptop.page.getByRole("textbox", { name: /Master password/ }).fill(cleo.password);
+  await laptop.page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await laptop.page.waitForURL(/#\/2fa/);
+  await laptop.page.getByRole("textbox", { name: /Verification code/ }).fill(totp(key, Date.now() + 30_000));
+  await laptop.page.getByRole("button", { name: "Continue" }).click();
+  await laptop.page.waitForURL(/#\/vault/);
+
+  // "Turn off" for her only method: refused, saying how to move to a new phone.
+  await laptop.page.goto("/#/settings/security/two-factor");
+  await laptop.page
+    .locator("bit-item")
+    .filter({ has: laptop.page.getByRole("heading", { name: /^Authenticator app/ }) })
+    .getByRole("button", { name: "Manage" })
+    .click();
+  const confirm = laptop.page.getByRole("dialog").filter({ has: laptop.page.getByRole("button", { name: "Continue" }) });
+  await confirm.getByRole("textbox", { name: /Master password/ }).fill(cleo.password);
+  await confirm.getByRole("button", { name: "Continue" }).click();
+  const dialog = laptop.page.getByRole("dialog").filter({ has: laptop.page.getByRole("button", { name: "Turn off" }) });
+  await dialog.getByRole("button", { name: "Turn off" }).click();
+  await laptop.page.getByRole("dialog").getByRole("button", { name: "Yes" }).click();
+  await expect(
+    laptop.page.getByText(
+      "Harbor Print requires two-step login for your role, so your last method can't be turned off. Add another one first. New phone? Sign out, then use your two-step recovery code when you sign in: it sets up the new phone, and the old one works until that's done.",
+    ),
+  ).toBeVisible();
+  await laptop.context.close();
+
+  // As the words say: signed out, the code on the next sign-in sets up the new
+  // phone; then she signs in with it.
+  const later = await newBrowser(browser);
+  await useRecoveryCode(later.page, cleo, code);
+  const newKey = await startSettingUp(later.page, cleo);
+  await later.page.getByTestId("two-step-setup-code").fill(totp(newKey, Date.now()));
+  await later.page.getByRole("button", { name: "Turn on" }).click();
+  await expect(later.page.getByTestId("two-step-setup-done")).toBeVisible();
+  await later.page.getByTestId("two-step-setup-continue").click();
+  await later.page.waitForURL(/#\/login/);
+  await later.page.getByLabel(/Email address/).fill(cleo.email);
+  await later.page.getByRole("button", { name: "Continue" }).click();
+  await later.page.getByRole("textbox", { name: /Master password/ }).fill(cleo.password);
+  await later.page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await later.page.waitForURL(/#\/2fa/);
+  await later.page.getByRole("textbox", { name: /Verification code/ }).fill(totp(newKey, Date.now() + 30_000));
+  await later.page.getByRole("button", { name: "Continue" }).click();
+  await later.page.waitForURL(/#\/vault/);
+  await later.context.close();
 });
