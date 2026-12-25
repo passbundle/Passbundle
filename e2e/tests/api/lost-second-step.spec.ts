@@ -120,7 +120,7 @@ test("someone an organization requires two-step login of can't skip it, here or 
 
   // She has a two-step recovery code, and another owner could help her. The
   // code needs her master password, so only where she proved it is it named.
-  const cant = `${name} requires two-step login for your role, so it can't be skipped.`;
+  const cant = `${name} requires two-step login, so it can't be skipped.`;
   expect(said(await server.passwordGrant(newDevice(), dana, START))).toBe(
     `${cant} Use your two-step recovery code, or ask an owner of ${name} for help.`,
   );

@@ -385,7 +385,7 @@ test("resetting your own two-step login while a rule covers you is refused, poin
   });
   expect(own.status, JSON.stringify(own.body)).toBe(400);
   expect(own.body.message).toBe(
-    `${orgName} requires two-step login for your role, so you can't reset your own. Sign out, then use your two-step recovery code when you sign in: it sets up a new method, and the old one works until that's done.`,
+    `${orgName} requires two-step login, so you can't reset your own. Sign out, then use your two-step recovery code when you sign in: it sets up a new method, and the old one works until that's done.`,
   );
 
   const theirs = await api.call(owner, "PUT", `/api/organizations/${orgId}/users/${gailId}/recover-account`, {

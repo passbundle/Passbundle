@@ -258,7 +258,7 @@ test("the only owner can't turn off her last authenticator app, and moves to a n
   await laptop.page.getByRole("dialog").getByRole("button", { name: "Yes" }).click();
   await expect(
     laptop.page.getByText(
-      "Harbor Print requires two-step login for your role, so this can't be turned off yet. Add a passkey, a security key, or an authenticator app first. New phone? Sign out, then use your two-step recovery code when you sign in: it sets up the new phone, and the old one works until that's done.",
+      "Harbor Print requires two-step login, so this can't be turned off yet. Add a passkey, a security key, or an authenticator app first. New phone? Sign out, then use your two-step recovery code when you sign in: it sets up the new phone, and the old one works until that's done.",
     ),
   ).toBeVisible();
   await laptop.context.close();
