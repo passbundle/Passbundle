@@ -243,7 +243,8 @@ test("the only owner can't turn off her last authenticator app, and moves to a n
   await laptop.page.getByRole("button", { name: "Continue" }).click();
   await laptop.page.waitForURL(/#\/vault/);
 
-  // "Turn off" for her only method: refused, saying how to move to a new phone.
+  // "Turn off" for her only method: refused in the window, saying how to move
+  // to a new phone, and still there after a toast would have gone.
   await laptop.page.goto("/#/settings/security/two-factor");
   await laptop.page
     .locator("bit-item")
@@ -256,15 +257,16 @@ test("the only owner can't turn off her last authenticator app, and moves to a n
   const dialog = laptop.page.getByRole("dialog").filter({ has: laptop.page.getByRole("button", { name: "Turn off" }) });
   await dialog.getByRole("button", { name: "Turn off" }).click();
   await laptop.page.getByRole("dialog").getByRole("button", { name: "Yes" }).click();
-  await expect(
-    laptop.page.getByText(
-      "Harbor Print requires two-step login, so this can't be turned off yet. Add a passkey, a security key, or an authenticator app first. New phone? Sign out, then use your two-step recovery code when you sign in: it sets up the new phone, and the old one works until that's done.",
-    ),
-  ).toBeVisible();
+  const refused = dialog.getByTestId("two-step-last-method");
+  await expect(refused).toHaveText(
+    "Harbor Print requires two-step login, so this can't be turned off yet. Add a passkey or a security key first. New phone? Scan the code above with it.",
+  );
+  await laptop.page.waitForTimeout(7_000);
+  await expect(refused).toBeVisible();
   await laptop.context.close();
 
-  // As the words say: signed out, the code on the next sign-in sets up the new
-  // phone; then she signs in with it.
+  // Or, with the phone already gone: signed out, the code on the next sign-in
+  // sets up the new phone; then she signs in with it.
   const later = await newBrowser(browser);
   await useRecoveryCode(later.page, cleo, code);
   const newKey = await startSettingUp(later.page, cleo);
@@ -391,7 +393,11 @@ async function takeOver(context: BrowserContext, page: Page, grantorEmail: strin
   await dialog.getByRole("textbox", { name: /^New master password/ }).first().fill(password);
   await dialog.getByRole("textbox", { name: /Confirm new master password/ }).fill(password);
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog).toBeHidden({ timeout: 60_000 });
+  // Where to sign in to it first, in a window that stays until it's read.
+  const done = page.getByRole("dialog").filter({ hasText: "Sign in to it in this browser first." });
+  await expect(done).toBeVisible({ timeout: 60_000 });
+  await done.getByRole("button", { name: "Ok" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 }
 
 test("a spouse takes over a family member's account and signs in to it from the same browser, while another browser waits for a code by email", async ({
