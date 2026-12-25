@@ -19,11 +19,11 @@ const GUIDE =
 
 test.describe.configure({ mode: "serial" });
 
-// Upstream interrupts every fresh login with an extension page, an "Are you
-// sure?" dialog, and a welcome tour. Our server turns them off by default.
+// Upstream interrupts every fresh login with an extension page (ours has
+// none), an "Are you sure?" dialog, and a welcome tour. Our server turns them
+// off by default.
 async function expectNoNags(page: Page) {
-  await page.waitForURL(/#\/(vault|setup-extension)/);
-  expect(page.url()).not.toContain("setup-extension");
+  await page.waitForURL(/#\/vault/);
   await expect(page).toHaveTitle(/^Items/);
   await page.waitForLoadState("networkidle");
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -155,6 +155,28 @@ test("vault page carries our brand, including logos", async ({ page }) => {
   const html = (await page.content()).replaceAll(`Bitwarden Inc. and ${brand.name} contributors`, "");
   const leftovers = html.match(/.{0,60}\bBitwarden\b.{0,60}/g) ?? [];
   expect(leftovers).toEqual([]);
+});
+
+test("upstream's pages about its own products are gone, with their pictures and videos", async ({ page, request }) => {
+  await logIn(page);
+  for (const address of ["setup-extension", "sm-landing", "request-sm-access"]) {
+    await page.goto("about:blank");
+    await page.goto(`/#/${address}`);
+    // An address there isn't goes where the web vault opens: signed in after a
+    // reload, that's the lock screen.
+    await expect(page).toHaveURL(/#\/(lock|login|vault)/);
+    await expect(page.locator("video")).toHaveCount(0);
+  }
+  for (const file of [
+    "videos/new-login-item.mp4",
+    "videos/onboarding-autofill.mp4",
+    "images/sm-give-access.png",
+    "images/new-experience/new-experience.light.png",
+    "images/register-layout/logo-horizontal-white.svg",
+    "images/integrations/bitwarden-vertical-blue.svg",
+  ]) {
+    expect((await request.get(`/${file}`)).status(), file).toBe(404);
+  }
 });
 
 test("New offers the kinds people save most first, and the rest under More", async ({ page }) => {
