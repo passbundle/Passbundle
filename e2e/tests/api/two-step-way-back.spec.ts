@@ -372,21 +372,29 @@ test("someone who closes the tab halfway through setting up gets in again by ema
   expect(held.body.KeykeeperNewDeviceCheck?.email, JSON.stringify(held.body)).toBe("now");
 });
 
-test("resetting your own two-step login while a rule covers you is refused, pointing to the recovery code; another owner's reset of you works", async () => {
+test("nobody recovers their own account, for two-step login or the master password, and is told where to go instead; another owner's reset of you works", async () => {
   const api = new Api(http);
   const { owner, orgId, orgName } = await company(api);
   const gail = await api.account("way-back-gail-own");
   await api.giveAuthenticator(gail);
   const gailId = await joinByEmail(api, owner, orgId, orgName, gail, { type: 0 });
 
-  const own = await api.call(gail, "PUT", `/api/organizations/${orgId}/users/${gailId}/recover-account`, {
-    resetMasterPassword: false,
-    resetTwoFactor: true,
-  });
-  expect(own.status, JSON.stringify(own.body)).toBe(400);
-  expect(own.body.message).toBe(
-    `${orgName} requires two-step login, so you can't reset your own. Sign out, then use your two-step recovery code when you sign in: it sets up a new method, and the old one works until that's done.`,
-  );
+  for (const body of [
+    { resetMasterPassword: false, resetTwoFactor: true },
+    { resetMasterPassword: true, resetTwoFactor: false, newMasterPasswordHash: "dGFrZW4=", key: encString("taken") },
+  ]) {
+    const own = await api.call(gail, "PUT", `/api/organizations/${orgId}/users/${gailId}/recover-account`, body);
+    expect(own.status, JSON.stringify(own.body)).toBe(400);
+    const words = own.body.message as string;
+    expect(words).toMatch(
+      /^You can't recover your own account\. If you know your master password, change it in Settings, Security\. If you forgot it, /,
+    );
+    // Only what's true for her: another owner there can recover her.
+    expect(words).toContain(`ask another owner of ${orgName} to recover your account`);
+    expect(words).toMatch(
+      /If you lost your two-step login method, sign out, then use your two-step recovery code when you sign in\.$/,
+    );
+  }
 
   const theirs = await api.call(owner, "PUT", `/api/organizations/${orgId}/users/${gailId}/recover-account`, {
     resetMasterPassword: false,
