@@ -1,0 +1,294 @@
+// A three-person business's first week on a server set up as the hosted one
+// is (support/family-week.ts): invite-only, sending email, with the admin
+// page on. Found in a walk through Harbor Print Co.'s first week on the builds
+// of December 24, 2026: its owner was never offered a way back in, her
+// invitation read as one to join a company called PassBundle, and the pages
+// she needed talked to MSPs first (DESIGN.md, "An invitation from the server's
+// operator" and "Nobody signs up without a way back in, or being told").
+import { randomBytes } from "node:crypto";
+
+import { expect, type Page, test } from "@playwright/test";
+
+import { waitForMessage } from "./mail/mailbox";
+import { familyWeekServer } from "./support/family-week";
+import { InviteOnly, linkIn, messagesTo, OPERATOR_ID, tokenIn } from "./support/invited";
+import { giveAuthenticator } from "./support/two-step";
+import { keepAWayBack, saveRecoveryCode, skipImport, skipSecondStep } from "./support/web";
+
+test.use({ baseURL: familyWeekServer, ignoreHTTPSErrors: true });
+
+const people = new InviteOnly();
+test.beforeAll(async () => {
+  test.setTimeout(120_000);
+  await people.start();
+});
+test.afterAll(() => people.end());
+
+const PASSWORD = "correct horse battery staple 42";
+const at = (who: string) => `${who}-${randomBytes(4).toString("hex")}@harborprint.test`;
+const masterPassword = (page: Page) => page.getByRole("textbox", { name: /^Master password/ }).first();
+const forgotten = (page: Page) => page.getByRole("heading", { name: "If you forget your master password" });
+
+/** Opens an invitation's link and fills in the page it ends at, as far as making the account. */
+async function makeAccount(page: Page, link: string, name?: string) {
+  await page.goto(link);
+  await masterPassword(page).fill(PASSWORD);
+  await page.getByRole("textbox", { name: /Confirm master password/ }).fill(PASSWORD);
+  if (name) {
+    await page.getByTestId("keykeeper-sign-up-name").fill(name);
+  }
+  await page.getByRole("button", { name: /Create account|Join/ }).click();
+}
+
+/** Makes the account of the first person of a business, invited by the operator. */
+async function firstPerson(page: Page, email: string, name?: string) {
+  await makeAccount(page, linkIn(await people.operatorInvites(email)), name);
+  await keepAWayBack(page);
+  await skipSecondStep(page);
+  await skipImport(page);
+  await expect(page).toHaveTitle(/^Items/);
+}
+
+test("the first person of a business, invited by the operator, is offered a way back in when they sign up, and has one", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const email = at("maria");
+  await makeAccount(page, linkIn(await people.operatorInvites(email)));
+  // As at any sign-up of their own (DESIGN.md, "Strict: no way back (D54)"):
+  // nobody else is in the organization yet, so no admin could recover them.
+  await expect(forgotten(page)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("radio", { name: /Keep a way back/ })).toBeVisible();
+
+  await keepAWayBack(page);
+  await skipSecondStep(page);
+  await skipImport(page);
+  await expect(page).toHaveTitle(/^Items/);
+  await expect(page.getByTestId("way-back-reminder")).toHaveCount(0);
+  await page.goto("/#/settings/security/getting-back-in");
+  await expect(page.getByTestId("getting-back-in-code-made-on")).toBeVisible();
+});
+
+test("the operator's invitation makes an account, not a place in an organization called PassBundle", async ({ page }) => {
+  test.setTimeout(120_000);
+  const email = at("maria");
+  const mail = await people.operatorInvites(email);
+  expect.soft(mail.subject).toBe("Your invitation to PassBundle");
+  expect.soft(mail.text, "the invitation email").not.toMatch(/PassBundle\W* organization/);
+
+  await page.goto(linkIn(mail));
+  await expect(masterPassword(page)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your invitation to PassBundle" })).toBeVisible();
+  await expect(page.getByText(`Choose the master password for ${email}.`)).toBeVisible();
+  await expect.soft(page.getByText("Finish joining this organization by setting a master password.")).toHaveCount(0);
+  // Nothing to fill in yet, so nothing's said about its strength.
+  expect.soft(await page.locator("body").innerText()).not.toMatch(/__\$\d__/);
+  expect(await page.locator("auth-input-password").textContent()).not.toMatch(/__\$\d__/);
+
+  await masterPassword(page).fill(PASSWORD);
+  await page.getByRole("textbox", { name: /Confirm master password/ }).fill(PASSWORD);
+  await page.getByRole("button", { name: /Create account/ }).click();
+  await keepAWayBack(page);
+  await skipSecondStep(page);
+  await waitForMessage(email, /^Welcome/);
+  // Mail sent after it has come, so one about an organization would have too.
+  await people.operatorInvites(at("marker"));
+  const subjects = (await messagesTo(email)).map((m) => m.subject);
+  expect(subjects.filter((s) => /confirmed|accepted|^Join/i.test(s)), "about an organization that doesn't exist").toEqual([]);
+});
+
+test("a link the operator sent before invitations had their own page still works, and leads to the same steps", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const email = at("maria");
+  const token = tokenIn(await people.operatorInvites(email));
+  // As the server wrote them until then, with whatever else someone put in it.
+  const old = new URLSearchParams({
+    email,
+    organizationName: "PassBundle",
+    organizationId: OPERATOR_ID,
+    organizationUserId: OPERATOR_ID,
+    token,
+  });
+  await makeAccount(page, `/#/accept-organization?${old}`);
+  await expect(forgotten(page)).toBeVisible({ timeout: 30_000 });
+  await keepAWayBack(page);
+  await skipSecondStep(page);
+  await skipImport(page);
+  await expect(page).toHaveTitle(/^Items/);
+  // Used, it takes them to sign in rather than to a second account.
+  await page.context().clearCookies();
+  await page.evaluate(() => (localStorage.clear(), sessionStorage.clear()));
+  await page.goto("about:blank");
+  await page.goto(`/#/accept-organization?${old}`);
+  await expect(page).toHaveURL(/#\/login/);
+});
+
+test("an invitation that was canceled says so before anyone chooses a master password", async ({ page }) => {
+  const email = at("maria");
+  const link = linkIn(await people.operatorInvites(email));
+  const id = await people.userId(email);
+  expect((await people.operator.post(`/admin/users/${id}/delete`, { data: {} })).status()).toBe(200);
+  await page.goto(link);
+  await expect(page.getByTestId("accept-invitation-ended")).toBeVisible();
+  await expect(masterPassword(page)).toHaveCount(0);
+});
+
+test("a business's new member is told who could reset their master password, or that nobody could, and gives their name", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(180_000);
+  const owner = await people.person(at("dana"));
+  const covered = await people.business(owner, "Harbor Print Co");
+  const uncovered = await people.business(owner, "Harbor Signs", false);
+
+  const ben = at("ben");
+  const forBen = await people.invites(owner, covered, ben, "user");
+  await page.goto(linkIn(forBen.mail));
+  await expect(page.getByTestId("keykeeper-if-forgotten")).toHaveText(
+    "If you forget your master password, Harbor Print Co's owners and admins can reset it, once you've been let in.",
+  );
+  await makeAccount(page, linkIn(forBen.mail), "Ben Okafor");
+  await waitForMessage(ben, /^Welcome/);
+  // Asked once, the same on every device: his name shows where members are listed.
+  const members = (await people.api.members(owner, covered)) as unknown as { email: string; name: string }[];
+  expect(members.find((m) => m.email === ben)!.name).toBe("Ben Okafor");
+
+  const context = await browser.newContext({ baseURL: familyWeekServer, ignoreHTTPSErrors: true });
+  try {
+    const cy = await context.newPage();
+    const forCy = await people.invites(owner, uncovered, at("cy"), "user");
+    await makeAccount(cy, linkIn(forCy.mail));
+    // Nobody could reset hers: it said so, and the vault says it again.
+    await cy.waitForURL(/#\/(setup-import|vault)/, { timeout: 30_000 });
+    await cy.goto("/#/vault");
+    const reminder = cy.getByTestId("way-back-reminder");
+    await expect(reminder).toContainText("If you forget your master password, nobody can reset it for you.");
+    await reminder.getByRole("link", { name: "Make a recovery code" }).click();
+    await cy.waitForURL(/#\/settings\/security\/getting-back-in/);
+  } finally {
+    await context.close();
+  }
+});
+
+test("someone making their own organization with no way back is told its account recovery won't cover them, until they have one or say no", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  // She joined a business that can't reset anyone, so she has no way back.
+  const dana = await people.person(at("dana"));
+  const email = at("rosa");
+  const rosa = await people.invites(dana, await people.business(dana, "Harbor Signs", false), email, "user");
+  await makeAccount(page, linkIn(rosa.mail), "Rosa Diaz");
+  await page.waitForURL(/#\/(setup-import|vault)/, { timeout: 30_000 });
+  await giveAuthenticator(request, { email, password: PASSWORD });
+
+  // The page that promises account recovery says whom it doesn't cover.
+  await page.goto("/#/create-organization");
+  await page.getByRole("textbox", { name: /Organization name/ }).fill("Rosa's Print Shop");
+  await expect(page.getByText("Starts with account recovery for forgotten master passwords")).toBeVisible();
+  const said = page.getByTestId("create-org-way-back");
+  await expect(said).toContainText("Account recovery covers the people you invite, not you.");
+  await expect(said).toContainText("invite a second owner on its Members page");
+  // What an IT company's person needs is there, after the form.
+  const [button, msp] = [
+    await page.getByRole("button", { name: "Create organization" }).boundingBox(),
+    await page.getByTestId("create-org-msp").boundingBox(),
+  ];
+  expect(msp!.y).toBeGreaterThan(button!.y);
+
+  // To Getting back in and back, with the name still filled in.
+  await said.getByRole("button", { name: "Make a recovery code" }).click();
+  await page.waitForURL(/#\/settings\/security\/getting-back-in/);
+  await page.getByTestId("two-step-detour").getByRole("button", { name: "Back to New organization" }).click();
+  await expect(page.getByRole("textbox", { name: /Organization name/ })).toHaveValue("Rosa's Print Shop");
+  await page.getByRole("button", { name: "Create organization" }).click();
+  await page.waitForURL(/#\/organizations\/[0-9a-f-]{36}\/members/);
+
+  // Members says it again, with the way to a second owner right there; the
+  // code from an IT company comes after the list.
+  const reminder = page.getByTestId("way-back-reminder");
+  await expect(reminder).toContainText(
+    "You're the only owner of Rosa's Print Shop, and its account recovery covers everyone but you.",
+  );
+  const row = page.getByRole("row").filter({ hasText: email });
+  await expect(row).toContainText("Rosa Diaz");
+  const join = page.getByTestId("client-msp-join-open");
+  await expect(join).toBeVisible();
+  expect((await join.boundingBox())!.y).toBeGreaterThan((await row.boundingBox())!.y);
+  await reminder.getByRole("button", { name: "Add a second owner" }).click();
+  await expect(page.getByRole("dialog", { name: /Invite member/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // The vault page says it until she has a way back or says no, on every device.
+  await page.goto("/#/vault");
+  await expect(reminder).toBeVisible();
+  await reminder.getByRole("button", { name: "No thanks" }).click();
+  await expect(reminder).toHaveCount(0);
+  await page.goto(`/#/organizations`);
+  await page.goto("/#/vault");
+  await expect(page).toHaveTitle(/^Items/);
+  await expect(reminder).toHaveCount(0);
+});
+
+test("a recovery code made later ends the reminder", async ({ page }) => {
+  test.setTimeout(180_000);
+  const dana = await people.person(at("dana"));
+  const joined = await people.invites(dana, await people.business(dana, "Harbor Signs", false), at("tess"), "user");
+  await makeAccount(page, linkIn(joined.mail));
+  await page.waitForURL(/#\/(setup-import|vault)/, { timeout: 30_000 });
+  await page.goto("/#/vault");
+  await page.getByTestId("way-back-reminder").getByRole("link", { name: "Make a recovery code" }).click();
+  await page.getByTestId("getting-back-in-make-code").click();
+  await page.getByLabel(/Master password/).last().fill(PASSWORD);
+  await page.getByRole("button", { name: "Continue" }).last().click();
+  await saveRecoveryCode(page);
+  await expect(page.getByTestId("getting-back-in-code-made-on")).toBeVisible();
+  await page.goto("/#/vault");
+  await expect(page).toHaveTitle(/^Items/);
+  await expect(page.getByTestId("way-back-reminder")).toHaveCount(0);
+});
+
+test("the business's own pages name things in words its people know: a policy in the event log, and an import's logins", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const email = at("maria");
+  await firstPerson(page, email, "Maria Reyes");
+  await giveAuthenticator(request, { email, password: PASSWORD });
+
+  // A login the file has no name for takes its website's.
+  await page.goto("/#/tools/import");
+  const format = page.getByRole("combobox", { name: /File format/ });
+  await format.click();
+  await format.pressSequentially("Chrome (csv)");
+  await page.getByRole("option", { name: "Chrome (csv)", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: /copy\/paste the import file contents/i })
+    .fill("name,url,username,password,note\n,https://www.paper-supplier.example/login,maria,hunter2 42,\n");
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  const result = page.getByRole("dialog", { name: "Data successfully imported" });
+  await expect(result.getByText("A total of 1 items were imported.")).toBeVisible({ timeout: 30_000 });
+  await result.getByRole("button", { name: "Ok" }).click();
+  await page.goto("/#/vault");
+  await expect(page.getByText("paper-supplier.example", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("--", { exact: true })).toHaveCount(0);
+
+  await page.goto("/#/create-organization");
+  await page.getByRole("textbox", { name: /Organization name/ }).fill("Harbor Print Co");
+  // She has a recovery code, so nothing's said about one.
+  await expect(page.getByTestId("create-org-way-back")).toHaveCount(0);
+  await page.getByRole("button", { name: "Create organization" }).click();
+  await page.waitForURL(/#\/organizations\/[0-9a-f-]{36}\/members/);
+  const orgId = /organizations\/([0-9a-f-]{36})/.exec(page.url())![1];
+  await expect(page.getByRole("row").filter({ hasText: email })).toContainText("Maria Reyes");
+  await expect(page.getByTestId("way-back-reminder")).toHaveCount(0);
+
+  await page.goto(`/#/organizations/${orgId}/reporting/events`);
+  await expect(page.getByText("Modified policy Account recovery administration.")).toBeVisible();
+  await expect(page.getByText(/Modified policy [0-9a-f]{8}\./)).toHaveCount(0);
+});
