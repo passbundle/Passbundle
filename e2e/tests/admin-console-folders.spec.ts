@@ -15,7 +15,14 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { Api, totp } from "./api/support";
-import { acceptRole, confirmMember, signUp, signUpWithAuthenticator, webUserFor } from "./support/web";
+import {
+  acceptRole,
+  confirmMember,
+  openAdminFolder,
+  signUp,
+  signUpWithAuthenticator,
+  webUserFor,
+} from "./support/web";
 
 const PASSWORD = "harbor-payroll-2026!";
 const TOTP_KEY = "JBSWY3DPEHPK3PXP";
@@ -30,15 +37,6 @@ function tokenOf(page: Page) {
     }
   });
   return () => ({ token });
-}
-
-/** Picks a shared folder in the admin console's vault, and returns its id. */
-async function openFolder(page: Page, org: string, name: string) {
-  await page.goto("/#/vault");
-  await page.goto(`${org}/vault`);
-  await page.getByRole("button", { name, exact: true }).first().click();
-  await expect(page).toHaveURL(/collectionId=[0-9a-f-]{36}/);
-  return /collectionId=([0-9a-f-]{36})/.exec(page.url())![1];
 }
 
 /**
@@ -100,8 +98,8 @@ test("an admin adds a login to another shared folder from the admin console, and
   await owner.waitForURL(/#\/organizations\/[0-9a-f-]{36}\/members/);
   const org = owner.url().replace(/\/members.*$/, "");
   const orgId = /organizations\/([0-9a-f-]{36})/.exec(org)![1];
-  const admins = await openFolder(owner, org, "Admins");
-  const everyone = await openFolder(owner, org, "Everyone");
+  const admins = await openAdminFolder(owner, org, "Admins");
+  const everyone = await openAdminFolder(owner, org, "Everyone");
 
   // The owner's login in Everyone: a password and a one-time code.
   await owner.getByRole("button", { name: "Add", exact: true }).click();
@@ -171,7 +169,7 @@ test("an admin adds a login to another shared folder from the admin console, and
   expect(JSON.stringify(leeChange.body)).toContain("permission to change this item's shared folders");
 
   // Ada adds it to Admins from the admin console: upstream's admin save.
-  await openFolder(ada, org, "Everyone");
+  await openAdminFolder(ada, org, "Everyone");
   const row = ada.getByRole("row").filter({ hasText: "Payroll portal" });
   await row.getByRole("button", { name: "Options" }).click();
   await ada.getByRole("menuitem", { name: "Add to shared folders" }).click();

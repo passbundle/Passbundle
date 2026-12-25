@@ -26,7 +26,7 @@ import {
   test,
   userFor,
 } from "./support/extension";
-import { confirmMember, menu, signUpWithAuthenticator, webUserFor } from "./support/web";
+import { confirmMember, menu, openAdminFolder, signUpWithAuthenticator, webUserFor } from "./support/web";
 
 const server = `https://127.0.0.1:${groupsServerPort}`;
 
@@ -35,13 +35,6 @@ async function closeView(page: Page) {
   const view = page.getByRole("dialog", { name: /^View/ });
   await view.getByRole("button", { name: "Close" }).first().click();
   await expect(view).toBeHidden();
-}
-
-/** Shows one of the organization's shared folders in the admin console. */
-async function showFolder(owner: Page, org: string, name: string) {
-  await owner.goto(`${org}/vault`);
-  await owner.getByRole("button", { name, exact: true }).first().click();
-  await expect(owner).toHaveURL(/collectionId=[0-9a-f-]{36}/);
 }
 
 /** Starts a new item of a kind in the shared folder showing. */
@@ -136,7 +129,7 @@ async function setUpOrganization(
 
   // Everyone: a login with a one-time code and a hidden field, changed once,
   // and a card.
-  await showFolder(owner, org, "Everyone");
+  await openAdminFolder(owner, org, "Everyone");
   const wifi = await newOrgItem(owner, "Login");
   await wifi.getByRole("textbox", { name: /Item name/ }).fill("Clinic Wi-Fi");
   await wifi.getByRole("textbox", { name: "Username", exact: true }).fill("frontdesk");
@@ -178,7 +171,7 @@ async function setUpOrganization(
   await grant(owner, danaEmail, "Can view but not see passwords");
 
   // Admins: a login, changed once.
-  await showFolder(owner, org, "Admins");
+  await openAdminFolder(owner, org, "Admins");
   const pc = await newOrgItem(owner, "Login");
   await pc.getByRole("textbox", { name: /Item name/ }).fill("Front desk PC");
   await pc.getByRole("textbox", { name: "Username", exact: true }).fill("reception");
