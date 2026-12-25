@@ -185,6 +185,11 @@ test("a business's new member is told who could reset their master password, or 
   const owner = await people.person(at("dana"));
   const covered = await people.business(owner, "Harbor Print Co");
   const uncovered = await people.business(owner, "Harbor Signs", false);
+  // The policy a new business starts with, whose 12 is less than any master password's 15.
+  const asks = await people.api.call(owner, "PUT", `/api/organizations/${covered}/policies/1`, {
+    policy: { enabled: true, data: { minComplexity: 3, minLength: 12, enforceOnLogin: false } },
+  });
+  expect(asks.status, JSON.stringify(asks.body)).toBe(200);
 
   const ben = at("ben");
   const forBen = await people.invites(owner, covered, ben, "user");
@@ -192,6 +197,12 @@ test("a business's new member is told who could reset their master password, or 
   await expect(page.getByTestId("keykeeper-if-forgotten")).toHaveText(
     "If you forget your master password, Harbor Print Co's owners and admins can reset it, once you've been let in.",
   );
+  // The page says one thing about resetting it, and one length: the one it takes.
+  const guide = "keykeeper-master-password-guide";
+  await expect(page.getByTestId(guide)).toContainText("at least 15 characters");
+  await expect(page.getByTestId(guide)).toContainText("PassBundle can't reset it");
+  await expect(page.locator("auth-password-callout")).toContainText("Minimum length of 15");
+  await expect(page.getByText("15 character minimum")).toBeVisible();
   await makeAccount(page, linkIn(forBen.mail), "Ben Okafor");
   // Asked once, the same on every device: his name shows where members are
   // listed, once his new account has taken the invitation, right after it's made.
@@ -206,6 +217,8 @@ test("a business's new member is told who could reset their master password, or 
   try {
     const cy = await context.newPage();
     const forCy = await people.invites(owner, uncovered, at("cy"), "user");
+    await cy.goto(linkIn(forCy.mail));
+    await expect(cy.getByTestId(guide)).toContainText("We can't reset it");
     await makeAccount(cy, linkIn(forCy.mail));
     // Nobody could reset hers: it said so, and the vault says it again, after
     // the offer to import that comes before it the first time.
