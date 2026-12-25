@@ -72,6 +72,18 @@ async function rows(statement: string, ...params: string[]): Promise<Record<stri
   }
 }
 
+/** Changes the test server's database, to set up what a test can't reach otherwise. */
+async function sql(statement: string, ...params: string[]): Promise<number> {
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(path.join(dataDir, "db.sqlite3"));
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    return Number(db.prepare(statement).run(...params).changes);
+  } finally {
+    db.close();
+  }
+}
+
 /** The messages to an address so far whose subject matches. */
 async function messages(to: string, subject: RegExp): Promise<number> {
   const response = await fetch(`http://127.0.0.1:${mailHttpPort}/messages?to=${encodeURIComponent(to)}`);
@@ -190,4 +202,32 @@ test("an admin's reset of someone's two-step login marks them: their new device 
   const passed = await signIn({ newDeviceOtp: emailed! });
   expectSetup(passed);
   expect(passed.body.TwoFactorToken, JSON.stringify(passed.body)).toBeTruthy();
+});
+
+test("with the mark and a device that can approve, the new device waits as anyone's does, with no code by email at once", async () => {
+  const api = new Api(http);
+  const owner = await api.account("way-back-owner2");
+  await api.giveAuthenticator(owner);
+  const orgName = `Contoso ${randomUUID().slice(0, 6)}`;
+  const orgId = await api.organization(owner, orgName);
+  await requireIt(api, owner, orgId);
+
+  // Hal joins as a member, whom the rule doesn't cover, and is signed in on
+  // the device he made his account on. Then, with that session still on, he's
+  // an admin and marked, as a reset would mark him (in the database here: the
+  // server's own changes end his sessions).
+  const hal = await api.account("way-back-hal");
+  const memberId = await joinByEmail(api, owner, orgId, orgName, hal, { type: 2 });
+  expect(await sql("UPDATE users_organizations SET atype = 1 WHERE uuid = ?", memberId)).toBe(1);
+  expect(
+    await sql(
+      "INSERT INTO two_step_setup_marks (user_uuid, cause, set_at) VALUES ((SELECT uuid FROM users WHERE email = ?), 'reset', strftime('%Y-%m-%d %H:%M:%f', 'now'))",
+      hal.email,
+    ),
+  ).toBe(1);
+
+  const held = await api.signIn(hal.email, hal.password);
+  expect(held.status, JSON.stringify(held.body)).toBe(400);
+  expect(held.body.KeykeeperNewDeviceCheck, JSON.stringify(held.body)).toBeTruthy();
+  expect(held.body.KeykeeperNewDeviceCheck.email).toBe("later");
 });
