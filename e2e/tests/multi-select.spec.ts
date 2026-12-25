@@ -459,6 +459,144 @@ test("selected items the organization doesn't let you delete are skipped: the co
   expect((await stored(request, owner, safe)).deletedDate).toBeNull();
 });
 
+// A sync hands the admin console the same organization as a new object, and that took you
+// out of the shared folder you were in, to the list of them (DESIGN.md, "Thrown out of a
+// shared folder by a sync"). The server makes your browsers sync after a bulk delete of
+// yours, the one you did it in too, and when a colleague confirms you in another
+// organization. The one on screen is renamed first, so its new name shows that the sync
+// is done.
+async function rename(request: APIRequestContext, owner: RealAccount, org: { id: string }) {
+  const renamed = await request.put(`/api/organizations/${org.id}`, {
+    headers: auth(owner),
+    data: { name: "Corner Bakery North", billingEmail: owner.email },
+  });
+  expect(renamed.status(), await renamed.text()).toBe(200);
+}
+
+async function expectStillIn(page: Page, folder: string, names: string[]) {
+  await expect(page.getByText("Corner Bakery North").first()).toBeVisible({ timeout: 15_000 });
+  // Long enough for the page to have moved, had the sync moved it.
+  await page.waitForTimeout(1000);
+  await expect(page).toHaveURL(new RegExp(`collectionId=${folder}`));
+  await expectListed(page, names, { anyOrder: true });
+}
+
+test("in the admin console the shared folder you're in stays open when a bulk delete makes the vault sync", async ({
+  page,
+  request,
+}) => {
+  const owner = await realAccount(request, "select-stay");
+  const org = await realOrganization(request, owner, "Corner Bakery");
+  const ovens = await realCollection(request, owner, org, "Ovens");
+  const all = ["Flour order", "Gas meter", "Till"];
+  for (const name of all) await realLogin(request, owner, org, ovens, login(name));
+  await logIn(page, owner);
+  await openSharedFolder(page, org.id, "Ovens");
+  await expectListed(page, all, { anyOrder: true });
+  await rename(request, owner, org);
+
+  await box(page, "Gas meter").check();
+  await box(page, "Till").check();
+  await act(page, "Delete");
+  const confirm = page.getByRole("dialog", { name: "Delete 2 items" });
+  await confirm.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(toast(page, "Items sent to trash")).toBeVisible();
+
+  await expectStillIn(page, ovens, ["Flour order"]);
+});
+
+test("in the admin console the shared folder you're in stays open when a colleague confirms you in another organization", async ({
+  page,
+  request,
+}) => {
+  const owner = await realAccount(request, "select-stay-owner");
+  const admin = await realAccount(request, "select-stay-admin");
+  const org = await realOrganization(request, owner, "Corner Bakery");
+  const ovens = await realCollection(request, owner, org, "Ovens");
+  const all = ["Flour order", "Gas meter"];
+  for (const name of all) await realLogin(request, owner, org, ovens, login(name));
+  const cafe = await realOrganization(request, owner, "Harbor Cafe");
+  await realMember(request, owner, org, admin, [], { type: 1, permissions: {} });
+  await logIn(page, admin);
+  await openSharedFolder(page, org.id, "Ovens");
+  await expectListed(page, all, { anyOrder: true });
+  await rename(request, owner, org);
+
+  await realMember(request, owner, cafe, admin, []);
+
+  await expectStillIn(page, ovens, all);
+});
+
+// The folder that's gone had an empty page with the organization's name, as if none were left.
+test("in the admin console a shared folder that a colleague deletes while you're in it takes you to the ones that are left", async ({
+  page,
+  request,
+}) => {
+  const owner = await realAccount(request, "select-gone-owner");
+  const admin = await realAccount(request, "select-gone-admin");
+  const org = await realOrganization(request, owner, "Corner Bakery");
+  const ovens = await realCollection(request, owner, org, "Ovens");
+  await realCollection(request, owner, org, "Fridges");
+  await realLogin(request, owner, org, ovens, login("Flour order"));
+  await realMember(request, owner, org, admin, [], { type: 1, permissions: {} });
+  const own = await realPersonalLogin(request, admin, login("Bus pass"));
+  await logIn(page, admin);
+  await openSharedFolder(page, org.id, "Ovens");
+  await expectListed(page, ["Flour order"]);
+  // An item being typed there stays as it is while the page moves behind it.
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Login" }).click();
+  const form = page.getByRole("dialog", { name: "Add login" });
+  await form.getByRole("textbox", { name: /Item name/ }).fill("Gas meter");
+
+  const deleted = await request.delete(`/api/organizations/${org.id}/collections/${ovens}`, {
+    headers: auth(owner),
+  });
+  expect(deleted.status(), await deleted.text()).toBe(200);
+  // A bulk delete on another device of the admin's makes this browser sync.
+  const synced = await request.put("/api/ciphers/delete", {
+    headers: auth(admin),
+    data: { ids: [own] },
+  });
+  expect(synced.status(), await synced.text()).toBe(200);
+
+  await expect(page).not.toHaveURL(/(collectionId|sharedFolderId)=/);
+  // Long enough for the window to have closed, had the move closed it.
+  await page.waitForTimeout(1000);
+  await expect(form.getByRole("textbox", { name: /Item name/ })).toHaveValue("Gas meter");
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(form).toBeHidden();
+  await expect(box(page, "Fridges")).toBeVisible();
+  await expect(box(page, "Ovens")).toHaveCount(0);
+});
+
+test("in the admin console switching to another organization starts at its top level", async ({
+  page,
+  request,
+}) => {
+  const owner = await realAccount(request, "select-switch");
+  const bakery = await realOrganization(request, owner, "Corner Bakery");
+  const ovens = await realCollection(request, owner, bakery, "Ovens");
+  await realLogin(request, owner, bakery, ovens, login("Flour order"));
+  const cafe = await realOrganization(request, owner, "Harbor Cafe");
+  await realCollection(request, owner, cafe, "Coffee");
+  await logIn(page, owner);
+  await openSharedFolder(page, bakery.id, "Ovens");
+  await expectListed(page, ["Flour order"]);
+
+  // The menu's switcher.
+  const other = page.getByRole("link", { name: "Organization Harbor Cafe" });
+  if (!(await other.isVisible())) {
+    await page.getByLabel("Organization Corner Bakery", { exact: true }).first().click();
+  }
+  await other.click();
+
+  await expect(page).toHaveURL(new RegExp(`/organizations/${cafe.id}/`));
+  await expect(box(page, "Coffee")).toBeVisible();
+  await expect(box(page, "Ovens")).toHaveCount(0);
+  await expect(page).not.toHaveURL(/collectionId=/);
+});
+
 test("in the admin console several of an organization's items are added to another shared folder, deleted and restored together", async ({
   page,
   request,
