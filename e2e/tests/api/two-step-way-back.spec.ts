@@ -1,0 +1,193 @@
+// The two-step recovery code where a company requires two-step login, and "has
+// to set up two-step login" (DESIGN.md, "The two-step recovery code where a
+// company requires two-step login"), over the API, on a server of its own with
+// the new-device check on, as in production, and email: the emails when the
+// code starts a setup session (at most once an hour) and when its save is
+// done; and an admin's "Recover account" that resets someone's two-step login,
+// which marks them, so their new device gets a code by email at once, though
+// a rule covers them.
+import { type ChildProcess, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { type APIRequestContext, expect, request as apiRequest, test } from "@playwright/test";
+
+import { mailHttpPort, twoStepWayBackApiServerPort } from "../../paths.mjs";
+import { joinByEmail, waitForMessage } from "../mail/mailbox";
+
+import { type Account, Api, type Result, totp, withMasterPassword } from "./support";
+
+const e2eDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+test.describe.configure({ mode: "serial", timeout: 180_000 });
+
+let server: ChildProcess;
+let dataDir: string;
+let http: APIRequestContext;
+
+test.beforeAll(async () => {
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "keykeeper-e2e-two-step-way-back-api-"));
+  server = spawn(process.execPath, ["server.mjs"], {
+    cwd: e2eDir,
+    env: {
+      ...process.env,
+      KK_PORT: twoStepWayBackApiServerPort,
+      KK_DATA_DIR: dataDir,
+      // A SQLite file in either job: the tests read the mark in it (rows).
+      KK_SQLITE: "1",
+      KK_MAIL: "1",
+      KK_NEW_DEVICE: "1",
+    },
+    stdio: "ignore",
+  });
+  http = await apiRequest.newContext({
+    baseURL: `https://127.0.0.1:${twoStepWayBackApiServerPort}`,
+    ignoreHTTPSErrors: true,
+  });
+  await expect
+    .poll(async () => (await http.get("/alive").catch(() => null))?.status() ?? 0, { timeout: 60_000 })
+    .toBe(200);
+});
+
+test.afterAll(async () => {
+  await http?.dispose();
+  const exited = new Promise((resolve) => server.once("exit", resolve));
+  server.kill("SIGTERM");
+  await exited;
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+/** Reads the test server's database. */
+async function rows(statement: string, ...params: string[]): Promise<Record<string, unknown>[]> {
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(path.join(dataDir, "db.sqlite3"));
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    return db.prepare(statement).all(...params) as Record<string, unknown>[];
+  } finally {
+    db.close();
+  }
+}
+
+/** The messages to an address so far whose subject matches. */
+async function messages(to: string, subject: RegExp): Promise<number> {
+  const response = await fetch(`http://127.0.0.1:${mailHttpPort}/messages?to=${encodeURIComponent(to)}`);
+  return ((await response.json()) as { subject: string }[]).filter((m) => subject.test(m.subject)).length;
+}
+
+function expectSetup(result: Result) {
+  expect(result.status, JSON.stringify(result.body)).toBe(400);
+  expect(result.body.KeykeeperTwoStepSetup, JSON.stringify(result.body)).toMatch(/^[A-Za-z0-9_-]{43}$/);
+}
+
+async function requireIt(api: Api, owner: Account, orgId: string) {
+  const on = await api.call(
+    owner,
+    "PUT",
+    `/api/keykeeper/organizations/${orgId}/admin-two-step`,
+    withMasterPassword(owner, { required: true, everyone: false }),
+  );
+  expect(on.status, JSON.stringify(on.body)).toBe(200);
+}
+
+/** An authenticator app for someone, with the two-step recovery code its first method makes. */
+async function authenticatorWithCode(api: Api, who: Account): Promise<string> {
+  const started = await api.call(who, "POST", "/api/two-factor/get-authenticator", {
+    masterPasswordHash: who.password,
+  });
+  expect(started.status, JSON.stringify(started.body)).toBe(200);
+  const key = started.body.authenticator.key as string;
+  const on = await api.call(who, "POST", "/api/two-factor/authenticator", {
+    key,
+    token: totp(key),
+    userVerificationToken: started.body.userVerificationToken,
+  });
+  expect(on.status, JSON.stringify(on.body)).toBe(200);
+  expect(on.body.keykeeperRecoveryCode, JSON.stringify(on.body)).toBeTruthy();
+  return on.body.keykeeperRecoveryCode as string;
+}
+
+const STARTED = /Your two-step recovery code was used/;
+const SAVED = /Two-Step Login Recovered/;
+
+test("the code's setup session is emailed when it starts, at most once an hour, and its save is emailed when it's done", async () => {
+  const api = new Api(http);
+  const ana = await api.account("way-back-ana");
+  const code = await authenticatorWithCode(api, ana);
+  const orgId = await api.organization(ana, `Acme Dental ${randomUUID().slice(0, 6)}`);
+  await requireIt(api, ana, orgId);
+  const withCode = () => api.signIn(ana.email, ana.password, { twoFactorProvider: "8", twoFactorToken: code });
+
+  const first = await withCode();
+  expectSetup(first);
+  const message = await waitForMessage(ana.email, STARTED);
+  expect(message.text).toContain("Nothing has changed yet.");
+  expect(message.text).toContain("If it wasn't you, change your master password and make a new recovery code.");
+  expect(await messages(ana.email, SAVED)).toBe(0);
+
+  // Again within the hour: another session, and no second email.
+  const second = await withCode();
+  expectSetup(second);
+  await new Promise((resolve) => setTimeout(resolve, 3_000));
+  expect(await messages(ana.email, STARTED)).toBe(1);
+
+  // The save, in that session: the email that two-step login was recovered.
+  await api.turnOnAuthenticator({ token: second.body.KeykeeperTwoStepSetup as string }, ana.password);
+  await waitForMessage(ana.email, SAVED);
+  expect(await messages(ana.email, STARTED)).toBe(1);
+});
+
+test("an admin's reset of someone's two-step login marks them: their new device gets a code by email at once, then a setup session", async () => {
+  const api = new Api(http);
+  const owner = await api.account("way-back-owner");
+  await api.giveAuthenticator(owner);
+  const orgName = `Recovered Dental ${randomUUID().slice(0, 6)}`;
+  const orgId = await api.organization(owner, orgName);
+  await requireIt(api, owner, orgId);
+  const policy = await api.call(owner, "PUT", `/api/organizations/${orgId}/policies/8`, {
+    policy: { enabled: true, data: { autoEnrollEnabled: true } },
+  });
+  expect(policy.status, JSON.stringify(policy.body)).toBe(200);
+
+  // An admin with an authenticator app joins by email, enrolling in account
+  // recovery: nothing marks them.
+  const erin = await api.account("way-back-erin");
+  await api.giveAuthenticator(erin);
+  const memberId = await joinByEmail(api, owner, orgId, orgName, erin, { type: 1 });
+  const mark = () =>
+    rows("SELECT cause FROM two_step_setup_marks WHERE user_uuid = (SELECT uuid FROM users WHERE email = ?)", erin.email);
+  expect(await mark()).toEqual([]);
+
+  // She loses her phone; the owner resets her two-step login only.
+  const reset = await api.call(owner, "PUT", `/api/organizations/${orgId}/users/${memberId}/recover-account`, {
+    resetMasterPassword: false,
+    resetTwoFactor: true,
+  });
+  expect(reset.status, JSON.stringify(reset.body)).toBe(200);
+  expect(await mark()).toHaveLength(1);
+
+  // Her new device: nobody can approve it, and the rule covers her, but the
+  // mark has the check offer a code by email at once.
+  const device = randomUUID();
+  const signIn = (extra: Record<string, string> = {}) =>
+    api.signIn(erin.email, erin.password, { deviceIdentifier: device, ...extra });
+  const held = await signIn();
+  expect(held.status, JSON.stringify(held.body)).toBe(400);
+  const check = held.body.KeykeeperNewDeviceCheck;
+  expect(check, JSON.stringify(held.body)).toBeTruthy();
+  expect(check.email).toBe("now");
+  const sent = await http.post("/api/keykeeper/new-device-check/email", { data: { id: check.id, token: check.token } });
+  expect(sent.status(), await sent.text()).toBe(200);
+  const mail = await waitForMessage(erin.email, /Your code to sign in on a new device/);
+  const emailed = /\b(\d{8})\b/.exec(mail.text)?.[1];
+  expect(emailed, mail.text).toBeTruthy();
+
+  // The code passes the check, and the sign-in gets a setup session, with the
+  // device's token.
+  const passed = await signIn({ newDeviceOtp: emailed! });
+  expectSetup(passed);
+  expect(passed.body.TwoFactorToken, JSON.stringify(passed.body)).toBeTruthy();
+});

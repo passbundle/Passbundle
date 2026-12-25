@@ -233,6 +233,8 @@ export const outageServerPort = process.env.KK_OUTAGE_SERVER_PORT ?? "8290";
 // two-step recovery code where a company requires two-step login
 // (tests/two-step-way-back.spec.ts).
 export const twoStepWayBackServerPort = process.env.KK_TWO_STEP_WAY_BACK_SERVER_PORT ?? "8296";
+// And one for its API tests, with the same settings and a SQLite file they read.
+export const twoStepWayBackApiServerPort = process.env.KK_TWO_STEP_WAY_BACK_API_SERVER_PORT ?? "8297";
 // Tier 2 in Google Chrome (chrome/, playwright.chrome.config.ts): the site
 // with passkeys whose checks we didn't write (chrome/relying-party.mjs),
 // which Chrome reaches as www.harbor-books.test over HTTPS.
