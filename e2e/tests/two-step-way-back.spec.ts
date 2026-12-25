@@ -8,7 +8,11 @@
 // her recovery code on the "Recover two-step login" page from a browser she
 // has never used, is taken to set up a new authenticator app, and signs in
 // with it; and given up halfway, the code works again, from a new browser and
-// from the same one.
+// from the same one. And a legacy contact's takeover (DESIGN.md, "Legacy
+// contacts"), the grantor's mailbox never opened: the device token the
+// takeover gives the contact's browser lets them sign in to the account there,
+// a family member's straight to the vault, and a Business's only owner's
+// through setting up two-step login to the company's vault.
 import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -28,8 +32,16 @@ import {
 import { twoStepWayBackServerPort } from "../paths.mjs";
 
 import { totp } from "./api/support";
+import { waitForMessage } from "./mail/mailbox";
 import { type WebUser } from "./support/web";
-import { encrypt, newOrganizationKeys, realAccount } from "./support/vault-crypto";
+import {
+  encrypt,
+  newOrganizationKeys,
+  type RealAccount,
+  realAccount,
+  realPersonalLogin,
+  wrapLegacyContactKey,
+} from "./support/vault-crypto";
 
 const e2eDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const server = `https://127.0.0.1:${twoStepWayBackServerPort}`;
@@ -84,7 +96,7 @@ async function newBrowser(browser: Browser): Promise<{ context: BrowserContext; 
 async function businessOwner(
   name: string,
   business: string,
-): Promise<{ who: WebUser; code: string; key: string }> {
+): Promise<{ who: WebUser; code: string; key: string; account: RealAccount }> {
   const owner = await realAccount(api, name);
   const headers = { Authorization: `Bearer ${owner.token}` };
   const started = await (
@@ -118,6 +130,7 @@ async function businessOwner(
     who: { email: owner.email, name, password: owner.password },
     code: turnedOn.keykeeperRecoveryCode,
     key,
+    account: owner,
   };
 }
 
@@ -255,4 +268,175 @@ test("the only owner can't turn off her last authenticator app, and moves to a n
   await later.page.getByRole("button", { name: "Continue" }).click();
   await later.page.waitForURL(/#\/vault/);
   await later.context.close();
+});
+
+/**
+ * `contact` is `grantor`'s legacy contact for Takeover, approved, over the API
+ * with real keys as the web vaults do it: named, accepted from the emailed
+ * invitation, confirmed with the grantor's user key wrapped to the contact's
+ * own quantum-safe key, asked for, and approved by the grantor.
+ */
+async function approvedContact(grantor: RealAccount, contact: RealAccount) {
+  const as = (who: RealAccount) => ({ Authorization: `Bearer ${who.token}` });
+  const invited = await api.post("/api/emergency-access/invite", {
+    headers: as(grantor),
+    data: { email: contact.email, type: 1, waitTimeDays: 7 },
+  });
+  expect(invited.status(), await invited.text()).toBe(200);
+  const message = await waitForMessage(contact.email, /Emergency access for/);
+  const address = /https?:\/\/\S*accept-emergency\S*/.exec(message.text)![0];
+  const link = new URLSearchParams(address.slice(address.indexOf("?") + 1));
+  const id = link.get("id")!;
+  const step = async (who: RealAccount, what: string, data?: object) => {
+    const answer = await api.post(`/api/emergency-access/${id}/${what}`, { headers: as(who), data });
+    expect(answer.status(), `${what}: ${await answer.text()}`).toBe(200);
+  };
+  await step(contact, "accept", { token: link.get("token") });
+  await step(grantor, "confirm", { key: wrapLegacyContactKey(contact, id, grantor.userId, grantor.userKey) });
+  await step(contact, "initiate");
+  await step(grantor, "approve");
+}
+
+/**
+ * The contact signs in to their own account in a browser they've never used:
+ * held by the new-device check, and approved, with the number the browser
+ * shows, from the session they're signed in with elsewhere.
+ */
+async function contactSignsIn(browser: Browser, contact: RealAccount) {
+  const { context, page } = await newBrowser(browser);
+  await signIn(page, contact.email, contact.password);
+  await page.waitForURL(/#\/device-verification/, { timeout: 30_000 });
+  const shown = page.getByTestId("keykeeper-new-device-number");
+  await expect(shown).toHaveText(/^\s*[1-9][0-9]\s*$/);
+  const number = (await shown.innerText()).trim();
+  const headers = { Authorization: `Bearer ${contact.token}` };
+  const checks = await (await api.get("/api/keykeeper/new-device-checks", { headers })).json();
+  expect(checks.data, JSON.stringify(checks)).toHaveLength(1);
+  const approved = await api.post(`/api/keykeeper/new-device-checks/${checks.data[0].id}/approve`, {
+    headers,
+    data: { number },
+  });
+  expect(approved.status(), await approved.text()).toBe(200);
+  await page.waitForURL(/#\/vault/, { timeout: 30_000 });
+  return { context, page };
+}
+
+/** The web vault's sign-in, up to the point the server answers. */
+async function signIn(page: Page, email: string, password: string) {
+  await page.goto("/#/login");
+  await page.getByLabel(/Email address/).fill(email);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("textbox", { name: /Master password/ }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+/**
+ * The contact takes over in their web vault: a new master password, saved
+ * once the leaked-password check (a stand-in for the service here) says it's
+ * in no list.
+ */
+async function takeOver(context: BrowserContext, page: Page, grantorEmail: string, password: string) {
+  await context.route("https://api.pwnedpasswords.com/**", async (route) => {
+    const prefix = new URL(route.request().url()).pathname.slice("/range/".length);
+    const lines = Array.from(
+      { length: 400 },
+      (_, i) => `${prefix}${i}`.padEnd(35, "0").slice(0, 35).toUpperCase() + ":0",
+    );
+    await route.fulfill({
+      status: 200,
+      contentType: "text/plain",
+      headers: { "access-control-allow-origin": "*" },
+      body: lines.join("\r\n"),
+    });
+  });
+  await page.goto("/#/settings/emergency-access");
+  const row = page.getByRole("row").filter({ hasText: grantorEmail });
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  await row.getByRole("button", { name: "Options" }).click();
+  await page.getByRole("menuitem", { name: "Takeover" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: /^New master password/ }).first().fill(password);
+  await dialog.getByRole("textbox", { name: /Confirm new master password/ }).fill(password);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden({ timeout: 60_000 });
+}
+
+test("a spouse takes over a family member's account and signs in to it from the same browser, while another browser waits for a code by email", async ({
+  browser,
+}) => {
+  // Paul is in his family's organization, and has something of his own.
+  const paul = await realAccount(api, "takeover-paul");
+  const family = newOrganizationKeys(paul);
+  const made = await api.post("/api/keykeeper/organizations", {
+    headers: { Authorization: `Bearer ${paul.token}` },
+    data: {
+      name: "The Lopez family",
+      preset: "family",
+      billingEmail: paul.email,
+      collectionName: encrypt(family.key, "Family"),
+      ...family.body,
+    },
+  });
+  expect(made.status(), await made.text()).toBe(200);
+  await realPersonalLogin(api, paul, {
+    name: "Credit union",
+    username: "paul@credit-union.test",
+    password: "not-a-real-password-2",
+    uri: "https://credit-union.test",
+  });
+  const rosa = await realAccount(api, "takeover-rosa");
+  await approvedContact(paul, rosa);
+
+  const rosas = await contactSignsIn(browser, rosa);
+  const newPassword = "rosa picked this long sentence for the family vault 9";
+  await takeOver(rosas.context, rosas.page, paul.email, newPassword);
+
+  // Another browser: a new device to Paul's account, which every session of
+  // his has left, so only a code by email would let it in.
+  const elsewhere = await newBrowser(browser);
+  await signIn(elsewhere.page, paul.email, newPassword);
+  await elsewhere.page.waitForURL(/#\/device-verification/, { timeout: 30_000 });
+  await expect(elsewhere.page.getByTestId("keykeeper-new-device-send-code")).toBeVisible();
+  await elsewhere.context.close();
+
+  // Rosa's browser, in a new tab: straight to Paul's vault.
+  const tab = await rosas.context.newPage();
+  await signIn(tab, paul.email, newPassword);
+  await tab.waitForURL(/#\/vault/, { timeout: 30_000 });
+  await expect(tab.getByText("Credit union")).toBeVisible({ timeout: 60_000 });
+  await rosas.context.close();
+});
+
+test("a legacy contact takes over a Business's only owner's account, sets up two-step login, and opens the company's vault", async ({
+  browser,
+}) => {
+  const { who: dana, account } = await businessOwner("takeover-dana", "Birch Dental");
+  const eli = await realAccount(api, "takeover-eli");
+  await approvedContact(account, eli);
+
+  const elis = await contactSignsIn(browser, eli);
+  const newPassword = "eli picked this long sentence for the dental vault 4";
+  await takeOver(elis.context, elis.page, dana.email, newPassword);
+
+  // In Eli's browser, in a new tab: Dana's account, whose role requires two-step
+  // login, goes on to set it up.
+  const tab = await elis.context.newPage();
+  const taken: WebUser = { ...dana, password: newPassword };
+  await signIn(tab, dana.email, newPassword);
+  const key = await startSettingUp(tab, taken);
+  await tab.getByTestId("two-step-setup-code").fill(totp(key, Date.now()));
+  await tab.getByRole("button", { name: "Turn on" }).click();
+  await expect(tab.getByTestId("two-step-setup-done")).toBeVisible();
+  await tab.getByTestId("two-step-setup-continue").click();
+  await tab.waitForURL(/#\/login/);
+
+  // Signed in with the new authenticator app: the company's vault.
+  await signIn(tab, dana.email, newPassword);
+  await tab.waitForURL(/#\/2fa/);
+  await tab.getByRole("textbox", { name: /Verification code/ }).fill(totp(key, Date.now() + 30_000));
+  await tab.getByRole("button", { name: "Continue" }).click();
+  await tab.waitForURL(/#\/vault/);
+  await expect(tab.getByText("Birch Dental").first()).toBeVisible({ timeout: 60_000 });
+  await expect(tab.getByText("Everyone").first()).toBeVisible();
+  await elis.context.close();
 });
