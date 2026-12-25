@@ -386,7 +386,7 @@ test("a join with a family's invite link emails its owners, waiting for a tap or
   expect((await join(cy, 2)).status).toBe(200);
   const joined = await waitForMessage(owner.email, new RegExp(`^${cy.email} joined ${family}$`));
   expect(flat(joined)).toContain(`${cy.email} joined ${family} with your invite link.`);
-  expect(flat(joined)).toContain("They get access without anyone confirming them.");
+  expect(flat(joined)).toContain("They get access once an owner or admin has PassBundle open in a browser. Nobody has to confirm them.");
 
   // Invited by email and not accepted yet: the link won't take the invitation.
   const invite = await api.call(owner, "POST", `/api/organizations/${orgId}/users/invite`, {
