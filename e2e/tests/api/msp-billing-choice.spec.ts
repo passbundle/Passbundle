@@ -242,8 +242,9 @@ test.describe("where plans are enforced", () => {
     const own = await planInSync(api, owner, acme);
     expect(own).toMatchObject({ plan: "business", state: "trial", coveredBy: null, canManage: true, canPay: true });
     const trialEnds = new Date(own.freeUntil).getTime();
-    expect(trialEnds).toBeGreaterThanOrEqual(before - 1000 + 30 * DAY);
-    expect(trialEnds).toBeLessThanOrEqual(after + 1000 + 30 * DAY);
+    // PLAN_TRIAL_DAYS as the server ships it: 60 days.
+    expect(trialEnds).toBeGreaterThanOrEqual(before - 1000 + 60 * DAY);
+    expect(trialEnds).toBeLessThanOrEqual(after + 1000 + 60 * DAY);
     expect((await api.call(owner, "GET", asked)).status).toBe(200);
     // The MSP's admins are owners of every client, so they still see it.
     expect((await api.call(admin, "GET", asked)).status).toBe(200);
