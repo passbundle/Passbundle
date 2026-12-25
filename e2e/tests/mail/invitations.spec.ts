@@ -188,14 +188,20 @@ test("names show where members are listed, and someone without one has none rath
   const [ben, cy] = [at("ben"), at("cy")];
   const forBen = await people.invites(owner, orgId, ben, "user");
   const forCy = await people.invites(owner, orgId, cy, "user");
-  await people.signUp(ben, forBen, { keykeeperName: "Ben Okafor" });
-  await people.signUp(cy, forCy);
-
-  const members = (await people.api.members(owner, orgId)) as unknown as { email: string; name: string | null }[];
-  const nameOf = (email: string) => members.find((m) => m.email === email)!.name;
-  expect(nameOf(ben)).toBe("Ben Okafor");
-  expect(nameOf(cy)).toBeNull();
-  expect(nameOf(owner.email)).toBeNull();
+  const names = async () => {
+    const members = (await people.api.members(owner, orgId)) as unknown as { email: string; name: string | null }[];
+    return Object.fromEntries(members.map((m) => [m.email, m.name]));
+  };
+  const accounts = [
+    [await people.signUp(ben, forBen, { keykeeperName: "Ben Okafor" }), forBen],
+    [await people.signUp(cy, forCy), forCy],
+  ] as const;
+  // An invitation shows only the address it went to until its person takes it.
+  expect(await names()).toEqual({ [owner.email]: null, [ben]: null, [cy]: null });
+  for (const [account, invitation] of accounts) {
+    await people.accepts(owner, orgId, account, invitation);
+  }
+  expect(await names()).toEqual({ [owner.email]: null, [ben]: "Ben Okafor", [cy]: null });
 
   // Longer than a name may be, it's refused, and no account is made.
   const long = at("long");

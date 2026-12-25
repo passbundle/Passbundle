@@ -193,19 +193,23 @@ test("a business's new member is told who could reset their master password, or 
     "If you forget your master password, Harbor Print Co's owners and admins can reset it, once you've been let in.",
   );
   await makeAccount(page, linkIn(forBen.mail), "Ben Okafor");
-  await waitForMessage(ben, /^Welcome/);
-  // Asked once, the same on every device: his name shows where members are listed.
-  const members = (await people.api.members(owner, covered)) as unknown as { email: string; name: string }[];
-  expect(members.find((m) => m.email === ben)!.name).toBe("Ben Okafor");
+  // Asked once, the same on every device: his name shows where members are
+  // listed, once his new account has taken the invitation, right after it's made.
+  await skipImport(page);
+  const listedName = async () => {
+    const members = (await people.api.members(owner, covered)) as unknown as { email: string; name: string | null }[];
+    return members.find((m) => m.email === ben)!.name;
+  };
+  await expect.poll(listedName).toBe("Ben Okafor");
 
   const context = await browser.newContext({ baseURL: familyWeekServer, ignoreHTTPSErrors: true });
   try {
     const cy = await context.newPage();
     const forCy = await people.invites(owner, uncovered, at("cy"), "user");
     await makeAccount(cy, linkIn(forCy.mail));
-    // Nobody could reset hers: it said so, and the vault says it again.
-    await cy.waitForURL(/#\/(setup-import|vault)/, { timeout: 30_000 });
-    await cy.goto("/#/vault");
+    // Nobody could reset hers: it said so, and the vault says it again, after
+    // the offer to import that comes before it the first time.
+    await skipImport(cy);
     const reminder = cy.getByTestId("way-back-reminder");
     await expect(reminder).toContainText("If you forget your master password, nobody can reset it for you.");
     await reminder.getByRole("link", { name: "Make a recovery code" }).click();
@@ -225,7 +229,7 @@ test("someone making their own organization with no way back is told its account
   const email = at("rosa");
   const rosa = await people.invites(dana, await people.business(dana, "Harbor Signs", false), email, "user");
   await makeAccount(page, linkIn(rosa.mail), "Rosa Diaz");
-  await page.waitForURL(/#\/(setup-import|vault)/, { timeout: 30_000 });
+  await skipImport(page);
   await giveAuthenticator(request, { email, password: PASSWORD });
 
   // The page that promises account recovery says whom it doesn't cover.
@@ -288,12 +292,13 @@ test("a recovery code made later ends the reminder", async ({ page }) => {
   const dana = await people.person(at("dana"));
   const joined = await people.invites(dana, await people.business(dana, "Harbor Signs", false), at("tess"), "user");
   await makeAccount(page, linkIn(joined.mail));
-  await page.waitForURL(/#\/(setup-import|vault)/, { timeout: 30_000 });
-  await page.goto("/#/vault");
+  await skipImport(page);
   await page.getByTestId("way-back-reminder").getByRole("link", { name: "Make a recovery code" }).click();
   await page.getByTestId("getting-back-in-make-code").click();
-  await page.getByLabel(/Master password/).last().fill(PASSWORD);
-  await page.getByRole("button", { name: "Continue" }).last().click();
+  const prompt = page.getByRole("dialog").filter({ has: page.getByLabel(/Master password/) });
+  await prompt.getByLabel(/Master password/).fill(PASSWORD);
+  await prompt.getByRole("button", { name: "Submit" }).click();
+  await expect(prompt).toHaveCount(0);
   await saveRecoveryCode(page);
   await expect(page.getByTestId("getting-back-in-code-made-on")).toBeVisible();
   await page.goto("/#/vault");
@@ -314,8 +319,8 @@ test("the business's own pages name things in words its people know: a policy in
   await page.goto("/#/tools/import");
   const format = page.getByRole("combobox", { name: /File format/ });
   await format.click();
-  await format.pressSequentially("Chrome (csv)");
-  await page.getByRole("option", { name: "Chrome (csv)", exact: true }).click();
+  await format.pressSequentially("Chrome");
+  await page.getByRole("option", { name: "Chrome", exact: true }).click();
   await page
     .getByRole("textbox", { name: /copy\/paste the import file contents/i })
     .fill("name,url,username,password,note\n,https://www.paper-supplier.example/login,maria,hunter2 42,\n");
