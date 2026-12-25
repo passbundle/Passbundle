@@ -12,7 +12,10 @@
 // contacts"), the grantor's mailbox never opened: the device token the
 // takeover gives the contact's browser lets them sign in to the account there,
 // a family member's straight to the vault, and a Business's only owner's
-// through setting up two-step login to the company's vault.
+// through setting up two-step login to the company's vault. And an admin whose
+// owner's Recover account gave her a new master password and reset her
+// two-step login at once: she sets up two-step login first, then chooses her
+// own master password, then her vault opens.
 import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -32,15 +35,19 @@ import {
 import { twoStepWayBackServerPort } from "../paths.mjs";
 
 import { totp } from "./api/support";
-import { waitForMessage } from "./mail/mailbox";
+import { inviteParams, waitForMessage } from "./mail/mailbox";
+import { chooseOwnPassword, expectChoosesOwn, notInAnyLeak } from "./support/recovered";
 import { type WebUser } from "./support/web";
 import {
   encrypt,
+  masterKeys,
   newOrganizationKeys,
   type RealAccount,
   realAccount,
   realPersonalLogin,
+  wrapForRecovery,
   wrapLegacyContactKey,
+  wrapOrganizationKey,
 } from "./support/vault-crypto";
 
 const e2eDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -96,7 +103,13 @@ async function newBrowser(browser: Browser): Promise<{ context: BrowserContext; 
 async function businessOwner(
   name: string,
   business: string,
-): Promise<{ who: WebUser; code: string; key: string; account: RealAccount }> {
+): Promise<{
+  who: WebUser;
+  code: string;
+  key: string;
+  account: RealAccount;
+  org: { id: string; key: Buffer; kem: ReturnType<typeof newOrganizationKeys>["kem"] };
+}> {
   const owner = await realAccount(api, name);
   const headers = { Authorization: `Bearer ${owner.token}` };
   const started = await (
@@ -131,6 +144,7 @@ async function businessOwner(
     code: turnedOn.keykeeperRecoveryCode,
     key,
     account: owner,
+    org: { id: made.id, key: made.key, kem: made.kem },
   };
 }
 
@@ -439,4 +453,128 @@ test("a legacy contact takes over a Business's only owner's account, sets up two
   await expect(tab.getByText("Birch Dental").first()).toBeVisible({ timeout: 60_000 });
   await expect(tab.getByText("Everyone").first()).toBeVisible();
   await elis.context.close();
+});
+
+/** An authenticator app for an account, as the web vault's settings turn one on, with its session. */
+async function turnOnAuthenticator(account: RealAccount): Promise<string> {
+  const headers = { Authorization: `Bearer ${account.token}` };
+  const started = await (
+    await api.post("/api/two-factor/get-authenticator", { headers, data: { masterPasswordHash: account.passwordHash } })
+  ).json();
+  const key = started.authenticator.key as string;
+  const on = await api.post("/api/two-factor/authenticator", {
+    headers,
+    data: { key, token: totp(key, Date.now()), userVerificationToken: started.userVerificationToken },
+  });
+  expect(on.status(), await on.text()).toBe(200);
+  return key;
+}
+
+/**
+ * An authenticator app's code for a time step after `used`, the last one the
+ * server took: it takes each step once. Waits for the clock when it has to.
+ */
+async function codeAfter(page: Page, key: string, used: number): Promise<{ code: string; step: number }> {
+  for (;;) {
+    const step = Math.floor(Date.now() / 30_000) + 1;
+    if (step > used) {
+      return { code: totp(key, step * 30_000), step };
+    }
+    await page.waitForTimeout(2_000);
+  }
+}
+
+test("an admin whose owner gave her a new master password and reset her two-step login sets it up, then chooses her own, then opens her vault", async ({
+  browser,
+}) => {
+  const { account: olivia, org } = await businessOwner("both-olivia", "Juniper Dental");
+  const asOlivia = { Authorization: `Bearer ${olivia.token}` };
+  const policy = await api.put(`/api/organizations/${org.id}/policies/8`, {
+    headers: asOlivia,
+    data: { policy: { enabled: true, data: { autoEnrollEnabled: true } } },
+  });
+  expect(policy.status(), await policy.text()).toBe(200);
+
+  // Mia: an authenticator app, something of her own, and an admin of Juniper
+  // Dental, which requires two-step login of its admins, enrolled in account
+  // recovery.
+  const mia = await realAccount(api, "both-mia");
+  await turnOnAuthenticator(mia);
+  await realPersonalLogin(api, mia, {
+    name: "Mia's own bank",
+    username: "mia",
+    password: "bank-secret",
+    uri: "https://bank.example.test",
+  });
+  const invited = await api.post(`/api/organizations/${org.id}/users/invite`, {
+    headers: asOlivia,
+    data: { emails: [mia.email], type: 1, collections: [], groups: [], permissions: {} },
+  });
+  expect(invited.status(), await invited.text()).toBe(200);
+  const link = inviteParams(await waitForMessage(mia.email, /Join Juniper Dental/));
+  const place = `/api/organizations/${org.id}/users/${link.get("organizationUserId")}`;
+  const accepted = await api.post(`${place}/accept`, {
+    headers: { Authorization: `Bearer ${mia.token}` },
+    data: { token: link.get("token"), resetPasswordKey: wrapForRecovery(org, mia.userId, mia.userKey) },
+  });
+  expect(accepted.status(), await accepted.text()).toBe(200);
+  const confirmed = await api.post(`${place}/confirm`, {
+    headers: asOlivia,
+    data: { key: wrapOrganizationKey(mia, org.id, org.key) },
+  });
+  expect(confirmed.status(), await confirmed.text()).toBe(200);
+
+  // Olivia's Recover account: a new master password, and two-step login reset.
+  const GIVEN = "a passphrase Olivia made up for Mia 2026";
+  const OWN = "only Mia knows this passphrase now 2026";
+  const given = masterKeys(mia.email, GIVEN);
+  const recovered = await api.put(`${place}/recover-account`, {
+    headers: asOlivia,
+    data: {
+      newMasterPasswordHash: given.passwordHash,
+      key: encrypt(given.stretched, mia.userKey),
+      resetMasterPassword: true,
+      resetTwoFactor: true,
+    },
+  });
+  expect(recovered.status(), await recovered.text()).toBe(200);
+
+  // A browser she has never used: every session of hers ended with the
+  // recovery, so a code by email lets it in, as it does after a reset.
+  const { context, page } = await newBrowser(browser);
+  await notInAnyLeak(context);
+  await signIn(page, mia.email, GIVEN);
+  await page.waitForURL(/#\/device-verification/, { timeout: 30_000 });
+  await page.getByTestId("keykeeper-new-device-send-code").click();
+  const mail = await waitForMessage(mia.email, /Your code to sign in on a new device/);
+  await page.getByTestId("keykeeper-new-device-code").fill(/\b(\d{8})\b/.exec(mail.text)![1]);
+  await page.getByRole("button", { name: "Continue signing in" }).click();
+
+  // First two-step login.
+  const key = await startSettingUp(page, { email: mia.email, name: "both-mia", password: GIVEN });
+  const setUp = await codeAfter(page, key, 0);
+  await page.getByTestId("two-step-setup-code").fill(setUp.code);
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByTestId("two-step-setup-done")).toBeVisible();
+  await page.getByTestId("two-step-setup-continue").click();
+  await page.waitForURL(/#\/login/);
+
+  // Then her own master password.
+  await signIn(page, mia.email, GIVEN);
+  await page.waitForURL(/#\/2fa/);
+  const second = await codeAfter(page, key, setUp.step);
+  await page.getByRole("textbox", { name: /Verification code/ }).fill(second.code);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expectChoosesOwn(page);
+  await chooseOwnPassword(page, GIVEN, OWN);
+
+  // Then her vault.
+  await signIn(page, mia.email, OWN);
+  await page.waitForURL(/#\/2fa/);
+  const third = await codeAfter(page, key, second.step);
+  await page.getByRole("textbox", { name: /Verification code/ }).fill(third.code);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.waitForURL(/#\/vault/, { timeout: 30_000 });
+  await expect(page.getByText("Mia's own bank").first()).toBeVisible({ timeout: 60_000 });
+  await context.close();
 });
