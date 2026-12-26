@@ -396,6 +396,18 @@ test("nobody recovers their own account, for two-step login or the master passwo
     );
   }
 
+  // Nothing changed for her: her session goes on, her authenticator app is
+  // still on, and her master password still signs her in, with it.
+  const methods = await api.call(gail, "GET", "/api/two-factor");
+  expect(methods.status, JSON.stringify(methods.body)).toBe(200);
+  expect((methods.body as { data: { type: number; enabled: boolean }[] }).data).toContainEqual(
+    expect.objectContaining({ type: 0, enabled: true }),
+  );
+  const asked = await api.signIn(gail.email, gail.password);
+  expect(asked.status, JSON.stringify(asked.body)).toBe(400);
+  expect(asked.body, "her password, then her authenticator app").toHaveProperty(["TwoFactorProviders2", "0"]);
+  await api.logIn(gail.email, gail.password);
+
   const theirs = await api.call(owner, "PUT", `/api/organizations/${orgId}/users/${gailId}/recover-account`, {
     resetMasterPassword: false,
     resetTwoFactor: true,
