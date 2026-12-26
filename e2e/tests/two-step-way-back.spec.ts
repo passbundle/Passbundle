@@ -675,7 +675,13 @@ test("an owner whose open vault a two-step rule signs out reads who requires it 
   });
   expect(confirmed.status(), await confirmed.text()).toBe(200);
 
-  // Her vault open, in a browser she has never used: a code by email lets it in.
+  // Her vault open, in a browser she has never used. Her other sessions end
+  // first, so no device of hers can approve it and a code by email lets it in.
+  const ended = await api.post("/api/accounts/security-stamp", {
+    headers: { Authorization: `Bearer ${opal.token}` },
+    data: { masterPasswordHash: opal.passwordHash },
+  });
+  expect(ended.status(), await ended.text()).toBe(200);
   const { context, page } = await newBrowser(browser);
   await signIn(page, opal.email, opal.password);
   await page.waitForURL(/#\/device-verification/, { timeout: 30_000 });
