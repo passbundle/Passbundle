@@ -176,7 +176,14 @@ test("a legacy contact confirmed after an 8-word phrase views the grantor's item
     });
   });
   await takeover.getByRole("button", { name: "Save" }).click();
-  await expect(takeover).toBeHidden({ timeout: 60_000 });
+  // Where to sign in to it first, in a window that stays until it's read.
+  const done = heir.page.getByRole("dialog").filter({ hasText: "Sign in to their account in this browser first." });
+  await expect(done).toContainText(
+    "Sign in to their account in this browser first. After that, your other devices can get in too.",
+    { timeout: 60_000 },
+  );
+  await done.getByRole("button", { name: "Ok" }).click();
+  await expect(heir.page.getByRole("dialog")).toHaveCount(0);
   expect(sent).toHaveLength(1);
 
   await grantor.context.close();

@@ -202,10 +202,10 @@ test("a family's owner shares the link: one person gets in with one tap, the nex
   // family's shared folders, and suggests a second owner.
   await owner.page.goto("/#/settings/emergency-access");
   await expect(owner.page.getByTestId("keykeeper-takeover-and-families")).toContainText(
-    "In a family where you're the only owner, it includes the family's shared folders, and your contact becomes its owner.",
+    "Where you're the only owner of a company or a family, your contact becomes its owner, with its shared folders.",
   );
   await expect(owner.page.getByTestId("keykeeper-takeover-and-families")).toContainText(
-    "Make a second adult in your family an owner too.",
+    "To keep it with someone you choose, make a second person an owner too.",
   );
 
   for (const someone of [owner, ben, cy]) {

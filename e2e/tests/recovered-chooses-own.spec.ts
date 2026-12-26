@@ -137,9 +137,13 @@ test("a member whose company recovered their account can't reach their vault, in
   await dialog.getByLabel(/^New master password/).fill(GIVEN);
   await dialog.getByLabel(/^Confirm new master password/).fill(GIVEN);
   await dialog.getByRole("button", { name: "Save" }).click();
+  // What to tell her stays on screen in a window of its own until it's closed
+  // ("Recover account, and what comes next").
+  const done = admin.getByRole("dialog").filter({ hasText: "Now give them the new master password." });
   await expect(
-    admin.getByText("Account recovered. Now give them the new master password. They'll choose their own when they sign in."),
+    done.getByText("Account recovered. Now give them the new master password. They'll choose their own when they sign in."),
   ).toBeVisible();
+  await done.getByRole("button", { name: "Ok" }).click();
   await expect(dialog).toBeHidden();
   await ownerContext.close();
   await waitForMessage(mia.email, new RegExp(`^${orgName} recovered your`));
