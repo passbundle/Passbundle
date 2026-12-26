@@ -257,8 +257,9 @@ test("the only owner can't turn off her last authenticator app, and moves to a n
   const dialog = laptop.page.getByRole("dialog").filter({ has: laptop.page.getByRole("button", { name: "Turn off" }) });
   await dialog.getByRole("button", { name: "Turn off" }).click();
   await laptop.page.getByRole("dialog").getByRole("button", { name: "Yes" }).click();
+  // In a warning callout, whose label for screen readers comes first.
   const refused = dialog.getByTestId("two-step-last-method");
-  await expect(refused).toHaveText(
+  await expect(refused).toContainText(
     "Harbor Print requires two-step login, so this can't be turned off yet. Add a passkey or a security key first. New phone? Scan the code above with it. Lost the old one? Sign out, then use your two-step recovery code when you sign in, so the old one stops working.",
   );
   await laptop.page.waitForTimeout(7_000);
