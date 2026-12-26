@@ -646,3 +646,57 @@ test("an only owner's Recover account on her own row shows her own ways back, an
   await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
   await context.close();
 });
+
+test("an owner whose open vault a two-step rule signs out reads who requires it on the sign-in page, and signing in again sets it up", async ({
+  browser,
+}) => {
+  const { account: olivia, org } = await businessOwner("out-olivia", "Harbor Print Co.");
+  const asOlivia = { Authorization: `Bearer ${olivia.token}` };
+
+  // Opal: no two-step login, a member of Harbor Print Co., which requires it
+  // only of its admins.
+  const opal = await realAccount(api, "out-opal");
+  const invited = await api.post(`/api/organizations/${org.id}/users/invite`, {
+    headers: asOlivia,
+    data: { emails: [opal.email], type: 2, collections: [], groups: [], permissions: {} },
+  });
+  expect(invited.status(), await invited.text()).toBe(200);
+  const link = inviteParams(await waitForMessage(opal.email, /Join Harbor Print Co/));
+  const place = `/api/organizations/${org.id}/users/${link.get("organizationUserId")}`;
+  const accepted = await api.post(`${place}/accept`, {
+    headers: { Authorization: `Bearer ${opal.token}` },
+    data: { token: link.get("token") },
+  });
+  expect(accepted.status(), await accepted.text()).toBe(200);
+  const confirmed = await api.post(`${place}/confirm`, {
+    headers: asOlivia,
+    data: { key: wrapOrganizationKey(opal, org.id, org.key) },
+  });
+  expect(confirmed.status(), await confirmed.text()).toBe(200);
+
+  // Her vault open, in a browser she has never used: a code by email lets it in.
+  const { context, page } = await newBrowser(browser);
+  await signIn(page, opal.email, opal.password);
+  await page.waitForURL(/#\/device-verification/, { timeout: 30_000 });
+  await page.getByTestId("keykeeper-new-device-send-code").click();
+  const mail = await waitForMessage(opal.email, /Your code to sign in on a new device/);
+  await page.getByTestId("keykeeper-new-device-code").fill(/\b(\d{8})\b/.exec(mail.text)![1]);
+  await page.getByRole("button", { name: "Continue signing in" }).click();
+  await page.waitForURL(/#\/vault/, { timeout: 30_000 });
+
+  // Olivia makes her an owner: the rule covers her now, and she has no method.
+  const owner = await api.put(place, {
+    headers: asOlivia,
+    data: { type: 0, collections: [], groups: [], permissions: {} },
+  });
+  expect(owner.status(), await owner.text()).toBe(200);
+  await page.waitForURL(/#\/login/, { timeout: 30_000 });
+  await expect(page.getByTestId("keykeeper-signed-out")).toHaveText(
+    "Harbor Print Co. requires two-step login. Sign in again to set it up.",
+  );
+
+  // Signing in again sets it up.
+  await signInAgain(page, opal.email, opal.password);
+  await startSettingUp(page, { email: opal.email, name: "out-opal", password: opal.password });
+  await context.close();
+});
