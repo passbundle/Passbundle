@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
-import { menu, reloadVault, signUp, signUpWithAuthenticator, webUserFor } from "./support/web";
+import { menu, openAdminFolder, reloadVault, signUp, signUpWithAuthenticator, webUserFor } from "./support/web";
 
 const sha1 = (text: string) => createHash("sha1").update(text).digest("hex").toUpperCase();
 
@@ -96,16 +96,7 @@ async function cutOff(context: BrowserContext) {
 
 /** Adds a login to a client's Everyone folder from its admin console. */
 async function addClientLogin(page: Page, clientUrl: string, name: string, password: string) {
-  await page.goto(`${clientUrl}/vault`);
-  // The page before can still be showing for a moment, with its own
-  // Everyone; pick this client's, so the new item lands in it.
-  const organizationId = clientUrl.slice(clientUrl.lastIndexOf("/") + 1);
-  await expect(async () => {
-    await page.getByRole("button", { name: "Everyone", exact: true }).first().click();
-    await expect(page).toHaveURL(new RegExp(`/organizations/${organizationId}/vault\\?.*collectionId=`), {
-      timeout: 2_000,
-    });
-  }).toPass({ timeout: 30_000 });
+  await openAdminFolder(page, clientUrl, "Everyone");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByRole("menuitem", { name: "Login" }).click();
   const item = page.getByRole("dialog", { name: "Add login" });

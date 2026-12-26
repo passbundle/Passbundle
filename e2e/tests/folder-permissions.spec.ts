@@ -11,7 +11,16 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { groupsServerPort } from "../paths.mjs";
 
-import { confirmMember, menu, newItem, reloadVault, signUp, signUpWithAuthenticator, webUserFor } from "./support/web";
+import {
+  confirmMember,
+  menu,
+  newItem,
+  openAdminFolder,
+  reloadVault,
+  signUp,
+  signUpWithAuthenticator,
+  webUserFor,
+} from "./support/web";
 
 test.use({ baseURL: `https://127.0.0.1:${groupsServerPort}` });
 
@@ -57,10 +66,7 @@ test("an owner gives someone a Custom grid in a shared folder, and the web vault
   await confirmMember(owner, danaUser.email);
 
   // The owner's login in Everyone, from the admin console's Shared folders.
-  await owner.goto(`${org}/vault`);
-  await owner.getByRole("button", { name: "Everyone", exact: true }).first().click();
-  await expect(owner).toHaveURL(/collectionId=[0-9a-f-]{36}/);
-  const everyoneId = /collectionId=([0-9a-f-]{36})/.exec(owner.url())![1];
+  const everyoneId = await openAdminFolder(owner, org, "Everyone");
   await owner.getByRole("button", { name: "Add", exact: true }).click();
   await owner.getByRole("menuitem", { name: "Login" }).click();
   const login = owner.getByRole("dialog", { name: "Add login" });

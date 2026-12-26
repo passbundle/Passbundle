@@ -10,7 +10,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { brand } from "../paths.mjs";
 
-import { menu, newItem, signUp, webUserFor } from "./support/web";
+import { menu, menuEntry, newItem, signUp, webUserFor } from "./support/web";
 
 /** The page's look and theme classes: pb-web, and never pb-glass. */
 const look = (page: Page) =>
@@ -197,6 +197,7 @@ test("the menu's entries scroll clear of the logo and the product switcher, in t
 
   // The vault's menu, one list with the switcher at its end, the same.
   await page.goto("/#/vault");
+  await expect(menuEntry(page, "All items")).toBeVisible();
   await expect(products.getByRole("link", { name: "Admin Console" })).toBeAttached();
   for (const height of [720, 560]) {
     await page.setViewportSize({ width: 1280, height });

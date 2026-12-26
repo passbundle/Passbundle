@@ -3,7 +3,16 @@
 // day the test runs (browsers in tests use UTC).
 import { expect, test, type Page } from "@playwright/test";
 
-import { menu, menuEntry, newItem, pick, signUp, signUpWithAuthenticator, webUserFor } from "./support/web";
+import {
+  menu,
+  menuEntry,
+  newItem,
+  openAdminFolder,
+  pick,
+  signUp,
+  signUpWithAuthenticator,
+  webUserFor,
+} from "./support/web";
 
 /** "YYYY-MM-DD" for today plus some days, in UTC like the test browser. */
 function isoInDays(days: number): string {
@@ -323,8 +332,7 @@ test("an organization's Reports lists its items that have expired or expire soon
   const org = page.url().replace(/\/members.*$/, "");
 
   // A login in Everyone that expires in 4 days, made in the admin console.
-  await page.goto(`${org}/vault`);
-  await page.getByRole("button", { name: "Everyone", exact: true }).first().click();
+  await openAdminFolder(page, org, "Everyone");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByRole("menuitem", { name: "Login" }).click();
   const item = page.getByRole("dialog", { name: "Add login" });
