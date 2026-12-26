@@ -467,7 +467,7 @@ test("a setup session can only set up two-step login, setting it up ends the ses
   expectSetup(await api.signIn(owner.email, owner.password, { twoFactorProvider: "8", twoFactorToken: recoveryCode }));
 });
 
-test("the two-step recovery code still works, ends the person's other sessions, and leads straight to setting up a new method", async ({
+test("the two-step recovery code leads straight to setting up a new method, and the person's other sessions end once it's saved", async ({
   request,
 }) => {
   const api = new Api(request);
@@ -479,15 +479,16 @@ test("the two-step recovery code still works, ends the person's other sessions, 
     .body.code as string;
   expect(await works(api, owner.token)).toBe(true);
 
-  // The code turns two-step login off, as upstream; the sign-in then needs a
-  // method that counts, so it's a setup session, and every other session
-  // ends.
+  // The code starts a session to set up a new method, and nothing changes yet:
+  // the person's open session goes on.
   const token = expectSetup(
     await api.signIn(owner.email, owner.password, { twoFactorProvider: "8", twoFactorToken: code }),
   );
-  expect(await works(api, owner.token)).toBe(false);
+  expect(await works(api, owner.token)).toBe(true);
+  // Saved, every other session ends.
   const on = await api.turnOnAuthenticator({ token }, owner.password);
   expect(on).toMatch(/^[A-Z2-7]+$/);
+  expect(await works(api, owner.token)).toBe(false);
 });
 
 test("single sign-on meets the rule for its own organization's admins, never for its owners or another organization", async ({
@@ -598,7 +599,7 @@ test("single sign-on meets the rule for its own organization's admins, never for
   await requireIt(api, { token: again.token!.body.access_token as string, password: admin.password }, orgId, false);
 });
 
-test("a session ends at once when its person no longer meets the rule, and goes on when they still do", async ({
+test("a session ends at once when its person comes under the rule with no method that counts, and goes on with one", async ({
   request,
 }) => {
   test.setTimeout(120_000);
@@ -608,7 +609,7 @@ test("a session ends at once when its person no longer meets the rule, and goes 
   const orgId = await api.organization(owner, `Ends Co ${randomUUID().slice(0, 6)}`);
   await requireIt(api, owner, orgId, true);
 
-  // An admin who turns two-step login off.
+  // An admin with a method that counts.
   const admin = await api.account("ends-admin");
   await api.giveAuthenticator(admin);
   const adminId = await api.addMember(owner, orgId, admin, "admin");
@@ -625,12 +626,12 @@ test("a session ends at once when its person no longer meets the rule, and goes 
   });
   expect(toOwner.status, JSON.stringify(toOwner.body)).toBe(200);
   expect(await works(api, session.body.access_token)).toBe(true);
+  // Their last method can't be turned off while the rule covers them, so the
+  // session goes on.
   const off = await api.turnOffAuthenticator({ token: session.body.access_token }, admin.password);
-  expect(off.status, JSON.stringify(off.body)).toBe(200);
-  expect(await works(api, session.body.access_token)).toBe(false);
-  const ended = await refresh(request, session.body.refresh_token);
-  expect(ended.status).toBe(400);
-  expect(ended.body.error).toBe("invalid_grant");
+  expect(off.status, JSON.stringify(off.body)).toBe(400);
+  expect(off.body.message).toMatch(/requires two-step login, so this can't be turned off yet\./);
+  expect(await works(api, session.body.access_token)).toBe(true);
 
   // A member who's made an admin.
   const member = await api.account("ends-member");
@@ -646,7 +647,9 @@ test("a session ends at once when its person no longer meets the rule, and goes 
   });
   expect(promoted.status, JSON.stringify(promoted.body)).toBe(200);
   expect(await works(api, memberSession.body.access_token)).toBe(false);
-  expect((await refresh(request, memberSession.body.refresh_token)).status).toBe(400);
+  const ended = await refresh(request, memberSession.body.refresh_token);
+  expect(ended.status).toBe(400);
+  expect(ended.body.error).toBe("invalid_grant");
   expectSetup(await api.signIn(member.email, member.password));
 
   // An admin whose organization turns it on.
