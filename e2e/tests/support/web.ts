@@ -21,7 +21,7 @@ export async function signUp(page: Page, user: WebUser) {
 /**
  * Creates an account with an authenticator app, as someone who will own or run
  * a Business organization, or be on an MSP's staff, needs: without one, their
- * session ends at its next refresh (DESIGN.md, "Two-step login for admins").
+ * web vault goes straight to setting one up (DESIGN.md, "Straight to set-up").
  */
 export async function signUpWithAuthenticator(
   page: Page,

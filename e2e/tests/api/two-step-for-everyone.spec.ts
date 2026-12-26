@@ -2,7 +2,8 @@
 // organization can require two-step login for admins' rule of everyone in it,
 // with the same counting (an authenticator app, a security key or passkey, or
 // Duo with the server's own Duo account; not email codes) and the same
-// machinery: a setup session at sign-in, sessions ending at once, roles not
+// machinery: a setup session at sign-in, a web vault that goes straight to
+// set-up while every other session ends at once, roles not
 // yet accepted, and the MSP's default policies. And for everyone no rule
 // covers who has no two-step login at all, a nudge to set it up, which Not
 // now hides for 90 days on every device. (The nudge to a stronger method,
@@ -63,9 +64,9 @@ function expectSignedIn(result: Result) {
   expect(result.body).not.toHaveProperty("KeykeeperTwoStepSetup");
 }
 
-/** Whether a session's access token still works. */
+/** Whether a session goes on as before: not ended, and not held back to setting up two-step login. */
 async function works(api: Api, token: string) {
-  return (await api.call({ token }, "GET", "/api/sync")).status === 200;
+  return (await api.sessionState(token)) === "open";
 }
 
 async function refresh(request: APIRequestContext, refreshToken: string) {
@@ -135,16 +136,15 @@ test("an organization that requires it of everyone covers every member who has j
   expect(alone.status).toBe(400);
   expect(alone.body.message).toMatch(/includes the admins/);
 
-  // On for everyone: each member without a method that counts is signed out
-  // at once, and sets one up at their next sign-in; the one with an
-  // authenticator app goes on.
+  // On for everyone: the web vault each member without a method that counts
+  // has open can only set one up, at once, as at their next sign-in; the one
+  // with an authenticator app goes on.
   const keeperSession = await signInWithCode(api, keeper);
   expectSignedIn(keeperSession);
   const on = await requireOf(api, owner, orgId, "everyone");
   expect(emails(on.membersNotSetUp)).toEqual(emails([member, manager, reader]));
   for (const session of sessions) {
-    expect(await works(api, session.body.access_token)).toBe(false);
-    expect((await refresh(request, session.body.refresh_token)).status).toBe(400);
+    expect(await api.sessionState(session.body.access_token)).toBe("held");
   }
   for (const person of [member, manager, reader]) {
     expectSetup(await api.signIn(person.email, person.password), [orgName]);
@@ -156,9 +156,10 @@ test("an organization that requires it of everyone covers every member who has j
   expect(kept.body.everyone, JSON.stringify(kept.body)).toBe(true);
 
   // A member sets up an authenticator app with the setup session, and signs
-  // in with it; they're off the list.
+  // in with it; they're off the list, and the web vault they had open ends.
   const setup = expectSetup(await api.signIn(member.email, member.password));
   await api.turnOnAuthenticator({ token: setup }, member.password);
+  expect(await api.sessionState(member.token)).toBe("ended");
   const listed = (await api.call(owner, "GET", orgSetting(orgId))).body.membersNotSetUp;
   expect(emails(listed)).toEqual(emails([manager, reader]));
 
@@ -274,7 +275,7 @@ test("an MSP's default can require it of everyone in its clients: following, own
   expect(changed.status, JSON.stringify(changed.body)).toBe(200);
   expect(changed.body.changed.map((c: { id: string }) => c.id)).toEqual([followerId]);
   expect(changed.body.kept.map((c: { id: string }) => c.id)).toEqual([ownId]);
-  expect(await works(api, memberSession.body.access_token)).toBe(false);
+  expect(await api.sessionState(memberSession.body.access_token)).toBe("held");
   expectSetup(await api.signIn(followerMember.email, followerMember.password), [followerName]);
   expectSignedIn(await api.signIn(ownMember.email, ownMember.password));
   const policies = (await api.call(mspAdmin, "GET", policiesPath)).body;
@@ -370,11 +371,11 @@ test("upstream's Require two-step login and requiring it of everyone each do onl
   await api.addMember(owner, orgId, keeper, "user");
   expectSignedIn(await signInWithCode(api, keeper));
 
-  // Someone without two-step login: accepting signs them out (ours), and
-  // nobody can let them in until they have it (upstream's).
+  // Someone without two-step login: accepting leads them straight to setting
+  // it up (ours), and nobody can let them in until they have it (upstream's).
   const newcomer = await api.account("both-newcomer");
   const newcomerId = await api.addMember(owner, orgId, newcomer, "user", { authenticator: false, confirm: false });
-  expect(await works(api, newcomer.token)).toBe(false);
+  expect(await api.sessionState(newcomer.token)).toBe("held");
   const confirm = async (id: string, who: Account) =>
     api.call(owner, "POST", `/api/organizations/${orgId}/users/${id}/confirm`, {
       key: await api.orgKeyFor(owner, who),
@@ -446,14 +447,14 @@ test("on a server without email, requiring it of everyone counts a member's plac
     { organizationId: orgId, name: orgName, role: "member", revoked: false },
   ]);
 
-  // Accepting takes it on, and the rule with it: signed out, to set it up as
-  // they sign in again. The one on hold comes back as they were.
+  // Accepting takes it on, and the rule with it: the web vault they accept in
+  // goes straight to setting it up. The one on hold comes back as they were.
   await api.acceptRole(invited, orgId);
-  expect(await works(api, invited.token)).toBe(false);
+  expect(await api.sessionState(invited.token)).toBe("held");
   expectSetup(await api.signIn(invited.email, invited.password), [orgName]);
   await api.acceptRole(held, orgId);
   expect(await statusOf(heldId)).toBe(CONFIRMED);
-  expect(await works(api, held.token)).toBe(false);
+  expect(await api.sessionState(held.token)).toBe("held");
   expectSetup(await api.signIn(held.email, held.password), [orgName]);
 });
 
@@ -479,7 +480,7 @@ test("single sign-on meets it for its own organization's members, and lowering i
   expect(await nudged(api, member)).toBe(true);
 
   await requireOf(api, owner, orgId, "everyone");
-  expect(await works(api, member.token)).toBe(false);
+  expect(await api.sessionState(member.token)).toBe("held");
   // Its single sign-on meets it for the member; their password doesn't.
   await tenant.next(memberPerson);
   const viaSso = (await ssoSignIn(request, origin, identifier)).token!;

@@ -7,8 +7,9 @@
 // Duo account; an MSP requires it of its whole staff. Someone it covers who
 // signs in without one gets a setup session, which can only set one up,
 // instead of a login, another device's approval for them is refused as it's
-// given, and someone a change brings under it without one is signed out
-// everywhere at once.
+// given, and someone a change brings under it without one goes straight to
+// setting one up in the web vault they have open, while their other sessions
+// end at once.
 import { randomBytes, randomUUID } from "node:crypto";
 
 import { type APIRequestContext, expect, test } from "@playwright/test";
@@ -62,9 +63,9 @@ function expectSignedIn(result: Result) {
   expect(result.body).not.toHaveProperty("KeykeeperTwoStepSetup");
 }
 
-/** Whether a session's access token still works. */
+/** Whether a session goes on as before: not ended, and not held back to setting up two-step login. */
 async function works(api: Api, token: string) {
-  return (await api.call({ token }, "GET", "/api/sync")).status === 200;
+  return (await api.sessionState(token)) === "open";
 }
 
 /** What a session's access token says. */
@@ -93,7 +94,8 @@ async function businessOrg(api: Api, owner: Account, name: string) {
 
 /**
  * Puts someone on an MSP's staff without an authenticator (Api.addStaff
- * gives one): they accept the invitation, and joining signs them out.
+ * gives one): they accept the invitation, and joining leads the web vault
+ * they accept in straight to setting it up.
  */
 async function inviteStaff(api: Api, admin: Account, mspId: string, member: Account, role: string, access?: unknown) {
   const invited = await api.call(admin, "POST", `/api/keykeeper/msp/${mspId}/staff`, {
@@ -203,11 +205,11 @@ test("the Business preset and an MSP's clients have it on, an MSP needs it of it
   const api = new Api(request);
 
   // A company's own organization with the Business preset. Its owner has no
-  // method, so making it signs them out at once.
+  // method, so making it leads their web vault straight to setting one up.
   const bizOwner = await api.account("biz-owner");
   const bizName = `Fabrikam ${randomUUID().slice(0, 6)}`;
   await businessOrg(api, bizOwner, bizName);
-  expect(await works(api, bizOwner.token)).toBe(false);
+  expect(await api.sessionState(bizOwner.token)).toBe("held");
   expectSetup(await api.signIn(bizOwner.email, bizOwner.password), [bizName]);
 
   // An MSP: its staff, and its clients' admins, by default. Its admin has an
@@ -226,12 +228,13 @@ test("the Business preset and an MSP's clients have it on, an MSP needs it of it
     required: true,
     msp: { id: mspId, name: mspName },
   });
-  // A technician with an authenticator, and one without, whom joining signs out.
+  // A technician with an authenticator, and one without, whose web vault
+  // joining leads to setting one up.
   const technician = await api.account("msp-technician");
   await api.addStaff(mspAdmin, mspId, technician, "technician");
   const newcomer = await api.account("msp-newcomer");
   await inviteStaff(api, mspAdmin, mspId, newcomer, "technician");
-  expect(await works(api, newcomer.token)).toBe(false);
+  expect(await api.sessionState(newcomer.token)).toBe("held");
   await api.confirmPending(mspAdmin, mspId);
   // The client's owner has an authenticator; its admin doesn't.
   const clientOwner = await api.account("client-owner");
@@ -239,7 +242,7 @@ test("the Business preset and an MSP's clients have it on, an MSP needs it of it
   await api.addMember(mspAdmin, clientId, clientOwner, "owner");
   const clientAdmin = await api.account("client-admin");
   await api.addMember(mspAdmin, clientId, clientAdmin, "admin", { authenticator: false });
-  expect(await works(api, clientAdmin.token)).toBe(false);
+  expect(await api.sessionState(clientAdmin.token)).toBe("held");
 
   const view = (await api.call(mspAdmin, "GET", mspSetting(mspId))).body;
   expect(view.staffRequired).toBe(true);
@@ -488,7 +491,7 @@ test("the two-step recovery code leads straight to setting up a new method, and 
   // Saved, every other session ends.
   const on = await api.turnOnAuthenticator({ token }, owner.password);
   expect(on).toMatch(/^[A-Z2-7]+$/);
-  expect(await works(api, owner.token)).toBe(false);
+  expect(await api.sessionState(owner.token)).toBe("ended");
 });
 
 test("single sign-on meets the rule for its own organization's admins, never for its owners or another organization", async ({
@@ -501,7 +504,8 @@ test("single sign-on meets the rule for its own organization's admins, never for
   const xName = (await api.call(owner, "GET", `/api/organizations/${orgId}`)).body.name as string;
 
   // An admin and a second owner, linked to its single sign-on before the
-  // organization requires two-step login, which then signs them out.
+  // organization requires two-step login, which then holds back the web vault
+  // they have open with their password.
   const admin = await api.account("sso-admin");
   await api.addMember(owner, orgId, admin, "admin");
   const person = await tenant.person(admin.email, true, "SSO Admin");
@@ -515,7 +519,7 @@ test("single sign-on meets the rule for its own organization's admins, never for
   const ownerLinked = await linkFromSession(request, origin, coOwner, identifier);
   expect(ownerLinked.status, JSON.stringify(ownerLinked.body)).toBe(200);
   await requireIt(api, owner, orgId, true);
-  expect(await works(api, admin.token)).toBe(false);
+  expect(await api.sessionState(admin.token)).toBe("held");
 
   // Its single sign-on meets the rule for the admin; their password doesn't.
   await tenant.next(person);
@@ -550,8 +554,8 @@ test("single sign-on meets the rule for its own organization's admins, never for
   expectSetup((await ssoSignIn(request, origin, identifier)).token!, [xName]);
 
   // An admin of another organization that requires it, too: this
-  // organization's single sign-on doesn't meet that one. Joining it signs
-  // them out everywhere at once.
+  // organization's single sign-on doesn't meet that one. Joining it holds
+  // back the web vault they signed in to with it.
   const otherOwner = await api.account("other-owner");
   await api.giveAuthenticator(otherOwner);
   const yName = `Other Org ${randomUUID().slice(0, 6)}`;
@@ -570,8 +574,7 @@ test("single sign-on meets the rule for its own organization's admins, never for
   });
   expect(await works(api, beforeJoining.token!.body.access_token)).toBe(true);
   await api.acceptRole({ token: beforeJoining.token!.body.access_token }, otherId);
-  expect(await works(api, beforeJoining.token!.body.access_token)).toBe(false);
-  expect((await refresh(request, beforeJoining.token!.body.refresh_token)).status).toBe(400);
+  expect(await api.sessionState(beforeJoining.token!.body.access_token)).toBe("held");
   await tenant.next(person);
   expectSetup((await ssoSignIn(request, origin, identifier)).token!, [yName]);
   const removed = await api.call(otherOwner, "DELETE", `/api/organizations/${otherId}/users/${otherMemberId}`);
@@ -599,7 +602,7 @@ test("single sign-on meets the rule for its own organization's admins, never for
   await requireIt(api, { token: again.token!.body.access_token as string, password: admin.password }, orgId, false);
 });
 
-test("a session ends at once when its person comes under the rule with no method that counts, and goes on with one", async ({
+test("as its person comes under the rule with no method that counts, a web vault can only set one up at once and every other app's session ends; with one, they go on", async ({
   request,
 }) => {
   test.setTimeout(120_000);
@@ -636,8 +639,19 @@ test("a session ends at once when its person comes under the rule with no method
   // A member who's made an admin.
   const member = await api.account("ends-member");
   const memberId = await api.addMember(owner, orgId, member, "user");
+  // In the web vault, the extension, the Android app, the Windows app, and
+  // the command line.
   const memberSession = await api.signIn(member.email, member.password);
   expectSignedIn(memberSession);
+  // Their web vault in another browser, too.
+  const elsewhere = await api.signIn(member.email, member.password);
+  expectSignedIn(elsewhere);
+  const others = [];
+  for (const deviceType of ["2", "0", "6", "8"]) {
+    const other = await api.signIn(member.email, member.password, { deviceType });
+    expectSignedIn(other);
+    others.push(other);
+  }
   const promoted = await api.call(owner, "PUT", `/api/organizations/${orgId}/users/${memberId}`, {
     type: 1,
     collections: [],
@@ -646,11 +660,24 @@ test("a session ends at once when its person comes under the rule with no method
     permissions: {},
   });
   expect(promoted.status, JSON.stringify(promoted.body)).toBe(200);
-  expect(await works(api, memberSession.body.access_token)).toBe(false);
-  const ended = await refresh(request, memberSession.body.refresh_token);
-  expect(ended.status).toBe(400);
-  expect(ended.body.error).toBe("invalid_grant");
+  for (const other of others) {
+    expect(await api.sessionState(other.body.access_token)).toBe("ended");
+    const ended = await refresh(request, other.body.refresh_token);
+    expect(ended.status).toBe(400);
+    expect(ended.body.error).toBe("invalid_grant");
+  }
+  // The web vault stays, refreshed too, only to set one up. Then the one they
+  // set it up in goes on, and the other ends.
+  expect(await api.sessionState(memberSession.body.access_token)).toBe("held");
+  const stays = await refresh(request, memberSession.body.refresh_token);
+  expect(stays.status, JSON.stringify(stays.body)).toBe(200);
+  expect(await api.sessionState(stays.body.access_token)).toBe("held");
+  expect(await api.sessionState(elsewhere.body.access_token)).toBe("held");
   expectSetup(await api.signIn(member.email, member.password));
+  await api.turnOnAuthenticator({ token: stays.body.access_token }, member.password);
+  expect(await api.sessionState(stays.body.access_token)).toBe("open");
+  expect(await api.sessionState(elsewhere.body.access_token)).toBe("ended");
+  expect((await refresh(request, elsewhere.body.refresh_token)).status).toBe(400);
 
   // An admin whose organization turns it on.
   const later = await api.account("ends-later");
@@ -661,8 +688,7 @@ test("a session ends at once when its person comes under the rule with no method
   const laterSession = await api.signIn(later.email, later.password);
   expectSignedIn(laterSession);
   await requireIt(api, otherOwner, otherId, true);
-  expect(await works(api, laterSession.body.access_token)).toBe(false);
-  expect((await refresh(request, laterSession.body.refresh_token)).status).toBe(400);
+  expect(await api.sessionState(laterSession.body.access_token)).toBe("held");
   // The owner who turned it on has a method that counts, and goes on.
   expect(await works(api, otherOwner.token)).toBe(true);
 
@@ -673,8 +699,7 @@ test("a session ends at once when its person comes under the rule with no method
   const joinerSession = await api.signIn(joiner.email, joiner.password);
   expectSignedIn(joinerSession);
   await inviteStaff(api, mspAdmin, mspId, joiner, "admin");
-  expect(await works(api, joinerSession.body.access_token)).toBe(false);
-  expect((await refresh(request, joinerSession.body.refresh_token)).status).toBe(400);
+  expect(await api.sessionState(joinerSession.body.access_token)).toBe("held");
 });
 
 test("devices remembered for two-step login are forgotten when someone comes under the rule", async ({ request }) => {
@@ -915,13 +940,13 @@ test("on a server without email, an invitation signs nobody out: a role counts o
   expect(listed.map((p) => p.email)).toEqual([]);
 
   // Their vault asks them to accept the role. Accepting takes it on, and the
-  // rule with it: without two-step login, they're signed out, and set it up
-  // as they sign in again.
+  // rule with it: without two-step login, the web vault they accept in goes
+  // straight to setting it up, and so does signing in again.
   const asked = await api.call(person, "GET", "/api/keykeeper/organizations/unaccepted");
   expect(asked.status, JSON.stringify(asked.body)).toBe(200);
   expect(asked.body.data).toEqual([{ organizationId: orgId, name: orgName, role: "admin", revoked: false }]);
   await api.acceptRole(person, orgId);
-  expect(await works(api, person.token)).toBe(false);
+  expect(await api.sessionState(person.token)).toBe("held");
   expectSetup(await api.signIn(person.email, person.password), [orgName]);
   const after = (await api.call(owner, "GET", orgSetting(orgId))).body.notSetUp as { email: string }[];
   expect(after.map((p) => p.email)).toEqual([person.email]);
@@ -1002,14 +1027,14 @@ test("on a server without email, an admin confirmed before the setting was turne
   expect(await api.orgsOf(revoked)).toEqual([]);
 
   // Accepting brings them back as they were, and the rule with it: without
-  // two-step login, they're signed out, and set it up as they sign in again.
+  // two-step login, the web vault they accept in goes straight to setting it up.
   await api.acceptRole(person, orgId);
   expect(await statusOf(personId)).toBe(2);
   // Restored (1512) by themselves.
   expect(
     (await log()).filter((e) => e.organizationUserId === personId && e.type === 1512).map((e) => e.actingUserId),
   ).toEqual([person.userId]);
-  expect(await works(api, person.token)).toBe(false);
+  expect(await api.sessionState(person.token)).toBe("held");
   expectSetup(await api.signIn(person.email, person.password), [orgName]);
   const after = (await api.call(owner, "GET", orgSetting(orgId))).body.notSetUp as { email: string }[];
   expect(after.map((p) => p.email)).toEqual([person.email]);
@@ -1098,13 +1123,16 @@ test("a sign-in another device approved doesn't start setup, and a session one b
   const asking = randomUUID();
   expectSignedIn(await signInOn(api, admin, asking));
   const approval = await approvedRequest(api, request, admin, approver.body.access_token, asking);
-  // The rule ends the admin's sessions, and with them the approval they gave.
+  // Once the rule is on, the approval they gave before it signs nothing in,
+  // and says to set it up.
   await requireIt(api, owner, orgId, true);
   const viaApproval = await signInOn(api, admin, asking, approval);
   expect(viaApproval.status, JSON.stringify(viaApproval.body)).toBe(400);
   expect(viaApproval.body).not.toHaveProperty("KeykeeperTwoStepSetup");
   expect(viaApproval.body).not.toHaveProperty("access_token");
-  expect(viaApproval.body.message).toMatch(/Auth request not found/);
+  expect(viaApproval.body.message).toMatch(
+    / requires two-step login\. Sign in with your master password in the web vault at .+ to set it up\.$/,
+  );
 
   // A member signs in with an approval, and that session refreshes, until
   // they're made an admin.
@@ -1128,7 +1156,9 @@ test("a sign-in another device approved doesn't start setup, and a session one b
     permissions: {},
   });
   expect(promoted.status, JSON.stringify(promoted.body)).toBe(200);
-  expect(await works(api, refreshed.body.access_token)).toBe(false);
+  // The one they approved it from signed in itself, so it stays to set it up.
+  expect(await api.sessionState(memberApprover.body.access_token)).toBe("held");
+  expect(await api.sessionState(refreshed.body.access_token)).toBe("ended");
   const stopped = await refresh(request, refreshed.body.refresh_token);
   expect(stopped.status).toBe(400);
   expect(stopped.body.error).toBe("invalid_grant");

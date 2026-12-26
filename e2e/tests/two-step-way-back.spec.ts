@@ -15,7 +15,10 @@
 // through setting up two-step login to the company's vault. And an admin whose
 // owner's Recover account gave her a new master password and reset her
 // two-step login at once: she sets up two-step login first, then chooses her
-// own master password, then her vault opens.
+// own master password, then her vault opens. And "Straight to set-up":
+// someone who joins a company that requires two-step login goes straight to
+// setting it up, then on into her vault; and a rule that comes on while she
+// edits an item leaves her window open until she closes it.
 import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -648,63 +651,182 @@ test("an only owner's Recover account on her own row shows her own ways back, an
   await context.close();
 });
 
-test("an owner whose open vault a two-step rule signs out reads who requires it on the sign-in page, and signing in again sets it up", async ({
-  browser,
-}) => {
-  const { account: olivia, org } = await businessOwner("out-olivia", "Harbor Print Co.");
-  const asOlivia = { Authorization: `Bearer ${olivia.token}` };
-
-  // Opal: no two-step login, a member of Harbor Print Co., which requires it
-  // only of its admins.
-  const opal = await realAccount(api, "out-opal");
-  const invited = await api.post(`/api/organizations/${org.id}/users/invite`, {
-    headers: asOlivia,
-    data: { emails: [opal.email], type: 2, collections: [], groups: [], permissions: {} },
+/** Invites `account` to the organization, by email. Returns her place there and the invitation's link. */
+async function invite(owner: RealAccount, orgId: string, account: RealAccount, type: number) {
+  const invited = await api.post(`/api/organizations/${orgId}/users/invite`, {
+    headers: { Authorization: `Bearer ${owner.token}` },
+    data: { emails: [account.email], type, collections: [], groups: [], permissions: {} },
   });
   expect(invited.status(), await invited.text()).toBe(200);
-  const link = inviteParams(await waitForMessage(opal.email, /Join Harbor Print Co/));
-  const place = `/api/organizations/${org.id}/users/${link.get("organizationUserId")}`;
+  const link = inviteParams(await waitForMessage(account.email, /^Join /));
+  return { place: `/api/organizations/${orgId}/users/${link.get("organizationUserId")}`, link };
+}
+
+/**
+ * Opens the account's vault in a browser it has never used. Its other
+ * sessions end first, so no device of its own can approve this one and a code
+ * by email lets it in. `at` is the page to open, the sign-in page if none.
+ */
+async function openVault(browser: Browser, account: RealAccount, at?: string) {
+  const ended = await api.post("/api/accounts/security-stamp", {
+    headers: { Authorization: `Bearer ${account.token}` },
+    data: { masterPasswordHash: account.passwordHash },
+  });
+  expect(ended.status(), await ended.text()).toBe(200);
+  const opened = await newBrowser(browser);
+  const { page } = opened;
+  if (at == null) {
+    await signIn(page, account.email, account.password);
+  } else {
+    await page.goto(at);
+    await signInAgain(page, account.email, account.password);
+  }
+  await page.waitForURL(/#\/device-verification/, { timeout: 30_000 });
+  await page.getByTestId("keykeeper-new-device-send-code").click();
+  const mail = await waitForMessage(account.email, /Your code to sign in on a new device/);
+  await page.getByTestId("keykeeper-new-device-code").fill(/\b(\d{8})\b/.exec(mail.text)![1]);
+  await page.getByRole("button", { name: "Continue signing in" }).click();
+  return opened;
+}
+
+/** Every page the tab was on, in order, so a test can say one was never there. */
+function pagesOf(page: Page): string[] {
+  const pages: string[] = [];
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) {
+      pages.push(frame.url());
+    }
+  });
+  return pages;
+}
+
+/** "Set up two-step login to continue", from the choice to the vault, which opens without signing in again. */
+async function setUpAndGoOn(page: Page, user: WebUser) {
+  const pages = pagesOf(page);
+  const key = await startSettingUp(page, user);
+  await page.getByTestId("two-step-setup-code").fill(totp(key, Date.now()));
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByTestId("two-step-setup-recovery")).toHaveText(/^\s*[A-Z2-7]{32}\s*$/);
+  await expect(page.getByText("Now sign in again")).toHaveCount(0);
+  await page.getByTestId("two-step-setup-continue").click();
+  await page.waitForURL(/#\/vault/, { timeout: 30_000 });
+  await expect(page).toHaveTitle(/^Items/);
+  expect(
+    pages.filter((url) => /#\/(login|lock|2fa)/.test(url)),
+    "never the sign-in page",
+  ).toEqual([]);
+}
+
+test("someone who joins a company that requires two-step login goes straight to setting it up, then on into her vault", async ({
+  browser,
+}) => {
+  const { account: olivia, org } = await businessOwner("join-olivia", "Harbor Print Co.");
+  const nora = await realAccount(api, "join-nora");
+  const { link } = await invite(olivia, org.id, nora, 1);
+
+  // Her invitation's link, in a browser she has never used: she signs in,
+  // which accepts it, and the next page is set-up, naming the company. The
+  // master password she just typed isn't asked for again.
+  const { context, page } = await openVault(browser, nora, `/#/accept-organization/?${link}`);
+  await page.waitForURL(/#\/two-step-setup/, { timeout: 30_000 });
+  await expect(page.getByTestId("two-step-setup-why")).toContainText("Two-step login is required at Harbor Print Co.");
+  await expect(page.getByTestId("two-step-setup-password")).toHaveCount(0);
+  await setUpAndGoOn(page, { email: nora.email, name: "join-nora", password: nora.password });
+  await context.close();
+});
+
+/**
+ * Opal is editing an item, her user name changed and not saved, when a rule
+ * comes to require two-step login of her, which she doesn't have. Her window
+ * stays, with what she typed, and saving it says why it can't.
+ */
+async function editingAsTheRuleComesOn(browser: Browser, mark: string) {
+  const { account: olivia, org } = await businessOwner(`${mark}-olivia`, "Harbor Print Co.");
+  // Opal: no two-step login, a member of Harbor Print Co., which requires it
+  // only of its admins.
+  const opal = await realAccount(api, `${mark}-opal`);
+  await realPersonalLogin(api, opal, {
+    name: "Opal's paper supplier",
+    username: "opal",
+    password: "paper-secret",
+    uri: "https://paper.example.test",
+  });
+  const { place, link } = await invite(olivia, org.id, opal, 2);
   const accepted = await api.post(`${place}/accept`, {
     headers: { Authorization: `Bearer ${opal.token}` },
     data: { token: link.get("token"), resetPasswordKey: wrapForRecovery(org, opal.userId, opal.userKey) },
   });
   expect(accepted.status(), await accepted.text()).toBe(200);
   const confirmed = await api.post(`${place}/confirm`, {
-    headers: asOlivia,
+    headers: { Authorization: `Bearer ${olivia.token}` },
     data: { key: wrapOrganizationKey(opal, org.id, org.key) },
   });
   expect(confirmed.status(), await confirmed.text()).toBe(200);
 
-  // Her vault open, in a browser she has never used. Her other sessions end
-  // first, so no device of hers can approve it and a code by email lets it in.
-  const ended = await api.post("/api/accounts/security-stamp", {
-    headers: { Authorization: `Bearer ${opal.token}` },
-    data: { masterPasswordHash: opal.passwordHash },
-  });
-  expect(ended.status(), await ended.text()).toBe(200);
-  const { context, page } = await newBrowser(browser);
-  await signIn(page, opal.email, opal.password);
-  await page.waitForURL(/#\/device-verification/, { timeout: 30_000 });
-  await page.getByTestId("keykeeper-new-device-send-code").click();
-  const mail = await waitForMessage(opal.email, /Your code to sign in on a new device/);
-  await page.getByTestId("keykeeper-new-device-code").fill(/\b(\d{8})\b/.exec(mail.text)![1]);
-  await page.getByRole("button", { name: "Continue signing in" }).click();
+  const { context, page } = await openVault(browser, opal);
   await page.waitForURL(/#\/vault/, { timeout: 30_000 });
+  await page.getByRole("button", { name: "Opal's paper supplier" }).first().click();
+  const view = page.getByRole("dialog", { name: /View login/i });
+  await view.getByRole("button", { name: "Edit" }).click();
+  const edit = page.getByRole("dialog", { name: /Edit login/i });
+  const username = edit.getByRole("textbox", { name: "Username", exact: true });
+  await username.fill("opal@paper.example.test");
 
   // Olivia makes her an owner: the rule covers her now, and she has no method.
   const owner = await api.put(place, {
-    headers: asOlivia,
+    headers: { Authorization: `Bearer ${olivia.token}` },
     data: { type: 0, collections: [], groups: [], permissions: {} },
   });
   expect(owner.status(), await owner.text()).toBe(200);
-  await page.waitForURL(/#\/login/, { timeout: 30_000 });
-  await expect(page.getByTestId("keykeeper-signed-out")).toHaveText(
-    "Harbor Print Co. requires two-step login. Sign in again to set it up.",
-  );
 
-  // Signing in again sets it up.
-  await signInAgain(page, opal.email, opal.password);
-  await startSettingUp(page, { email: opal.email, name: "out-opal", password: opal.password });
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(
+    page.getByText("Harbor Print Co. requires two-step login. Set it up before you go on."),
+  ).toBeVisible();
+  await expect(username).toHaveValue("opal@paper.example.test");
+  expect(page.url()).toMatch(/#\/vault/);
+  return { opal, context, page, edit };
+}
+
+test("a two-step rule that comes on while she edits an item keeps what she typed, says why it can't be saved, and goes to set-up when she closes it", async ({
+  browser,
+}) => {
+  const { opal, context, page, edit } = await editingAsTheRuleComesOn(browser, "edit");
+
+  // Closing it goes to set-up, and set-up on into her vault, with the item
+  // as it was.
+  await edit.getByRole("button", { name: "Close" }).click();
+  const discard = page.getByRole("dialog").getByRole("button", { name: /Discard|Leave|Yes/ });
+  if (await discard.isVisible().catch(() => false)) {
+    await discard.click();
+  }
+  await page.waitForURL(/#\/two-step-setup/, { timeout: 30_000 });
+  await expect(page.getByTestId("two-step-setup-why")).toContainText("Two-step login is required at Harbor Print Co.");
+  await setUpAndGoOn(page, { email: opal.email, name: "edit-opal", password: opal.password });
+  await page.getByRole("button", { name: "Opal's paper supplier" }).first().click();
+  const view = page.getByRole("dialog", { name: /View login/i });
+  await expect(view.getByRole("textbox", { name: "Username" })).toHaveValue("opal");
+  await context.close();
+});
+
+test("setting two-step login up in another tab signs out the one with an item open, which says so on its sign-in page", async ({
+  browser,
+}) => {
+  const { opal, context, page } = await editingAsTheRuleComesOn(browser, "tabs");
+
+  // She leaves it open, and signs in in a second tab, where she sets it up.
+  const other = await context.newPage();
+  await signIn(other, opal.email, opal.password);
+  const key = await startSettingUp(other, { email: opal.email, name: "tabs-opal", password: opal.password });
+  const pages = pagesOf(page);
+  await other.getByTestId("two-step-setup-code").fill(totp(key, Date.now()));
+  await other.getByRole("button", { name: "Turn on" }).click();
+  await expect(other.getByTestId("two-step-setup-done")).toBeVisible();
+
+  // The first tab ends on the sign-in page, not on a set-up that's over.
+  await page.waitForURL(/#\/login/, { timeout: 30_000 });
+  await expect(page.getByTestId("keykeeper-signed-out")).toContainText("You've been signed out.");
+  expect(pages.filter((url) => url.includes("two-step-setup"))).toEqual([]);
   await context.close();
 });
 

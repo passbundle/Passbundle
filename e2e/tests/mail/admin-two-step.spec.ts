@@ -230,11 +230,11 @@ test("where an organization requires it of everyone, a member whose only second 
   await requireIt(api, owner, orgId, true);
 
   // A regular member with email codes joins by email: a method, but not one
-  // that counts, so joining signs them out.
+  // that counts, so joining leads the web vault they join in to setting one up.
   const member = await api.account("email-all-member");
   await turnOnEmailCodes(api, member);
   await joinByEmail(api, owner, orgId, orgName, member, { type: 2 });
-  expect((await api.call(member, "GET", "/api/sync")).status).not.toBe(200);
+  expect(await api.sessionState(member.token)).toBe("held");
 
   // The sign-in asks for the code first, as always, and the right one gets a
   // setup session, not a login.
@@ -307,8 +307,8 @@ test("someone whose only second step is email codes is nudged to a stronger meth
   expect(await nudgeOf(api, fay)).toBeNull();
 
   // Someone a rule covers is never nudged: a member with email codes alone,
-  // whose organization requires it of everyone, is signed out as they join,
-  // and their next sign-in sets up a method that counts.
+  // whose organization requires it of everyone, is led straight to setting
+  // up a method that counts as they join, and at their next sign-in.
   const owner = await api.account("nudge-email-owner");
   await api.giveAuthenticator(owner);
   const orgName = `Nudge All ${randomUUID().slice(0, 6)}`;
@@ -318,6 +318,6 @@ test("someone whose only second step is email codes is nudged to a stronger meth
   await turnOnEmailCodes(api, gus);
   expect(await nudgeOf(api, gus)).toBe("stronger");
   await joinByEmail(api, owner, orgId, orgName, gus, { type: 2 });
-  expect((await api.call(gus, "GET", "/api/keykeeper/two-step-nudge")).status).toBe(401);
+  expect((await api.call(gus, "GET", "/api/keykeeper/two-step-nudge")).status).toBe(423);
   expectSetup(await signInWithEmailCode(api, gus));
 });

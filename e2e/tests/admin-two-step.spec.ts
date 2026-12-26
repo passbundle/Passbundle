@@ -1,10 +1,10 @@
 // Two-step login for admins, in the web vault (DESIGN.md, "Two-step login for
 // admins"): an admin of a Business organization who hasn't set up two-step
 // login accepts the role (this test server sends no email, so the invitation
-// joined them without asking), which signs them out; they sign in, are taken
-// to "Set up two-step login to continue", set up an authenticator app, save
-// the recovery code, and sign in with it to their vault. The organization's
-// Settings page lists who isn't set up, and turning it off asks first. The
+// joined them without asking), and the same page goes straight to "Set up
+// two-step login to continue": they set up an authenticator app, save the
+// recovery code, and go on into their vault. The next browser signs in with
+// it. The organization's Settings page lists who isn't set up, and turning it off asks first. The
 // API test covers the rest.
 import { expect, test, type Page } from "@playwright/test";
 
@@ -20,7 +20,7 @@ async function enterPassword(page: Page, user: WebUser) {
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
-test("an admin without two-step login is taken to set it up, then signs in with it", async ({
+test("an admin without two-step login goes straight to setting it up, on into their vault, and signs in with it from then on", async ({
   browser,
   request,
 }, testInfo) => {
@@ -61,8 +61,9 @@ test("an admin without two-step login is taken to set it up, then signs in with 
   const acceptRole = admin.getByTestId("accept-role");
   await expect(acceptRole).toContainText("Acme Dental made you an admin");
   await acceptRole.getByRole("button", { name: "Accept the role" }).click();
-  // Without two-step login, accepting signs them out. The owner lets them in.
-  await admin.waitForURL(/#\/login/);
+  // Without two-step login, the same page goes to setting it up. The owner
+  // lets them in meanwhile.
+  await admin.waitForURL(/#\/two-step-setup/, { timeout: 30_000 });
   await confirmMember(owner, adminUser.email);
 
   // Settings, Joining and security, says it's on and who hasn't set it up.
@@ -73,10 +74,7 @@ test("an admin without two-step login is taken to set it up, then signs in with 
   await expect(card.getByTestId("admin-two-step-not-set-up")).not.toContainText(ownerUser.email);
   await expect(card.getByTestId("admin-two-step-you")).toHaveCount(0);
 
-  // The admin signs in again: their password checks out, and they're taken to
-  // set up two-step login before anything else.
-  await enterPassword(admin, adminUser);
-  await admin.waitForURL(/#\/two-step-setup/);
+  // The admin sets up two-step login before anything else.
   await expect(admin.getByTestId("two-step-setup-why")).toContainText(
     "Two-step login is required at Acme Dental, so set it up before you go on.",
   );
@@ -99,19 +97,21 @@ test("an admin without two-step login is taken to set it up, then signs in with 
   await expect(admin.getByTestId("two-step-setup-done")).toBeVisible();
   await expect(admin.getByTestId("two-step-setup-recovery")).toHaveText(/^\s*[A-Z2-7]{32}\s*$/);
 
-  // Then they sign in as usual, with their authenticator, to their vault.
-  // The sign-in page already has their email.
+  // On into their vault, without signing in again.
   await admin.getByTestId("two-step-setup-continue").click();
-  await admin.waitForURL(/#\/login/);
-  await expect(admin.getByLabel(/Email address/)).toHaveValue(adminUser.email);
-  await admin.getByRole("button", { name: "Continue" }).click();
-  await admin.getByRole("textbox", { name: /Master password/ }).fill(adminUser.password);
-  await admin.getByRole("button", { name: "Sign in", exact: true }).click();
-  await admin.waitForURL(/#\/2fa/);
-  await admin.getByRole("textbox", { name: /Verification code/ }).fill(totp(key, Date.now() + 30_000));
-  await admin.getByRole("button", { name: "Continue" }).click();
-  await admin.waitForURL(/#\/vault/);
+  await admin.waitForURL(/#\/vault/, { timeout: 30_000 });
   await expect(admin).toHaveTitle(/^Items/);
+
+  // Another browser signs in with their authenticator.
+  const nextContext = await browser.newContext();
+  const next = await nextContext.newPage();
+  await enterPassword(next, adminUser);
+  await next.waitForURL(/#\/2fa/);
+  await next.getByRole("textbox", { name: /Verification code/ }).fill(totp(key, Date.now() + 30_000));
+  await next.getByRole("button", { name: "Continue" }).click();
+  await next.waitForURL(/#\/vault/);
+  await expect(next).toHaveTitle(/^Items/);
+  await nextContext.close();
 
   // They're off the list; turning it off asks first, and then it's off.
   // (Reloading would lock the vault: move away and back instead.)
