@@ -319,6 +319,64 @@ test("a second owner's Recover account, two-step login alone and then with a new
   await inByEmailToSetUp(api, gail, randomUUID(), newHash);
 });
 
+test("a recovery with a two-step reset names who really requires two-step login, not the organization that recovered her", async () => {
+  const api = new Api(http);
+  // Harbor Print requires two-step login of its admins; Mia is one.
+  const { owner: harborOwner, orgId: harborId, orgName: harborName } = await company(api);
+  const mia = await api.account("way-back-mia-two-orgs");
+  await api.giveAuthenticator(mia);
+  await joinByEmail(api, harborOwner, harborId, harborName, mia, { type: 1 });
+  // Acme Dental, with account recovery and no rule, where she's a member.
+  const acmeOwner = await api.account("way-back-acme-owner");
+  await api.giveAuthenticator(acmeOwner);
+  const acmeName = `Acme Dental ${randomUUID().slice(0, 6)}`;
+  const acmeId = await api.organization(acmeOwner, acmeName);
+  const policy = await api.call(acmeOwner, "PUT", `/api/organizations/${acmeId}/policies/8`, {
+    policy: { enabled: true, data: { autoEnrollEnabled: true } },
+  });
+  expect(policy.status, JSON.stringify(policy.body)).toBe(200);
+  const memberId = await joinByEmail(api, acmeOwner, acmeId, acmeName, mia, { type: 2 });
+
+  const recovers = async (n: number) => {
+    const newHash = Buffer.from(`new-hash-${n}-${mia.email}`).toString("base64");
+    const both = await api.call(acmeOwner, "PUT", `/api/organizations/${acmeId}/users/${memberId}/recover-account`, {
+      newMasterPasswordHash: newHash,
+      key: encString(`user-key-after-recovery-${n}-${mia.email}`),
+      resetMasterPassword: true,
+      resetTwoFactor: true,
+    });
+    expect(both.status, JSON.stringify(both.body)).toBe(200);
+  };
+  const said = async (words: string) => {
+    let text = "";
+    await expect
+      .poll(async () => {
+        text = (await waitForMessage(mia.email, /recovered your PassBundle account/)).text;
+        return text.includes(words);
+      }, { timeout: 30_000 })
+      .toBe(true);
+    return text;
+  };
+
+  await recovers(1);
+  const first = await said("requires it, so you set it up again first.");
+  expect(first).toContain(`${harborName} requires it, so you set it up again first.`);
+  expect(first).not.toContain(`${acmeName} requires it`);
+
+  // Acme Dental requires it of everyone too: both are named.
+  const on = await api.call(
+    acmeOwner,
+    "PUT",
+    `/api/keykeeper/organizations/${acmeId}/admin-two-step`,
+    withMasterPassword(acmeOwner, { required: true, everyone: true }),
+  );
+  expect(on.status, JSON.stringify(on.body)).toBe(200);
+  await recovers(2);
+  const second = await said(" require it, so you set it up again first.");
+  expect(second).toContain(acmeName);
+  expect(second).toContain(harborName);
+});
+
 test("an ordinary member, where the rule is on for everyone, whose two-step login an admin resets gets in by email, only to set it up", async () => {
   const api = new Api(http);
   const { owner, orgId, orgName } = await company(api, true);
