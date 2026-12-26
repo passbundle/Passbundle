@@ -52,7 +52,7 @@ test("the extension sends an owner who hasn't set up two-step login to the web v
   await popup.getByRole("button", { name: "Sign in", exact: true }).click();
   const dialog = popup.getByRole("dialog", { name: /Set up two-step login/ });
   await expect(dialog).toBeVisible({ timeout: 30_000 });
-  await expect(dialog).toContainText("Two-step login is required for your role by Contoso Clinic");
+  await expect(dialog).toContainText("Two-step login is required at Contoso Clinic, so sign in to the web vault");
   await expect(dialog).toContainText(serverUrl);
   // Nothing signed in.
   await expect(popup.getByRole("heading", { name: /Items/ })).toHaveCount(0);

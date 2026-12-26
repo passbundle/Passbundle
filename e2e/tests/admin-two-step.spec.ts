@@ -78,7 +78,7 @@ test("an admin without two-step login is taken to set it up, then signs in with 
   await enterPassword(admin, adminUser);
   await admin.waitForURL(/#\/two-step-setup/);
   await expect(admin.getByTestId("two-step-setup-why")).toContainText(
-    "Two-step login is required for your role by Acme Dental",
+    "Two-step login is required at Acme Dental, so set it up before you go on.",
   );
   // The password they just typed is enough: it isn't asked again.
   await expect(admin.getByTestId("two-step-setup-password")).toHaveCount(0);

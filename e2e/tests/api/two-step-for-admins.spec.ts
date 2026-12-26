@@ -45,7 +45,7 @@ function expectSetup(result: Result, requiredBy?: string[]) {
   expect(result.status, JSON.stringify(result.body)).toBe(400);
   expect(result.body.KeykeeperTwoStepSetup, JSON.stringify(result.body)).toMatch(/^[A-Za-z0-9_-]{43}$/);
   expect(result.body.error).toBe("invalid_grant");
-  expect(result.body.ErrorModel.Message).toMatch(/require[s]? two-step login for your role/);
+  expect(result.body.ErrorModel.Message).toMatch(/requires? two-step login\./);
   expect(result.body.ErrorModel.Message).toContain("an authenticator app, a security key or passkey, or Duo");
   expect(result.body).not.toHaveProperty("access_token");
   expect(result.body).not.toHaveProperty("refresh_token");
@@ -815,7 +815,7 @@ test("an API key doesn't sign in someone the rule covers until they set it up, a
   await requireIt(api, owner, orgId, true);
   const refused = await keyLogin();
   expect(refused.status).toBe(400);
-  expect(refused.body.message).toMatch(/requires two-step login for your role\. An API key can't sign in until you set it up/);
+  expect(refused.body.message).toMatch(/requires two-step login\. An API key can't sign in until you set it up/);
   expect(refused.body).not.toHaveProperty("access_token");
   const setup = expectSetup(await api.signIn(admin.email, admin.password));
   await api.turnOnAuthenticator({ token: setup }, admin.password);
@@ -1133,7 +1133,7 @@ test("a sign-in another device approved doesn't start setup, and a session one b
 
 /** What the person approving is told when the rule would refuse the sign-in their approval is for. */
 const approvalRefused = (orgName: string) =>
-  `${orgName} requires two-step login for your role. Until you set it up, an approval can't sign that device in. ` +
+  `${orgName} requires two-step login. Until you set it up, an approval can't sign that device in. ` +
   `Set up an authenticator app, a security key or passkey, or Duo in the web vault at ${origin} ` +
   "(Settings, Security, Two-step login), then approve again.";
 
