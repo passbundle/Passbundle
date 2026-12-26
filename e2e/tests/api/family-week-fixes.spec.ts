@@ -4,14 +4,14 @@
 // that went wrong for the Rivera family in a walk through their first week on
 // the builds of December 21, 2026 (the meta branch family-week-tests), written
 // as what should happen.
-import { randomBytes, randomUUID } from "node:crypto";
-import https from "node:https";
+import { randomUUID } from "node:crypto";
 
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import { familyWeekNewDeviceServerPort, port } from "../../paths.mjs";
 import { waitForMessage } from "../mail/mailbox";
 import { FamilyWeekServer } from "../support/family-week";
+import { listenForNotices, noticeOfType } from "../support/notices";
 import { standInHybridWrap } from "../support/vault-crypto";
 
 import { type Account, Api, encString, publicKey, standInKemKeys } from "./support";
@@ -35,53 +35,12 @@ async function newFamily(api: Api, owner: Account, name: string): Promise<string
  * (the vault) or 6 (organization keys, what a removal sends).
  */
 async function listen(serverPort: string, token: string) {
-  const notices = [5, 6].map((type) => Buffer.from([0xa4, 0x54, 0x79, 0x70, 0x65, type]));
-  let syncs = 0;
-  let waiting = Buffer.alloc(0);
-  const socket = await new Promise<import("node:stream").Duplex>((resolve, reject) => {
-    const request = https.request({
-      host: "127.0.0.1",
-      port: serverPort,
-      path: `/notifications/hub?access_token=${token}`,
-      rejectUnauthorized: false,
-      headers: {
-        Connection: "Upgrade",
-        Upgrade: "websocket",
-        "Sec-WebSocket-Version": "13",
-        "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
-      },
-    });
-    request.on("upgrade", (_response, upgraded, head) => {
-      upgraded.unshift(head);
-      resolve(upgraded);
-    });
-    request.on("response", (response) => reject(new Error(`No notifications: ${response.statusCode}`)));
-    request.on("error", reject);
-    request.end();
-  });
-  socket.on("error", () => {});
-  socket.on("data", (chunk: Buffer) => {
-    waiting = Buffer.concat([waiting, chunk]);
-    for (;;) {
-      if (waiting.length < 2) return;
-      let length = waiting[1] & 0x7f;
-      let start = 2;
-      if (length === 126) {
-        if (waiting.length < 4) return;
-        length = waiting.readUInt16BE(2);
-        start = 4;
-      } else if (length === 127) {
-        if (waiting.length < 10) return;
-        length = Number(waiting.readBigUInt64BE(2));
-        start = 10;
-      }
-      if (waiting.length < start + length) return;
-      const payload = waiting.subarray(start, start + length);
-      if ((waiting[0] & 0x0f) === 2 && notices.some((n) => payload.includes(n))) syncs += 1;
-      waiting = waiting.subarray(start + length);
-    }
-  });
-  return { syncs: () => syncs, close: () => socket.destroy() };
+  const notices = await listenForNotices(serverPort, token);
+  const syncs = [5, 6].map(noticeOfType);
+  return {
+    syncs: () => notices.messages.filter((m) => syncs.some((sync) => m.includes(sync))).length,
+    close: notices.close,
+  };
 }
 
 test("Sofia leaves the family from her laptop's web vault; her extension, open on the same laptop, is told to sync, as when an owner removes someone", async ({

@@ -132,20 +132,32 @@ export async function confirmWithPassword(page: Page, password: string) {
  * menu was open to another member, so the menu showed their actions; rows
  * keep their member now (members-menu.spec.ts). Opening the menu again until
  * Confirm opens its dialog stays, as a harmless guard.
+ *
+ * Their own vault, open there too, lets most people in by itself a few seconds
+ * after they join (DESIGN.md, "Joining"). When it was first, there's nothing
+ * left to confirm, as long as the row shows them as in: still in the list, and
+ * with none of the badges of someone who isn't. Confirm by hand, where the
+ * organization asks for approval, is in joining.spec.ts.
  */
 export async function confirmMember(page: Page, email: string) {
   const row = page.getByRole("row").filter({ hasText: email });
-  await expect(row.getByText("Needs confirmation")).toBeVisible();
+  await expect(row).toBeVisible();
+  const letIn = row.filter({ hasNotText: /Needs confirmation|Invited|Revoked|Staged/ });
   const dialog = page.getByRole("dialog", { name: /Confirm user/ });
   await expect(async () => {
     await page.keyboard.press("Escape");
+    if (await letIn.isVisible()) {
+      return;
+    }
     await row.getByRole("button", { name: "Options" }).click();
     await page.getByRole("menuitem", { name: "Confirm" }).click({ timeout: 2_000 });
     await expect(dialog).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
-  await dialog.getByRole("button", { name: "Confirm" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(row.getByText("Needs confirmation")).toHaveCount(0);
+  if (await dialog.isVisible()) {
+    await dialog.getByRole("button", { name: "Confirm" }).click();
+    await expect(dialog).toBeHidden();
+  }
+  await expect(letIn).toBeVisible();
 }
 
 /**

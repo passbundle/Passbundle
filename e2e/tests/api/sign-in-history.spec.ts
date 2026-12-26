@@ -8,13 +8,13 @@
 // after someone else's recovery, and the same from a signed-in device for the
 // recovery its sign-in told of; and the cancel email's "sign that device
 // out", refused for a device that has shown the master password since.
-import { randomBytes, randomUUID } from "node:crypto";
-import https from "node:https";
+import { randomUUID } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
 
 import { mailHttpPort, signInHistoryServerPort } from "../../paths.mjs";
 import { joinByEmail, waitForMessage } from "../mail/mailbox";
+import { listenForNotices, noticeOfType, type Notices, openNotices } from "../support/notices";
 import { newRecoveryCode, signFinish } from "../support/recovery-code";
 import {
   type Device,
@@ -138,39 +138,17 @@ test("an organization's owner sees none of a member's sign-ins, and can't sign a
  * MessagePack, and that one's `Type` is 10 (upstream's SyncSettings).
  */
 async function toldToSync(as: { token: string }, action: () => Promise<unknown>): Promise<boolean> {
-  const syncNotice = Buffer.from([0xa4, 0x54, 0x79, 0x70, 0x65, 0x0a]);
-  const socket = await new Promise<import("node:stream").Duplex>((resolve, reject) => {
-    const request = https.request({
-      host: "127.0.0.1",
-      port: signInHistoryServerPort,
-      path: `/notifications/hub?access_token=${as.token}`,
-      rejectUnauthorized: false,
-      headers: {
-        Connection: "Upgrade",
-        Upgrade: "websocket",
-        "Sec-WebSocket-Version": "13",
-        "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
-      },
-    });
-    request.on("upgrade", (_response, upgraded, head) => {
-      upgraded.unshift(head);
-      resolve(upgraded);
-    });
-    request.on("response", (response) => reject(new Error(`No notifications: ${response.statusCode}`)));
-    request.on("error", reject);
-    request.end();
-  });
-  let heard = Buffer.alloc(0);
-  socket.on("error", () => {});
-  socket.on("data", (chunk: Buffer) => (heard = Buffer.concat([heard, chunk])));
+  const notices = await listenForNotices(signInHistoryServerPort, as.token);
   try {
     await action();
-    await expect.poll(() => heard.includes(syncNotice), { timeout: 10_000 }).toBe(true);
+    await expect
+      .poll(() => notices.messages.some((m) => m.includes(noticeOfType(10))), { timeout: 10_000 })
+      .toBe(true);
     return true;
   } catch {
     return false;
   } finally {
-    socket.destroy();
+    notices.close();
   }
 }
 
@@ -645,26 +623,13 @@ test("while the account is set to Strict, the cancel email signs no device out",
   expect(await live(laptop)).toBe(true);
 });
 
-/** Opens the notifications hub with `token`: the open socket, or the status it was refused with. */
-async function hub(token: string): Promise<import("node:stream").Duplex | number> {
-  return new Promise((resolve, reject) => {
-    const request = https.request({
-      host: "127.0.0.1",
-      port: signInHistoryServerPort,
-      path: `/notifications/hub?access_token=${token}`,
-      rejectUnauthorized: false,
-      headers: {
-        Connection: "Upgrade",
-        Upgrade: "websocket",
-        "Sec-WebSocket-Version": "13",
-        "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
-      },
-    });
-    request.on("upgrade", (_response, upgraded) => resolve(upgraded));
-    request.on("response", (response) => resolve(response.statusCode ?? 0));
-    request.on("error", reject);
-    request.end();
-  });
+/** Opens the notifications hub with `token`, and says hello: the open connection, or the status it was refused with. */
+async function hub(token: string): Promise<Notices | number> {
+  const notices = await openNotices(signInHistoryServerPort, `/notifications/hub?access_token=${token}`);
+  if (typeof notices !== "number") {
+    notices.hello();
+  }
+  return notices;
 }
 
 test("a device signed out hears it, then its notifications close, and its token opens none again", async () => {
@@ -673,19 +638,13 @@ test("a device signed out hears it, then its notifications close, and its token 
   const laptop = await signIn(pia);
   const socket = await hub(phone.token);
   expect(typeof socket, "a session that goes on").not.toBe("number");
-  const open = socket as import("node:stream").Duplex;
-  let closed = false;
-  open.on("error", () => {});
-  // Read what comes, so the socket hears the server close it.
-  open.on("data", () => {});
-  open.on("close", () => (closed = true));
-  open.on("end", () => (closed = true));
+  const open = socket as Notices;
   expect((await signOut(laptop, phone.device.id)).status).toBe(200);
-  await expect.poll(() => closed, { timeout: 10_000 }).toBe(true);
+  await expect.poll(() => open.closed(), { timeout: 10_000 }).toBe(true);
   expect(await hub(phone.token)).toBe(401);
   const still = await hub(laptop.token);
   expect(typeof still).not.toBe("number");
-  (still as import("node:stream").Duplex).destroy();
+  (still as Notices).close();
 });
 
 test("an API key's sign-in on a device keeps that device's own sign-in, a new sign-in keeps the one before, and each token works only while its session does", async () => {
@@ -731,12 +690,7 @@ test("a new master password closes the other devices' notifications, and their t
   const laptop = await signIn(quinn);
   const socket = await hub(phone.token);
   expect(typeof socket, "a session that goes on").not.toBe("number");
-  const open = socket as import("node:stream").Duplex;
-  let closed = false;
-  open.on("error", () => {});
-  open.on("data", () => {});
-  open.on("close", () => (closed = true));
-  open.on("end", () => (closed = true));
+  const open = socket as Notices;
   const next = masterKeys(quinn.email, "a new one for quinn");
   const changed = await server.api.call(laptop, "POST", "/api/accounts/password", {
     masterPasswordHash: quinn.password,
@@ -744,7 +698,7 @@ test("a new master password closes the other devices' notifications, and their t
     key: encrypt(next.stretched, quinn.userKey),
   });
   expect(changed.status, JSON.stringify(changed.body)).toBe(200);
-  await expect.poll(() => closed, { timeout: 10_000 }).toBe(true);
+  await expect.poll(() => open.closed(), { timeout: 10_000 }).toBe(true);
   expect(await hub(phone.token)).toBe(401);
   expect(await live(phone)).toBe(false);
 });

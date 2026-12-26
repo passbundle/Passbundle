@@ -37,7 +37,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,6 +44,7 @@ import { fileURLToPath } from "node:url";
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 import { plansCapsServerPort, plansOffServerPort, plansServerPort } from "../../paths.mjs";
+import { listenForNotices, noticeOfType } from "../support/notices";
 
 import { type Account, Api, type Result, encString, withMasterPassword } from "./support";
 
@@ -267,65 +267,11 @@ const noPlan = (plan: "free" | null, canManage: boolean) => ({
  * MessagePack; a sync notice is the one whose `Type` is 5.
  */
 async function listen(port: string, account: Account) {
-  const syncNotice = Buffer.from([0xa4, 0x54, 0x79, 0x70, 0x65, 0x05]);
-  let syncs = 0;
-  let waiting = Buffer.alloc(0);
-  const socket = await new Promise<import("node:stream").Duplex>((resolve, reject) => {
-    const request = https.request({
-      host: "127.0.0.1",
-      port,
-      path: `/notifications/hub?access_token=${account.token}`,
-      rejectUnauthorized: false,
-      headers: {
-        Connection: "Upgrade",
-        Upgrade: "websocket",
-        "Sec-WebSocket-Version": "13",
-        "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
-      },
-    });
-    request.on("upgrade", (_response, upgraded, head) => {
-      upgraded.unshift(head);
-      resolve(upgraded);
-    });
-    request.on("response", (response) => reject(new Error(`No notifications: ${response.statusCode}`)));
-    request.on("error", reject);
-    request.end();
-  });
-  socket.on("error", () => {});
-  socket.on("data", (chunk: Buffer) => {
-    waiting = Buffer.concat([waiting, chunk]);
-    // The server's frames aren't masked: a byte of flags and kind, a length
-    // (7 bits, or 16 or 64 after a marker), and the payload.
-    for (;;) {
-      if (waiting.length < 2) {
-        return;
-      }
-      let length = waiting[1] & 0x7f;
-      let start = 2;
-      if (length === 126) {
-        if (waiting.length < 4) {
-          return;
-        }
-        length = waiting.readUInt16BE(2);
-        start = 4;
-      } else if (length === 127) {
-        if (waiting.length < 10) {
-          return;
-        }
-        length = Number(waiting.readBigUInt64BE(2));
-        start = 10;
-      }
-      if (waiting.length < start + length) {
-        return;
-      }
-      const binary = (waiting[0] & 0x0f) === 2;
-      if (binary && waiting.subarray(start, start + length).includes(syncNotice)) {
-        syncs += 1;
-      }
-      waiting = waiting.subarray(start + length);
-    }
-  });
-  return { syncs: () => syncs, close: () => socket.destroy() };
+  const notices = await listenForNotices(port, account.token);
+  return {
+    syncs: () => notices.messages.filter((m) => m.includes(noticeOfType(5))).length,
+    close: notices.close,
+  };
 }
 
 /** What a refusal says, as the server writes it (DESIGN.md, "What the server refuses"). */
