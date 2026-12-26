@@ -259,7 +259,7 @@ test("the only owner can't turn off her last authenticator app, and moves to a n
   await laptop.page.getByRole("dialog").getByRole("button", { name: "Yes" }).click();
   const refused = dialog.getByTestId("two-step-last-method");
   await expect(refused).toHaveText(
-    "Harbor Print requires two-step login, so this can't be turned off yet. Add a passkey or a security key first. New phone? Scan the code above with it.",
+    "Harbor Print requires two-step login, so this can't be turned off yet. Add a passkey or a security key first. New phone? Scan the code above with it. Lost the old one? Sign out, then use your two-step recovery code when you sign in, so the old one stops working.",
   );
   await laptop.page.waitForTimeout(7_000);
   await expect(refused).toBeVisible();
@@ -394,7 +394,7 @@ async function takeOver(context: BrowserContext, page: Page, grantorEmail: strin
   await dialog.getByRole("textbox", { name: /Confirm new master password/ }).fill(password);
   await dialog.getByRole("button", { name: "Save" }).click();
   // Where to sign in to it first, in a window that stays until it's read.
-  const done = page.getByRole("dialog").filter({ hasText: "Sign in to it in this browser first." });
+  const done = page.getByRole("dialog").filter({ hasText: "Sign in to their account in this browser first." });
   await expect(done).toBeVisible({ timeout: 60_000 });
   await done.getByRole("button", { name: "Ok" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
