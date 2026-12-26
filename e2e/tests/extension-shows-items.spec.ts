@@ -221,6 +221,88 @@ test("what has happened comes before the other notices, one at a time: a recover
   }
 });
 
+test("a recovery's notice still waiting for its turn when the popup closes shows the next time, and the web vault shows both", async ({
+  context,
+  extensionId,
+}) => {
+  test.setTimeout(240_000);
+  const server = new RecoveryServer(plansUiServerPort);
+  const url = `https://127.0.0.1:${plansUiServerPort}`;
+  try {
+    // It sends no email, so a recovery code's request waits from the start.
+    await server.start({ KK_MAIL: "0" });
+    const ana = await server.person("ext-recovered");
+    await itemsOfHerOwn(server.http, ana);
+
+    // Someone got in with her recovery code. They tried the new one later, and that was canceled.
+    const device = newDevice();
+    const first = stage(await server.codeGrant(device, ana.email, ana.code.proof), "waiting");
+    await server.age(first.id, 73);
+    const released = await server.codeGrant(device, ana.email, ana.code.proof, {
+      keykeeperRecoveryId: first.id,
+      keykeeperRecoveryToken: first.token,
+    });
+    expect(released.status, JSON.stringify(released.body)).toBe(200);
+    const { KeykeeperRecoverySession: session, KeykeeperRecovery: recovery } = released.body;
+    const done = await server.finish(ana, first.id, session, recovery.challenge);
+    expect(done.answer.status, JSON.stringify(done.answer.body)).toBe(200);
+    const second = stage(await server.codeGrant(newDevice(), ana.email, done.code.proof), "waiting");
+    const her = { token: await server.api.logIn(ana.email, done.password) };
+    const canceled = await server.api.call(her, "POST", `/api/keykeeper/recovery/requests/${second.id}/cancel`);
+    expect(canceled.status, JSON.stringify(canceled.body)).toBe(200);
+
+    /** Which of the two this extension has put down as seen. */
+    const seenHere = async (popup: Page) => {
+      const kept = await popup.evaluate(async () => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const all = await (globalThis as any).chrome.storage.local.get(null);
+        return JSON.stringify(Object.entries(all).filter(([key]) => key.endsWith("_recoveryNoticesState")));
+      });
+      return [first.id, second.id].filter((id) => kept.includes(id));
+    };
+    const recovered = "Your account was recovered on Web vault in Firefox";
+    const tried = "A request to get into your account from Web vault in Firefox was canceled";
+
+    // One at a time. Only the one on screen is seen when she clicks away.
+    let popup = await openPopup(context, extensionId);
+    await popup.setViewportSize(SMALL);
+    await logInPopup(popup, { email: ana.email, name: "ext-recovered", password: done.typed }, url);
+    await onlyNotice(popup, "recovery");
+    await expect(notices(popup).recovery).toHaveCount(1);
+    await expect(notices(popup).recovery).toContainText(recovered);
+    await expect(notices(popup).recovery.getByRole("button", { name: "This wasn't me" })).toBeVisible();
+    await expect.poll(() => seenHere(popup)).toEqual([first.id]);
+    await popup.close();
+
+    // The web vault keeps a record of its own: it shows both, and takes neither from the extension.
+    const web = await context.newPage();
+    await web.goto(`${url}/#/login`);
+    await web.getByLabel(/Email address/).fill(ana.email);
+    await web.getByRole("button", { name: "Continue" }).click();
+    await web.getByRole("textbox", { name: /Master password/ }).fill(done.typed);
+    await web.getByRole("button", { name: "Sign in", exact: true }).click();
+    const there = web.getByTestId("keykeeper-recovery-banner");
+    await expect(there).toHaveCount(2, { timeout: 60_000 });
+    await expect(there.filter({ hasText: recovered }).getByRole("button", { name: "This wasn't me" })).toBeVisible();
+    await expect(there.filter({ hasText: tried })).toBeVisible();
+
+    popup = await openPopup(context, extensionId);
+    await popup.setViewportSize(SMALL);
+    await onlyNotice(popup, "recovery");
+    await expect(notices(popup).recovery).toHaveCount(1);
+    await expect(notices(popup).recovery).toContainText(tried);
+    await expect.poll(() => seenHere(popup)).toEqual([first.id, second.id]);
+    await popup.close();
+
+    // Both have been on screen, so neither comes back.
+    popup = await openPopup(context, extensionId);
+    await popup.setViewportSize(SMALL);
+    await onlyNotice(popup, "nudge");
+  } finally {
+    await server.end();
+  }
+});
+
 test("the items show to someone who signs in in a window of its own", async ({ context, extensionId, request }) => {
   test.setTimeout(120_000);
   const ana = await newAccount(request);

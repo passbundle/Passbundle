@@ -25,7 +25,6 @@ import {
   type RecoveryCode,
   recoveryVectors,
   registerSigningKey,
-  signFinish,
   signingKey,
   valuesHash,
 } from "../support/recovery-code";
@@ -80,34 +79,7 @@ const comeBack = (who: WithCode, device: Device, ids: Record<string, string>) =>
   server.codeGrant(device, who.email, who.code.proof, ids);
 
 /** Finishes with a new master password, from the user key the device opened. */
-async function finish(
-  who: WithCode,
-  requestId: string,
-  session: string,
-  challenge: string,
-  userKey = who.userKey,
-): Promise<{ answer: Result; password: string; code: RecoveryCode }> {
-  const next = masterKeys(who.email, "a whole new sentence of mine");
-  const code = newRecoveryCode(userKey);
-  const values = {
-    requestId,
-    masterPasswordHash: next.passwordHash,
-    key: encrypt(next.stretched, userKey),
-    kdf: "0:600000::",
-    recoveryCodeProofHash: code.proofHash,
-    recoveryCodeWrap: code.wrap,
-  };
-  const answer = await server.api.call({ token: session }, "POST", "/api/keykeeper/recovery/finish", {
-    masterPasswordHash: values.masterPasswordHash,
-    key: values.key,
-    kdf: { kdfType: 0, iterations: 600_000 },
-    recoveryCodeProofHash: code.proofHash,
-    recoveryCodeWrap: code.wrap,
-    signature: signFinish(userKey, who.userId, challenge, values),
-    clientId: "web",
-  });
-  return { answer, password: next.passwordHash, code };
-}
+const finish: RecoveryServer["finish"] = (...how) => server.finish(...how);
 
 test("these tests make codes and signatures as the vectors do", () => {
   const v = recoveryVectors();
