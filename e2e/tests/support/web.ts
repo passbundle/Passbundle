@@ -135,15 +135,18 @@ export async function confirmWithPassword(page: Page, password: string) {
  *
  * Their own vault, open there too, lets most people in by itself a few seconds
  * after they join (DESIGN.md, "Joining"). When it was first, there's nothing
- * left to confirm.
+ * left to confirm, as long as the row shows them as in: still in the list, and
+ * with none of the badges of someone who isn't. Confirm by hand, where the
+ * organization asks for approval, is in joining.spec.ts.
  */
 export async function confirmMember(page: Page, email: string) {
   const row = page.getByRole("row").filter({ hasText: email });
   await expect(row).toBeVisible();
+  const letIn = row.filter({ hasNotText: /Needs confirmation|Invited|Revoked|Staged/ });
   const dialog = page.getByRole("dialog", { name: /Confirm user/ });
   await expect(async () => {
     await page.keyboard.press("Escape");
-    if ((await row.getByText(/Needs confirmation|Invited/).count()) === 0) {
+    if (await letIn.isVisible()) {
       return;
     }
     await row.getByRole("button", { name: "Options" }).click();
@@ -154,7 +157,7 @@ export async function confirmMember(page: Page, email: string) {
     await dialog.getByRole("button", { name: "Confirm" }).click();
     await expect(dialog).toBeHidden();
   }
-  await expect(row.getByText(/Needs confirmation|Invited/)).toHaveCount(0);
+  await expect(letIn).toBeVisible();
 }
 
 /**
