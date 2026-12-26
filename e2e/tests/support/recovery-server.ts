@@ -36,6 +36,9 @@ export const FIREFOX = "10";
 export type Person = Account & { userKey: SymmetricKey; kem: HybridKeyPair; code?: RecoveryCode };
 
 export type Device = { id: string; type: string };
+/** The master password of someone `person` makes, as they type it. */
+export const typedPassword = (name: string) => `correct horse ${name}`;
+
 export const newDevice = (type = FIREFOX): Device => ({ id: randomUUID(), type });
 
 export class RecoveryServer {
@@ -141,7 +144,7 @@ export class RecoveryServer {
   /** Signs up, and whatever `extra` adds. The raw answer, and what the account would have. */
   async signUp(name: string, extra: (userKey: SymmetricKey) => Record<string, unknown> = () => ({})) {
     const email = `${name}-${randomUUID().slice(0, 8)}@recovery.example.test`;
-    const { passwordHash, stretched } = masterKeys(email, `correct horse ${name}`);
+    const { passwordHash, stretched } = masterKeys(email, typedPassword(name));
     const userKey = randomBytes(64) as SymmetricKey;
     const { publicKey, privateKey } = rsaKeyPair();
     const kem = hybridKeyPair();
@@ -182,12 +185,13 @@ export class RecoveryServer {
 
   /**
    * Someone with a recovery code from sign-up, signed in, whose first unlock
-   * registered the user key's signing key.
+   * registered the user key's signing key. `words`: the code's, for a page
+   * that checks them.
    */
-  async person(name: string): Promise<Person & { code: RecoveryCode }> {
+  async person(name: string, words?: string): Promise<Person & { code: RecoveryCode }> {
     let code: RecoveryCode | undefined;
     const made = await this.signUp(name, (userKey) => {
-      code = newRecoveryCode(userKey);
+      code = newRecoveryCode(userKey, words);
       return { keykeeperRecoveryCodeProofHash: code.proofHash, keykeeperRecoveryCodeWrap: code.wrap };
     });
     expect(made.answer.status, JSON.stringify(made.answer.body)).toBe(200);

@@ -45,12 +45,19 @@ export function fromWords(words: string) {
   };
 }
 
-/** A new code for this user key. Its words are made up here, not the list's: the server never sees them. */
-export function newRecoveryCode(userKey: SymmetricKey): RecoveryCode {
-  const word = () => Array.from({ length: 7 }, () => "abcdefghijklmnopqrstuvwxyz"[randomInt(26)]).join("");
-  const words = Array.from({ length: 12 }, word).join(" ");
+/**
+ * A new code for this user key. Its words are made up here, not the list's:
+ * the server never sees them. A page checks them, so for one, `words` are the
+ * vectors' own.
+ */
+export function newRecoveryCode(userKey: SymmetricKey, words = madeUpWords()): RecoveryCode {
   const { proof, proofHash, wrapKey } = fromWords(words);
   return { words, proof, proofHash, wrap: encrypt(wrapKey, userKey) };
+}
+
+function madeUpWords(): string {
+  const word = () => Array.from({ length: 7 }, () => "abcdefghijklmnopqrstuvwxyz"[randomInt(26)]).join("");
+  return Array.from({ length: 12 }, word).join(" ");
 }
 
 /** The user key a wrap holds, opened with the words typed again. */
