@@ -6781,6 +6781,7 @@ The maintainer gets a morning summary, with screenshots and video only for failu
 - The apps' default server is `vault.passbundle.com` (one host, the way our server is deployed), which serves nothing until the hosted service exists. Self-hosted servers are unaffected.
 - The installer's store extension IDs, the only ones it force-installs, are placeholders until the store listings exist. Chrome and Edge builds loaded unpacked have PassBundle's own ID already, which the installer knows: such a build reaches the agent and gets the install command's settings, and is never force-installed ("PassBundle's extension IDs", under "Connector pages").
 - passbundle.com still points at Namecheap, and the site is on a temporary Cloudflare account (https://passbundle.pages.dev). Next: move it to PassBundle's own Cloudflare account, point passbundle.com, .io, and .app at it, and set up hello@, privacy@, and security@ (steps in `site/README.md`).
+- A company's name that ends in a period ("Harbor Print Co.") is still followed by a second one in a few places: the extension's notification bar in Arabic, Bulgarian, Dutch, Filipino, Polish, Serbian, Ukrainian, and Vietnamese, where the browser itself fills in the texts; upstream's two subscription pages ("Managed by ..."); and the apps' answer that an only owner's account wasn't deleted.
 
 ## Milestones
 
