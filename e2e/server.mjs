@@ -385,7 +385,10 @@ const child = spawn(paths.serverBin, [], {
     // KK_BILLING_WEBHOOK_SECRET, and KK_BILLING_WEBHOOK_SECRET_OLD while one is
     // replaced), and for Stripe its made-up prices (KK_BILLING_PRICE_PREMIUM,
     // KK_BILLING_PRICE_FAMILIES). KK_BILLING_LOOK_SCHEDULE runs the job that
-    // asks it again that often, so the scheduler checks four times a second.
+    // asks it again that often, so the scheduler checks four times a second;
+    // without one the job is off. (It was left to the server's hourly default,
+    // so a test counting the calls made to the provider saw the job's look at
+    // 25 minutes past the hour; tests/api/stripe.spec.ts failed that way.)
     // Only for a side server a test starts itself (tests/api/billing.spec.ts,
     // against billing-standin.mjs, and tests/api/stripe.spec.ts, against
     // stripe-standin.mjs); every other server has no provider.
@@ -408,7 +411,7 @@ const child = spawn(paths.serverBin, [], {
       : {}),
     ...(keptData && process.env.KK_BILLING_LOOK_SCHEDULE
       ? { BILLING_LOOK_SCHEDULE: process.env.KK_BILLING_LOOK_SCHEDULE, JOB_POLL_INTERVAL_MS: "250" }
-      : {}),
+      : { BILLING_LOOK_SCHEDULE: "" }),
     // KK_BILLING_INVOICE_SCHEDULE: when the job that bills MSPs' pools and
     // Business by the day runs, with a seat's prices made up for the run
     // (KK_BILLING_SEAT_PRICES_MSP, KK_BILLING_SEAT_PRICES_BUSINESS), for a side
