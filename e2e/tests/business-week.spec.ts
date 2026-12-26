@@ -271,7 +271,7 @@ test("someone making their own organization with no way back is told its account
   // code from an IT company comes after the list.
   const reminder = page.getByTestId("way-back-reminder");
   await expect(reminder).toContainText(
-    "You're the only owner of Rosa's Print Shop, and its account recovery covers everyone but you.",
+    "You're the only owner of Rosa's Print Shop, and its account recovery covers everyone but you. An admin can't reset an owner's master password.",
   );
   const row = page.getByRole("row").filter({ hasText: email });
   await expect(row).toContainText("Rosa Diaz");
@@ -295,7 +295,7 @@ test("someone making their own organization with no way back is told its account
   // Nor does Settings promise what the business can't do for her.
   await page.goto("/#/settings/security/getting-back-in");
   await expect(page.getByTestId("getting-back-in-org-recovery-note")).toHaveText(
-    "You're the only owner of Rosa's Print Shop, and its account recovery covers everyone but you.",
+    "You're the only owner of Rosa's Print Shop, and its account recovery covers everyone but you. An admin can't reset an owner's master password.",
   );
   await expect(page.getByText("Your organization can still reset your master password.")).toHaveCount(0);
 });
