@@ -30,7 +30,7 @@ test("an MSP made without two-step login asks to set it up first, comes back wit
   await page.getByRole("textbox", { name: "Your MSP's name" }).fill("Harbor IT");
   await page.getByRole("button", { name: "Create MSP" }).click();
   const first = page.getByRole("dialog", { name: "Set up two-step login first" });
-  await expect(first).toContainText("Without it, making Harbor IT would sign you out right away.");
+  await expect(first).toContainText("Without it, you'd have to set it up right after making Harbor IT, and your extension and apps would sign out.");
   // Not now: nothing is made, and nothing signs them out.
   await first.getByRole("button", { name: "Not now" }).click();
   await expect(first).toBeHidden();
@@ -74,7 +74,7 @@ test("a business made without two-step login asks to set it up first, and New or
   );
   await page.getByRole("button", { name: "Create organization" }).click();
   const first = page.getByRole("dialog", { name: "Set up two-step login first" });
-  await expect(first).toContainText("Without it, making Tailspin Toys would sign you out right away.");
+  await expect(first).toContainText("Without it, you'd have to set it up right after making Tailspin Toys, and your extension and apps would sign out.");
   await first.getByRole("button", { name: "Set up two-step login" }).click();
   await page.waitForURL(/#\/settings\/security\/two-factor/);
   await giveAuthenticator(request, user);

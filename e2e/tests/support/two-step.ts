@@ -1,8 +1,8 @@
 // Two-step login for tests whose people run an organization or an MSP
 // (DESIGN.md, "Two-step login for admins"). A Business organization's owners
 // and admins and every MSP's staff need an authenticator app, a security key
-// or passkey, or Duo; without one, their session ends at its next refresh and
-// their next sign-in only sets one up. These helpers give an account made in
+// or passkey, or Duo; without one, the web vault they have open and their next
+// sign-in only set one up, and their other sessions end. These helpers give an account made in
 // the web vault an authenticator app, as such a person would, and answer the
 // web vault's and the extension's two-step login with its codes.
 import { argon2Sync, createHash, pbkdf2Sync, randomUUID } from "node:crypto";

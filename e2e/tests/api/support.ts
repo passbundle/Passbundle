@@ -397,6 +397,30 @@ export class Api {
     return result(response);
   }
 
+  /**
+   * What a session can do now: "open", anything its person may; "held", a web
+   * vault that can only set up two-step login, which a rule came to require of
+   * its person (DESIGN.md, "Straight to set-up"): it's told who requires it,
+   * and shown nothing of the vault; or "ended".
+   */
+  async sessionState(token: string): Promise<"open" | "held" | "ended"> {
+    const sync = await this.call({ token }, "GET", "/api/sync");
+    if (sync.status === 401) {
+      return "ended";
+    }
+    expect(sync.status, JSON.stringify(sync.body)).toBe(200);
+    if (sync.body.keykeeperHeld == null) {
+      return "open";
+    }
+    expect(sync.body.keykeeperHeld).toBe("setUpTwoStep");
+    expect(sync.body.keykeeperTwoStepRequiredBy.length).toBeGreaterThan(0);
+    expect(sync.body.ciphers).toEqual([]);
+    const refused = await this.call({ token }, "GET", "/api/ciphers");
+    expect(refused.status, JSON.stringify(refused.body)).toBe(423);
+    expect(refused.body.message).toMatch(/ requires? two-step login\. Set it up before you go on\.$/);
+    return "held";
+  }
+
   /** A new organization owned by this account. */
   async organization(owner: Account, name: string): Promise<string> {
     const made = await this.orgCreation(owner, name);
@@ -450,8 +474,8 @@ export class Api {
    * confirmed by the owner with the org key for them. An owner or admin of an
    * organization that requires two-step login for admins, or anyone where it
    * requires it of everyone, gets an authenticator app first, as they'd set
-   * one up, unless `authenticator` is false: accepting without one signs them
-   * out.
+   * one up, unless `authenticator` is false: accepting without one holds the
+   * web vault they accept in back to setting one up.
    */
   async addMember(
     owner: Account,
@@ -564,7 +588,8 @@ export class Api {
    * Puts someone on an MSP's staff the only way there is: an invitation, which
    * they accept with its token. They get an authenticator app first, as the
    * MSP requires two-step login of its staff, unless `authenticator` is
-   * false: then joining signs them out where the rule covers them. Returns
+   * false: then joining leads their web vault to setting one up where the
+   * rule covers them. Returns
    * the invitation response.
    */
   async addStaff(

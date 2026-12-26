@@ -30,14 +30,6 @@ import {
   type WebUser,
 } from "./support/web";
 
-async function enterPassword(page: Page, user: WebUser) {
-  await page.goto("/#/login");
-  await page.getByLabel(/Email address/).fill(user.email);
-  await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByRole("textbox", { name: /Master password/ }).fill(user.password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-}
-
 /** The vault page asking the server whether to nudge, as it opens. */
 const nudgeAnswer = (page: Page) =>
   page.waitForResponse(
@@ -139,17 +131,13 @@ test("Joining and security requires two-step login of everyone, and the vault nu
   await expect(admins).toBeChecked();
 
   // The member's vault asks them to accept their place. Accepting takes it
-  // on, and the rule with it: without two-step login, they're signed out,
-  // and their next sign-in sets it up first.
+  // on, and the rule with it: without two-step login, the same page goes
+  // straight to setting it up.
   await reloadVault(member);
   const role = member.getByTestId("accept-role");
   await expect(role).toContainText("Bright Smiles made you a member");
   await role.getByRole("button", { name: "Accept the role" }).click();
-  await member.waitForURL(/#\/login/, { timeout: 30_000 });
-  // The sign-in page, once signing out is done.
-  await expect(member.getByLabel(/Email address/)).toBeVisible({ timeout: 30_000 });
-  await enterPassword(member, memberUser);
-  await member.waitForURL(/#\/two-step-setup/);
+  await member.waitForURL(/#\/two-step-setup/, { timeout: 30_000 });
   await expect(member.getByTestId("two-step-setup-why")).toContainText(
     "Two-step login is required at Bright Smiles, so set it up before you go on.",
   );
