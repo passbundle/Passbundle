@@ -1318,12 +1318,12 @@ jobs:
     if: ${{ !inputs.skip-tests }}
     runs-on: ubuntu-24.04
     # A part takes about 20 minutes. The limit leaves room for a slow runner:
-    # at 30 minutes, the third of three API parts passed every test and was
-    # still cut off twice in a row.
-    timeout-minutes: 45
-    # Eight machines share the suite, each with its own servers: the API
-    # tests split across four, and the browser and email tests across four
-    # (with three of either, one took close to 30 minutes by November 2026).
+    # at 45 minutes, the third of four browser parts was cut off three times in
+    # a day with no test failing.
+    timeout-minutes: 60
+    # Ten machines share the suite, each with its own servers: the API tests
+    # split across four, and the browser and email tests across six (with four,
+    # three of them took 32 to 45 minutes by December 2026).
     strategy:
       fail-fast: false
       matrix:
@@ -1336,14 +1336,18 @@ jobs:
             args: --project=api --project=cli --shard=3/4
           - part: API 4 of 4
             args: --project=api --project=cli --shard=4/4
-          - part: browser 1 of 4
-            args: --project=chromium --project=mail --shard=1/4
-          - part: browser 2 of 4
-            args: --project=chromium --project=mail --shard=2/4
-          - part: browser 3 of 4
-            args: --project=chromium --project=mail --shard=3/4
-          - part: browser 4 of 4
-            args: --project=chromium --project=mail --shard=4/4
+          - part: browser 1 of 6
+            args: --project=chromium --project=mail --shard=1/6
+          - part: browser 2 of 6
+            args: --project=chromium --project=mail --shard=2/6
+          - part: browser 3 of 6
+            args: --project=chromium --project=mail --shard=3/6
+          - part: browser 4 of 6
+            args: --project=chromium --project=mail --shard=4/6
+          - part: browser 5 of 6
+            args: --project=chromium --project=mail --shard=5/6
+          - part: browser 6 of 6
+            args: --project=chromium --project=mail --shard=6/6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
