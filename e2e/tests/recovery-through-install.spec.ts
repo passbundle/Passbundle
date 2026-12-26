@@ -162,6 +162,10 @@ test("an MSP admin recovers the account of someone who joined through the instal
   // In a moment, a stand-in for the service answers: not in a list.
   await notInAnyLeak(adminContext);
   await dialog.getByRole("button", { name: "Save" }).click();
+  // What to tell them stays on screen in a window of its own until it's
+  // closed ("Recover account, and what comes next").
+  const done = admin.getByRole("dialog").filter({ hasText: "Now give them the new master password." });
+  await done.getByRole("button", { name: "Ok" }).click();
   await expect(dialog).toBeHidden();
 
   // The person signs in with the new password, chooses their own, and their
