@@ -666,7 +666,7 @@ test("an owner whose open vault a two-step rule signs out reads who requires it 
   const place = `/api/organizations/${org.id}/users/${link.get("organizationUserId")}`;
   const accepted = await api.post(`${place}/accept`, {
     headers: { Authorization: `Bearer ${opal.token}` },
-    data: { token: link.get("token") },
+    data: { token: link.get("token"), resetPasswordKey: wrapForRecovery(org, opal.userId, opal.userKey) },
   });
   expect(accepted.status(), await accepted.text()).toBe(200);
   const confirmed = await api.post(`${place}/confirm`, {
