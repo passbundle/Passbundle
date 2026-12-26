@@ -676,6 +676,20 @@ jobs:
           node meta/docs/vectors/make-vault-export-v1.mjs | cmp - meta/docs/vectors/vault-export-v1.json
           node meta/docs/vectors/check-vault-export-vectors.mjs meta/docs/vectors/vault-export-v1.json .
           cmp meta/docs/vectors/vault-export-v1.json passbundle-apps/core/tests/vectors/vault-export-v1.json
+      # What another app on the phone hands over (DESIGN.md, "Straight from
+      # another app on the phone"): the vectors as their generator makes them,
+      # and the apps' copy, which the core's and the iPhone's tests read. An
+      # apps branch from before its copy has nothing to compare.
+      - name: The Credential Exchange test vectors, as their generator makes them, and the apps' copy
+        run: |
+          vectors=meta/docs/vectors/credential-exchange-v1.json
+          copy=passbundle-apps/core/tests/vectors/credential-exchange-v1.json
+          node meta/docs/vectors/make-credential-exchange-v1.mjs | cmp - "$vectors"
+          if [ ! -e "$copy" ]; then
+            echo "No copy of them on this apps branch yet."
+            exit 0
+          fi
+          cmp "$vectors" "$copy"
       # A vault with no account and no server (DESIGN.md, "On this device
       # only"): the vectors as their generator makes them, read back by a
       # reader of their own and by upstream's crypto, and the apps' copy,
