@@ -4,12 +4,15 @@
 // device; after it, on the same device, two-step login is off, every other
 // session has ended, and the sign-in goes through. Without the master
 // password there's no such path, and someone an organization requires
-// two-step login of is refused, with whom to ask.
+// two-step login of is refused, with whom to ask, but for the organization's
+// own owner, who has the same way back and then has to set two-step login up
+// before anything opens (DESIGN.md, "People a two-step rule covers").
 import { expect, test } from "@playwright/test";
 
 import { lostSecondStepServerPort } from "../../paths.mjs";
 import { joinByEmail, waitForMessage } from "../mail/mailbox";
 import { type Device, emailedCode, linkToken, newDevice, type Person, RecoveryServer, said, stage } from "../support/recovery-server";
+import { totp } from "./support";
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -131,4 +134,73 @@ test("someone an organization requires two-step login of can't skip it, here or 
   const asked = await server.codeGrant(newDevice(), dana.email, dana.code.proof);
   expect(asked.body.KeykeeperRecovery).toEqual({ stage: "second-step", lostSecondStep: false });
   expect(asked.body.TwoFactorProviders).toEqual(["0"]);
+});
+
+test("an owner whose own company requires two-step login waits as anyone does, 7 days at least, and sets it up again before anything opens", async () => {
+  const olive = await server.person("lost-olive");
+  const omar = await server.person("lost-omar");
+  const name = `Acme Dental ${olive.userId.slice(0, 4)}`;
+  const org = await server.api.organization(olive, name);
+  await joinByEmail(server.api, olive, org, name, omar, { type: 0 });
+  for (const owner of [olive, omar]) {
+    await server.api.giveAuthenticator(owner);
+  }
+  const required = await server.api.call(olive, "PUT", `/api/keykeeper/organizations/${org}/admin-two-step`, {
+    required: true,
+    masterPasswordHash: olive.password,
+  });
+  expect(required.status, JSON.stringify(required.body)).toBe(200);
+  // Security, "Getting back in" says the least she waits, and for whom.
+  const settings = await server.api.call(olive, "GET", "/api/keykeeper/recovery");
+  expect(settings.body.waits.secondStep).toMatchObject({ hours: 168, atLeast: { hours: 168, requiredBy: [name] } });
+
+  // The new-device check on, as in production, from here.
+  await server.stop();
+  await server.start({ KK_NEW_DEVICE: "1", KK_EVENTS: "1" });
+
+  const device = newDevice();
+  const { ids, started, id } = await begin(olive, device);
+  expect(RecoveryServer.hours(started)).toBe(7 * 24);
+  await waitForMessage(olive.email, /Someone is getting past your second step/);
+  const told = await waitForMessage(omar.email, /is getting past a lost second step/);
+  expect(told.subject).toContain(`An owner of ${name} is getting past a lost second step`);
+  expect(told.text).toContain(olive.email);
+  expect(told.text).toContain(`You can also revoke their access in Members for ${name}`);
+  // Nothing opens before the wait is over.
+  await server.age(id, 7 * 24 - 1);
+  stage(await server.passwordGrant(device, olive, ids), "waiting");
+  await server.age(id, 2);
+
+  const expectSetup = (answer: Awaited<ReturnType<typeof server.passwordGrant>>) => {
+    expect(answer.status, JSON.stringify(answer.body)).toBe(400);
+    expect(answer.body.KeykeeperTwoStepSetup, JSON.stringify(answer.body)).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(answer.body).not.toHaveProperty("access_token");
+    return answer.body.KeykeeperTwoStepSetup as string;
+  };
+  const done = await server.passwordGrant(device, olive, ids);
+  const setup = expectSetup(done);
+  expect(done.body.TwoFactorToken, "the token this device is known by").toHaveLength(43);
+  expect((await server.api.call(olive, "GET", "/api/accounts/profile")).status, "her other session").toBe(401);
+  expect((await server.api.call({ token: setup }, "GET", "/api/sync")).status, "the vault stays closed").toBe(401);
+
+  // Given up halfway, the same device comes back to the same place.
+  const known = { twoFactorProvider: "5", twoFactorToken: done.body.TwoFactorToken as string };
+  const again = expectSetup(await server.passwordGrant(device, olive, known));
+  const key = await server.api.turnOnAuthenticator({ token: again }, olive.password);
+  const asked = await server.passwordGrant(device, olive, known);
+  expect(asked.body.TwoFactorProviders, JSON.stringify(asked.body)).toEqual(["0"]);
+  const signedIn = await server.passwordGrant(device, olive, {
+    twoFactorProvider: "0",
+    twoFactorToken: totp(key, Date.now() + 30_000),
+  });
+  expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+
+  // The company's event log says it started and finished, each once.
+  const now = Date.now();
+  const range = `start=${new Date(now - 3_600_000).toISOString()}&end=${new Date(now + 3_600_000).toISOString()}`;
+  const as = { token: signedIn.body.access_token as string };
+  const log = await server.api.call(as, "GET", `/api/organizations/${org}/events?${range}`);
+  expect(log.status, JSON.stringify(log.body)).toBe(200);
+  const types = (log.body.data as { type: number }[]).map((event) => event.type).filter((type) => type >= 1592 && type <= 1594);
+  expect(types.sort()).toEqual([1592, 1594]);
 });
