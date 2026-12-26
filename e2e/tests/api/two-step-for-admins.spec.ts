@@ -643,6 +643,9 @@ test("as its person comes under the rule with no method that counts, a web vault
   // the command line.
   const memberSession = await api.signIn(member.email, member.password);
   expectSignedIn(memberSession);
+  // Their web vault in another browser, too.
+  const elsewhere = await api.signIn(member.email, member.password);
+  expectSignedIn(elsewhere);
   const others = [];
   for (const deviceType of ["2", "0", "6", "8"]) {
     const other = await api.signIn(member.email, member.password, { deviceType });
@@ -663,14 +666,18 @@ test("as its person comes under the rule with no method that counts, a web vault
     expect(ended.status).toBe(400);
     expect(ended.body.error).toBe("invalid_grant");
   }
-  // The web vault stays, refreshed too, only to set one up. Then it goes on.
+  // The web vault stays, refreshed too, only to set one up. Then the one they
+  // set it up in goes on, and the other ends.
   expect(await api.sessionState(memberSession.body.access_token)).toBe("held");
   const stays = await refresh(request, memberSession.body.refresh_token);
   expect(stays.status, JSON.stringify(stays.body)).toBe(200);
   expect(await api.sessionState(stays.body.access_token)).toBe("held");
+  expect(await api.sessionState(elsewhere.body.access_token)).toBe("held");
   expectSetup(await api.signIn(member.email, member.password));
   await api.turnOnAuthenticator({ token: stays.body.access_token }, member.password);
   expect(await api.sessionState(stays.body.access_token)).toBe("open");
+  expect(await api.sessionState(elsewhere.body.access_token)).toBe("ended");
+  expect((await refresh(request, elsewhere.body.refresh_token)).status).toBe(400);
 
   // An admin whose organization turns it on.
   const later = await api.account("ends-later");

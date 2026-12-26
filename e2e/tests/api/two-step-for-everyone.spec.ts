@@ -156,9 +156,10 @@ test("an organization that requires it of everyone covers every member who has j
   expect(kept.body.everyone, JSON.stringify(kept.body)).toBe(true);
 
   // A member sets up an authenticator app with the setup session, and signs
-  // in with it; they're off the list.
+  // in with it; they're off the list, and the web vault they had open ends.
   const setup = expectSetup(await api.signIn(member.email, member.password));
   await api.turnOnAuthenticator({ token: setup }, member.password);
+  expect(await api.sessionState(member.token)).toBe("ended");
   const listed = (await api.call(owner, "GET", orgSetting(orgId))).body.membersNotSetUp;
   expect(emails(listed)).toEqual(emails([manager, reader]));
 
