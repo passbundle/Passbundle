@@ -6,9 +6,22 @@
 // there again before it's set up says that it's set up in the web vault, which
 // it offers to open. Once she has set it up, the web vault goes on into her
 // vault, without signing in again, and the extension signs in with it.
+import type { BrowserContext, Page } from "@playwright/test";
+
 import { totp } from "./api/support";
-import { createAccount, expect, logInPopup, openPopup, serverUrl, submitPopupLogin, test, userFor } from "./support/extension";
+import { createAccount, expect, logInPopup, openPopup, serverUrl, test, type User, userFor } from "./support/extension";
 import { confirmWithPassword } from "./support/web";
+
+/** The popup opened again after it signed out, signing in up to the answer: it keeps the server she chose. */
+async function signInAgain(context: BrowserContext, extensionId: string, user: User): Promise<Page> {
+  const popup = await openPopup(context, extensionId);
+  await popup.goto(`chrome-extension://${extensionId}/popup/index.html#/login`);
+  await popup.getByLabel(/Email address/).fill(user.email);
+  await popup.getByRole("button", { name: "Continue" }).click();
+  await popup.getByRole("textbox", { name: /Master password/ }).fill(user.password);
+  await popup.getByRole("button", { name: "Sign in", exact: true }).click();
+  return popup;
+}
 
 test("an owner who turns on two-step login for admins without having it goes straight to setting it up, and the extension says why it signed out", async ({
   context,
@@ -28,6 +41,13 @@ test("an owner who turns on two-step login for admins without having it goes str
   const org = web.url().replace(/\/members.*$/, "");
   const popup = await openPopup(context, extensionId);
   await logInPopup(popup, user);
+  // Signing out starts the whole extension again. One loaded from the command
+  // line doesn't come back from that, so the test turns it off first (as
+  // biometric-unlock.spec.ts does).
+  await context.serviceWorkers()[0].evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (self as any).bitwardenMain.processReloadService.reloadProcess = async () => {};
+  });
 
   const pages: string[] = [];
   web.on("framenavigated", (frame) => {
@@ -53,11 +73,7 @@ test("an owner who turns on two-step login for admins without having it goes str
   await popup.close();
 
   // Signing in there first says where it's set up.
-  const again = await openPopup(context, extensionId);
-  await again.getByLabel(/Email address/).fill(user.email);
-  await again.getByRole("button", { name: "Continue" }).click();
-  await again.getByRole("textbox", { name: /Master password/ }).fill(user.password);
-  await again.getByRole("button", { name: "Sign in", exact: true }).click();
+  const again = await signInAgain(context, extensionId, user);
   const dialog = again.getByRole("dialog", { name: /Set up two-step login/ });
   await expect(dialog).toBeVisible({ timeout: 30_000 });
   await expect(dialog).toContainText("Two-step login is required at Contoso Clinic, so sign in to the web vault");
@@ -69,6 +85,7 @@ test("an owner who turns on two-step login for admins without having it goes str
   const another = await opened;
   expect(another.url()).toContain("127.0.0.1");
   await another.close();
+  await again.close();
 
   // Set up where she was, and on into her vault. The page may ask for the
   // master password: it was typed in this page a while ago.
@@ -90,8 +107,8 @@ test("an owner who turns on two-step login for admins without having it goes str
   ).toEqual([]);
 
   // And the extension signs in with it.
-  await submitPopupLogin(again, user);
-  await again.getByRole("textbox", { name: /Verification code/ }).fill(totp(key, Date.now() + 30_000));
-  await again.getByRole("button", { name: "Continue" }).click();
-  await expect(again.getByRole("heading", { name: /Items/ }).first()).toBeVisible({ timeout: 30_000 });
+  const last = await signInAgain(context, extensionId, user);
+  await last.getByRole("textbox", { name: /Verification code/ }).fill(totp(key, Date.now() + 30_000));
+  await last.getByRole("button", { name: "Continue" }).click();
+  await expect(last.getByRole("heading", { name: /Items/ }).first()).toBeVisible({ timeout: 30_000 });
 });

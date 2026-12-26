@@ -160,7 +160,7 @@ test("an email code doesn't count: an owner with only email codes gets a setup s
   expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
 });
 
-test("an MSP resets a client admin's two-step login, which leads the web vault they have open to setting it up, and recovers their account; they set it up at their next sign-in", async ({
+test("an MSP resets a client admin's two-step login, which signs them out at once, and recovers their account; they set it up at their next sign-in", async ({
   request,
 }) => {
   const api = new Api(request);
@@ -180,25 +180,18 @@ test("an MSP resets a client admin's two-step login, which leads the web vault t
     twoFactorToken: await nextTotp(admin.email),
   });
   expect(session.status, JSON.stringify(session.body)).toBe(200);
-  const extension = await api.signIn(admin.email, admin.password, {
-    twoFactorProvider: "0",
-    twoFactorToken: await nextTotp(admin.email),
-    deviceType: "2",
-  });
-  expect(extension.status, JSON.stringify(extension.body)).toBe(200);
-  expect(await api.sessionState(session.body.access_token)).toBe("open");
+  const works = async (token: string) => (await api.call({ token }, "GET", "/api/sync")).status === 200;
+  expect(await works(session.body.access_token)).toBe(true);
 
   // They lose their phone; the MSP resets their two-step login only. That
-  // leaves them without a method that counts, so the web vaults they have
-  // open can only set one up, every other session ends at once, and their
-  // next sign-in sets one up.
+  // leaves them without a method that counts, so every session of theirs
+  // ends at once, and their next sign-in sets one up.
   const recover = (data: Record<string, unknown>) =>
     api.call(mspAdmin, "PUT", `/api/organizations/${clientId}/users/${memberId}/recover-account`, data);
   const reset = await recover({ resetMasterPassword: false, resetTwoFactor: true });
   expect(reset.status, JSON.stringify(reset.body)).toBe(200);
-  expect(await api.sessionState(session.body.access_token)).toBe("held");
-  expect(await api.sessionState(admin.token)).toBe("held");
-  expect(await api.sessionState(extension.body.access_token)).toBe("ended");
+  expect(await works(session.body.access_token)).toBe(false);
+  expect(await works(admin.token)).toBe(false);
   const signIn = await api.signIn(admin.email, admin.password);
   expectSetup(signIn);
   expect(signIn.body.KeykeeperTwoStepRequiredBy).toEqual([clientName]);
@@ -216,7 +209,6 @@ test("an MSP resets a client admin's two-step login, which leads the web vault t
   });
   expect(recovered.status, JSON.stringify(recovered.body)).toBe(200);
   expect((await api.call(setup, "GET", "/api/keykeeper/two-step-setup")).status).toBe(401);
-  expect(await api.sessionState(session.body.access_token)).toBe("ended");
 
   // The new password works, and leads straight to setting up two-step login,
   // in an app that then has them choose their own (DESIGN.md, "Someone

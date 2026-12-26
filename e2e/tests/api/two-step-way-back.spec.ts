@@ -252,6 +252,24 @@ test("an admin's reset of someone's two-step login marks them: their new device 
   expect(passed.body.TwoFactorToken, JSON.stringify(passed.body)).toBeTruthy();
 });
 
+test("an admin's reset of someone who still has to set two-step login up ends the web vault they were held back in, and they set it up at their next sign-in", async () => {
+  const api = new Api(http);
+  const { owner, orgId, orgName } = await company(api);
+  // No second step: joining as an owner leads the web vault she joins in to
+  // setting one up.
+  const kit = await api.account("way-back-kit");
+  const memberId = await joinByEmail(api, owner, orgId, orgName, kit, { type: 0 });
+  expect(await api.sessionState(kit.token)).toBe("held");
+
+  const reset = await api.call(owner, "PUT", `/api/organizations/${orgId}/users/${memberId}/recover-account`, {
+    resetMasterPassword: false,
+    resetTwoFactor: true,
+  });
+  expect(reset.status, JSON.stringify(reset.body)).toBe(200);
+  expect(await api.sessionState(kit.token)).toBe("ended");
+  await inByEmailToSetUp(api, kit, randomUUID());
+});
+
 test("with the mark and a device that can approve, the new device waits as anyone's does, with no code by email at once", async () => {
   const api = new Api(http);
   const owner = await api.account("way-back-owner2");

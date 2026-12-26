@@ -735,13 +735,16 @@ test("someone who joins a company that requires two-step login goes straight to 
   await context.close();
 });
 
-test("a two-step rule that comes on while she edits an item keeps what she typed, says why it can't be saved, and goes to set-up when she closes it", async ({
-  browser,
-}) => {
-  const { account: olivia, org } = await businessOwner("edit-olivia", "Harbor Print Co.");
+/**
+ * Opal is editing an item, her user name changed and not saved, when a rule
+ * comes to require two-step login of her, which she doesn't have. Her window
+ * stays, with what she typed, and saving it says why it can't.
+ */
+async function editingAsTheRuleComesOn(browser: Browser, mark: string) {
+  const { account: olivia, org } = await businessOwner(`${mark}-olivia`, "Harbor Print Co.");
   // Opal: no two-step login, a member of Harbor Print Co., which requires it
   // only of its admins.
-  const opal = await realAccount(api, "edit-opal");
+  const opal = await realAccount(api, `${mark}-opal`);
   await realPersonalLogin(api, opal, {
     name: "Opal's paper supplier",
     username: "opal",
@@ -776,13 +779,19 @@ test("a two-step rule that comes on while she edits an item keeps what she typed
   });
   expect(owner.status(), await owner.text()).toBe(200);
 
-  // Her window stays, with what she typed, and saving it says why it can't.
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(
     page.getByText("Harbor Print Co. requires two-step login. Set it up before you go on."),
   ).toBeVisible();
   await expect(username).toHaveValue("opal@paper.example.test");
   expect(page.url()).toMatch(/#\/vault/);
+  return { opal, context, page, edit };
+}
+
+test("a two-step rule that comes on while she edits an item keeps what she typed, says why it can't be saved, and goes to set-up when she closes it", async ({
+  browser,
+}) => {
+  const { opal, context, page, edit } = await editingAsTheRuleComesOn(browser, "edit");
 
   // Closing it goes to set-up, and set-up on into her vault, with the item
   // as it was.
@@ -795,8 +804,29 @@ test("a two-step rule that comes on while she edits an item keeps what she typed
   await expect(page.getByTestId("two-step-setup-why")).toContainText("Two-step login is required at Harbor Print Co.");
   await setUpAndGoOn(page, { email: opal.email, name: "edit-opal", password: opal.password });
   await page.getByRole("button", { name: "Opal's paper supplier" }).first().click();
-  await expect(view).toContainText("opal");
-  await expect(view).not.toContainText("opal@paper.example.test");
+  const view = page.getByRole("dialog", { name: /View login/i });
+  await expect(view.getByRole("textbox", { name: "Username" })).toHaveValue("opal");
+  await context.close();
+});
+
+test("setting two-step login up in another tab signs out the one with an item open, which says so on its sign-in page", async ({
+  browser,
+}) => {
+  const { opal, context, page } = await editingAsTheRuleComesOn(browser, "tabs");
+
+  // She leaves it open, and signs in in a second tab, where she sets it up.
+  const other = await context.newPage();
+  await signIn(other, opal.email, opal.password);
+  const key = await startSettingUp(other, { email: opal.email, name: "tabs-opal", password: opal.password });
+  const pages = pagesOf(page);
+  await other.getByTestId("two-step-setup-code").fill(totp(key, Date.now()));
+  await other.getByRole("button", { name: "Turn on" }).click();
+  await expect(other.getByTestId("two-step-setup-done")).toBeVisible();
+
+  // The first tab ends on the sign-in page, not on a set-up that's over.
+  await page.waitForURL(/#\/login/, { timeout: 30_000 });
+  await expect(page.getByTestId("keykeeper-signed-out")).toContainText("You've been signed out.");
+  expect(pages.filter((url) => url.includes("two-step-setup"))).toEqual([]);
   await context.close();
 });
 
