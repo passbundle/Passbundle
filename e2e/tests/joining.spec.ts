@@ -1,7 +1,8 @@
 // Joining an organization without an MSP, in the web vault: someone invited
 // gets in without an owner or admin clicking Confirm (the owner's unlocked
 // web vault confirms them in the background), unless the organization asks
-// for approval, set on its Settings page. Real keys throughout: confirming
+// for approval, set on its Settings page: there an owner compares their
+// fingerprint phrase and clicks Confirm. Real keys throughout: confirming
 // wraps the organization's key to the person's real hybrid public key
 // (`pq1.`, DESIGN.md, "Quantum-safe encryption"). This test
 // server sends no email, so an invited account is accepted at once; the mail
@@ -9,6 +10,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { keepsHybridOrgKey } from "./api/support";
+import { hybridFingerprintPhrase } from "./support/fingerprint";
 import { signUp, signUpWithAuthenticator, type WebUser, webUserFor } from "./support/web";
 
 /** A toast message. Toasts here have no ARIA role, so find them by text. */
@@ -55,7 +57,7 @@ async function memberRow(owner: Page, orgId: string, email: string) {
   return owner.getByRole("row").filter({ hasText: email });
 }
 
-test("someone invited gets in without anyone confirming them, unless the organization asks for approval", async ({
+test("someone invited gets in without anyone confirming them, unless the organization asks for approval: then an owner compares their phrase and confirms them", async ({
   browser,
 }, testInfo) => {
   test.setTimeout(180_000);
@@ -99,6 +101,34 @@ test("someone invited gets in without anyone confirming them, unless the organiz
   // The same run left Harbor Clinic's for an owner or admin to approve.
   const waiting = await memberRow(owner, approvalOrg, approval.user.email);
   await expect(waiting.getByText("Needs confirmation")).toBeVisible();
+
+  // Only the owner's own Confirm lets them in, once its dialog has shown the
+  // phrase the person's settings show them.
+  const confirms: string[] = [];
+  const toConfirm = new RegExp(`/organizations/${approvalOrg}/users/.*confirm$`);
+  owner.on("request", (request) => {
+    if (request.method() === "POST" && toConfirm.test(request.url())) {
+      confirms.push(request.postDataJSON().keykeeperAutomatic === true ? "by itself" : "by hand");
+    }
+  });
+  await waiting.getByRole("button", { name: "Options" }).click();
+  await owner.getByRole("menuitem", { name: "Confirm" }).click();
+  const confirm = owner.getByRole("dialog", { name: /Confirm user/ });
+  await approval.page.goto("/#/settings/account");
+  const ownPhrase = approval.page.locator("app-account-fingerprint code");
+  await expect(ownPhrase).toHaveText(hybridFingerprintPhrase);
+  await expect(confirm.locator("code")).toHaveText((await ownPhrase.textContent())!.trim());
+  // Behind an open dialog the page has no roles.
+  const behind = owner.getByRole("row", { includeHidden: true }).filter({ hasText: approval.user.email });
+  await expect(behind.getByText("Needs confirmation")).toBeVisible();
+  expect(confirms).toEqual([]);
+  await confirm.getByRole("button", { name: "Confirm" }).click();
+  await expect(confirm).toBeHidden();
+  await expect(waiting.getByText("Needs confirmation")).toHaveCount(0);
+  await expect(waiting).toBeVisible();
+  expect(confirms).toEqual(["by hand"]);
+  await approval.page.goto("/#/vault");
+  await expect(approval.page.getByRole("button", { name: "Harbor Clinic" }).first()).toBeVisible({ timeout: 30_000 });
 
   // The person who got in sees the organization.
   await auto.page.goto("/#/vault");

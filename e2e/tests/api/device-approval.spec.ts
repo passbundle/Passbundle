@@ -33,6 +33,7 @@ import { type APIRequestContext, expect, request as apiRequest, test } from "@pl
 
 import { locationServerPort, port } from "../../paths.mjs";
 import { linkFromSession, ssoOrg, ssoSignIn } from "../support/entra";
+import { HELLO_ANSWER, noticeOfType, openNotices, type Notices } from "../support/notices";
 import {
   decrypt,
   type HybridKeyPair,
@@ -933,4 +934,27 @@ test.describe("where a request comes from", () => {
     const signedIn = await signIn(http, ana, travelling.device, a, WEB, CANADA);
     expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
   });
+});
+
+test("an answer given while the device asking is still opening its connection reaches it, after the server's answer to its hello", async ({
+  request,
+}) => {
+  const api = new Api(request);
+  const ana = await api.account("ana");
+  const laptop = await session(request, ana);
+  const asking = await session(request, ana);
+  const a = await asked(request, ana, asking.device);
+  const opened = await openNotices(port, `/notifications/anonymous-hub?Token=${a.id}`);
+  expect(typeof opened).not.toBe("number");
+  const notices = opened as Notices;
+  try {
+    // Approved after the connection is there and before its hello.
+    expect((await answer(api, laptop, laptop.device, a, true)).status).toBe(200);
+    notices.hello();
+    await expect.poll(() => notices.messages.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+    expect(notices.messages[0]).toEqual(HELLO_ANSWER);
+    expect(notices.messages[1].includes(noticeOfType(16))).toBe(true);
+  } finally {
+    notices.close();
+  }
 });
