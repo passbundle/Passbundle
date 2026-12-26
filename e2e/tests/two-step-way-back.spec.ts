@@ -603,3 +603,46 @@ test("an admin whose owner gave her a new master password and reset her two-step
   await expect(page.getByText("Mia's own bank").first()).toBeVisible({ timeout: 60_000 });
   await context.close();
 });
+
+test("an only owner's Recover account on her own row shows her own ways back, and Save stays off", async ({
+  browser,
+}) => {
+  const { who: maria, account, org, key } = await businessOwner("own-maria", "Harbor Print");
+  const asMaria = { Authorization: `Bearer ${account.token}` };
+  // Account recovery on, and Maria enrolled in it, as the web vault enrolls her.
+  const policy = await api.put(`/api/organizations/${org.id}/policies/8`, {
+    headers: asMaria,
+    data: { policy: { enabled: true, data: { autoEnrollEnabled: false } } },
+  });
+  expect(policy.status(), await policy.text()).toBe(200);
+  const enrolled = await api.put(`/api/organizations/${org.id}/users/${account.userId}/reset-password-enrollment`, {
+    headers: asMaria,
+    data: {
+      resetPasswordKey: wrapForRecovery(org, account.userId, account.userKey),
+      masterPasswordHash: account.passwordHash,
+    },
+  });
+  expect(enrolled.status(), await enrolled.text()).toBe(200);
+  // A legacy contact who can take over.
+  await approvedContact(account, await realAccount(api, "own-paul"));
+
+  // Her browser, signed in with her authenticator app.
+  const { context, page } = await newBrowser(browser);
+  await signIn(page, maria.email, maria.password);
+  await page.waitForURL(/#\/2fa/);
+  await page.getByRole("textbox", { name: /Verification code/ }).fill(totp(key, Date.now() + 30_000));
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.waitForURL(/#\/vault/);
+
+  // Her own row: only her own ways back, and nothing to save.
+  await page.goto(`/#/organizations/${org.id}/members`);
+  await page.getByRole("row").filter({ hasText: maria.email }).getByRole("button", { name: "Options" }).click();
+  await page.getByRole("menuitem", { name: "Recover account" }).click();
+  const dialog = page.getByRole("dialog", { name: /Recover account/ });
+  await expect(dialog.getByTestId("recover-account-own")).toHaveText(
+    "You can't recover your own account. If you know your master password, change it in Settings, Security. If you forgot it, ask your legacy contact to take over your account. If you lost your two-step login method, sign out, then use your two-step recovery code when you sign in.",
+    { timeout: 30_000 },
+  );
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+  await context.close();
+});
