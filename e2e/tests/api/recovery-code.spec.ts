@@ -409,7 +409,7 @@ test("the waits: raising one is at once, lowering one waits out the old one, and
   const lowered = await put({ code: 0 });
   expect(lowered.status, JSON.stringify(lowered.body)).toBe(200);
   expect(lowered.body.waits.code).toMatchObject({ hours: 72, lowered: { hours: 0 } });
-  expect(lowered.body.waits.secondStep).toEqual({ hours: 168, lowered: null });
+  expect(lowered.body.waits.secondStep).toEqual({ hours: 168, lowered: null, atLeast: null });
   const told = await waitForMessage(hal.email, /Your recovery code wait was lowered/);
   expect(told.text).toContain("was lowered from 3 days to none. It takes effect on ");
   const { started, id } = await begin(hal, newDevice());
