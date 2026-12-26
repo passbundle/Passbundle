@@ -16,7 +16,7 @@ import { type APIRequestContext, expect, request as apiRequest } from "@playwrig
 import { type Account, Api, type Result } from "../api/support";
 import { type Message, waitForMessage } from "../mail/mailbox";
 
-import { newRecoveryCode, type RecoveryCode, registerSigningKey } from "./recovery-code";
+import { newRecoveryCode, type RecoveryCode, registerSigningKey, signFinish } from "./recovery-code";
 import {
   encrypt,
   type HybridKeyPair,
@@ -241,6 +241,37 @@ export class RecoveryServer {
 
   passwordGrant(device: Device, who: { email: string; password: string }, extra: Record<string, string> = {}) {
     return this.grant(device, { grant_type: "password", username: who.email, password: who.password, ...extra });
+  }
+
+  /** Finishes with a new master password, `typed` as it's typed, from the user key the device opened. */
+  async finish(
+    who: Pick<Person, "email" | "userId" | "userKey">,
+    requestId: string,
+    session: string,
+    challenge: string,
+    userKey = who.userKey,
+  ): Promise<{ answer: Result; password: string; typed: string; code: RecoveryCode }> {
+    const typed = "a whole new sentence of mine";
+    const next = masterKeys(who.email, typed);
+    const code = newRecoveryCode(userKey);
+    const values = {
+      requestId,
+      masterPasswordHash: next.passwordHash,
+      key: encrypt(next.stretched, userKey),
+      kdf: "0:600000::",
+      recoveryCodeProofHash: code.proofHash,
+      recoveryCodeWrap: code.wrap,
+    };
+    const answer = await this.api.call({ token: session }, "POST", "/api/keykeeper/recovery/finish", {
+      masterPasswordHash: values.masterPasswordHash,
+      key: values.key,
+      kdf: { kdfType: 0, iterations: 600_000 },
+      recoveryCodeProofHash: code.proofHash,
+      recoveryCodeWrap: code.wrap,
+      signature: signFinish(userKey, who.userId, challenge, values),
+      clientId: "web",
+    });
+    return { answer, password: next.passwordHash, typed, code };
   }
 
   /** What the account's devices are shown. */

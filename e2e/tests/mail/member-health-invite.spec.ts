@@ -55,5 +55,6 @@ test("an invitation says when the organization's admins will see how many of you
   const plain = await waitForMessage(ben, new RegExp(`Join ${quiet}`));
   expect(plain.text).not.toContain(SENTENCE);
   expect(plain.html).not.toContain(SENTENCE);
-  expect(plain.text).toContain(`You have been invited to join the *${quiet}* organization.`);
+  // And who sent it, so it isn't a stranger's.
+  expect(plain.text).toContain(`${owner.email} invited you to join the *${quiet}* organization.`);
 });

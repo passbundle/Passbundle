@@ -361,7 +361,7 @@ test("several of your own items move into an organization's shared folder togeth
   // The same dialog as one item's Add to shared folders. With one organization
   // to move to it is already chosen, and the dialog says what moving means.
   await expect(assign).toContainText(
-    "2 items will be permanently transferred to Northwind Dental. You will no longer own these items.",
+    "Northwind Dental will own these 2 items from now on, and they can't be moved back. You can still use them there.",
   );
   await assign.getByRole("combobox").last().click();
   await page.getByRole("option", { name: "Finance" }).click();

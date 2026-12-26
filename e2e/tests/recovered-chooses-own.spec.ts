@@ -35,6 +35,8 @@ const mailServer = `https://127.0.0.1:${mailServerPort}`;
 const GIVEN = "a passphrase Olivia made up 2026";
 const OWN = "only Mia knows this passphrase 2026";
 const ITEM = "Mia's own bank";
+const SIGNED_OUT =
+  "You've been signed out. If your master password doesn't work, ask the person who manages your company's PassBundle.";
 
 /**
  * Olivia, whose company uses account recovery, and Mia, who joined it by
@@ -111,6 +113,12 @@ test("a member whose company recovered their account can't reach their vault, in
   const { owner, org, orgName, mia } = await company(request, "own-web");
   await giveAuthenticator(request, owner);
 
+  // Mia's own web vault is open somewhere.
+  const openContext = await browser.newContext({ baseURL: mailServer, ignoreHTTPSErrors: true });
+  const open = await openContext.newPage();
+  await signInWithPassword(open, mia);
+  await expect(open.getByText(ITEM, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+
   // Olivia recovers Mia's account. The dialog says to pass the password on,
   // and that Mia chooses her own.
   const ownerContext = await browser.newContext({ baseURL: mailServer, ignoreHTTPSErrors: true });
@@ -135,6 +143,12 @@ test("a member whose company recovered their account can't reach their vault, in
   await expect(dialog).toBeHidden();
   await ownerContext.close();
   await waitForMessage(mia.email, new RegExp(`^${orgName} recovered your`));
+
+  // That signs the open one out, and its sign-in page says whom to ask when
+  // her old one doesn't work (DESIGN.md, "Signed out by the server").
+  await expect(open).toHaveURL(/#\/login/, { timeout: 40_000 });
+  await expect(open.getByTestId("keykeeper-signed-out")).toHaveText(SIGNED_OUT);
+  await openContext.close();
 
   // Mia signs in with it, and is asked for her own. Nothing of her vault
   // reaches the browser, and no request the page makes by itself shows an error.
@@ -242,11 +256,12 @@ test("a member whose company recovered their account can't reach their vault, in
   });
   await third.reload();
 
-  // Either way she's at the sign-in page, nothing of her vault shows, and the
-  // one she was given no longer signs in.
+  // Either way she's at the sign-in page, which says so, nothing of her vault
+  // shows, and the one she was given no longer signs in.
   for (const other of [second, third]) {
     await expect(other.getByLabel(/Email address/)).toBeVisible({ timeout: 30_000 });
     await expect(other).toHaveURL(/#\/login/);
+    await expect(other.getByTestId("keykeeper-signed-out")).toHaveText(SIGNED_OUT);
     await expect(other.getByText(ITEM)).toHaveCount(0);
     await signInWithPassword(other, given);
     await expect(other.getByText(/incorrect|Invalid/i).first()).toBeVisible({ timeout: 30_000 });

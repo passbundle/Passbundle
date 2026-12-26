@@ -27,7 +27,7 @@ async function logIn(page: Page, account: RealAccount) {
  * the server's export of the whole organization, and every API request
  * refused as unauthorized or forbidden (on which the web vault signs out).
  */
-async function exportFromAdminConsole(page: Page, account: RealAccount, orgId: string) {
+async function exportFromAdminConsole(page: Page, account: RealAccount, orgId: string, says: string) {
   const wholeExports: string[] = [];
   const refused: string[] = [];
   page.on("request", (request) => {
@@ -41,7 +41,7 @@ async function exportFromAdminConsole(page: Page, account: RealAccount, orgId: s
     }
   });
   await page.goto(`/#/organizations/${orgId}/settings/tools/export`);
-  await expect(page.getByText(/Only items in the shared folders of .* that you can export will export/)).toBeVisible();
+  await expect(page.getByText(says, { exact: true })).toBeVisible();
   await page.getByRole("combobox", { name: /File format/ }).selectOption({ label: ".json" });
   await page.getByRole("button", { name: "Export", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: "Confirm export" });
@@ -82,7 +82,12 @@ test("the admin console's Export gives a custom role without access to all items
   const customContext = await browser.newContext();
   const custom = await customContext.newPage();
   await logIn(custom, s.customRole);
-  const theirs = await exportFromAdminConsole(custom, s.customRole, s.org.id);
+  const theirs = await exportFromAdminConsole(
+    custom,
+    s.customRole,
+    s.org.id,
+    "Only items in the shared folders of Northwind Traders that you can export will export. Personal items will not.",
+  );
   expect(exportedNames(theirs.exported)).toEqual(s.theirs);
   const sharedDrive = theirs.exported.items.find((i: { name: string }) => i.name === "Shared drive");
   expect(sharedDrive.login.password).toBe("shared-drive-password");
@@ -94,7 +99,12 @@ test("the admin console's Export gives a custom role without access to all items
   const ownerContext = await browser.newContext();
   const owner = await ownerContext.newPage();
   await logIn(owner, s.owner);
-  const everything = await exportFromAdminConsole(owner, s.owner, s.org.id);
+  const everything = await exportFromAdminConsole(
+    owner,
+    s.owner,
+    s.org.id,
+    "All items of Northwind Traders will export, including those in no shared folder. Personal items will not.",
+  );
   const names = exportedNames(everything.exported);
   expect(names.items).toEqual(s.everything);
   expect(names.folders).toEqual(expect.arrayContaining(s.folders));
