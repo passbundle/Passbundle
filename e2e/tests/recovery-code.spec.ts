@@ -18,10 +18,19 @@ import {
   logInPopup,
   openPopup,
 } from "./support/extension";
-import { fromWords } from "./support/recovery-code";
-import { emailedCode, linkToken, RecoveryServer } from "./support/recovery-server";
-import { joinByEmail, waitForMessage } from "./mail/mailbox";
-import { giveAuthenticator, masterPasswordHash } from "./support/two-step";
+import { signInWithPassword } from "./support/recovered";
+import { fromWords, recoveryVectors } from "./support/recovery-code";
+import { emailedCode, linkToken, type Person, RecoveryServer, typedPassword } from "./support/recovery-server";
+import { inviteParams, joinByEmail, waitForMessage } from "./mail/mailbox";
+import { totp } from "./api/support";
+import { answerTwoStep, giveAuthenticator, masterPasswordHash } from "./support/two-step";
+import {
+  encrypt,
+  newOrganizationKeys,
+  realAccount,
+  wrapForRecovery,
+  wrapOrganizationKey,
+} from "./support/vault-crypto";
 import { keepAWayBack, saveRecoveryCode, skipImport, skipSecondStep } from "./support/web";
 
 // Each test signs up, and some go on through several pages and emails.
@@ -681,6 +690,251 @@ test("I lost my second step: the two-step recovery code offered first, a code by
   await device.getByTestId("keykeeper-recovery-sign-in").click();
   await device.waitForURL(/#\/(vault|setup-import)/, { timeout: 60_000 });
   expect(await server.read("SELECT count(*) FROM twofactor WHERE user_uuid = ? AND enabled = 1", id)).toBe(0);
+});
+
+/** "Set up two-step login", through a new authenticator app, to the sign-in page. Returns its key. */
+async function setsUpAgain(device: Page, password: string): Promise<string> {
+  await device.waitForURL(/#\/two-step-setup/, { timeout: 60_000 });
+  await expect(device.getByText(/Acme Dental requires/).first()).toBeVisible();
+  const typed = device.getByTestId("two-step-setup-password");
+  if (await typed.isVisible().catch(() => false)) {
+    await typed.fill(password);
+  }
+  await device.getByTestId("two-step-setup-authenticator").click();
+  const key = (await device.getByTestId("two-step-setup-key").innerText()).trim();
+  await device.getByTestId("two-step-setup-code").fill(totp(key, Date.now()));
+  await device.getByRole("button", { name: "Turn on" }).click();
+  await expect(device.getByTestId("two-step-setup-done")).toBeVisible();
+  await device.getByTestId("two-step-setup-continue").click();
+  await device.waitForURL(/#\/login/);
+  return key;
+}
+
+/** Signs in on this device, with this authenticator app where it's asked for, into the vault. */
+async function signsIn(device: Page, email: string, password: string, key: string) {
+  await device.goto(`${withEmail}/#/login`);
+  await device.getByLabel(/Email address/).fill(email);
+  await device.getByRole("button", { name: "Continue" }).click();
+  await device.getByRole("textbox", { name: /Master password/ }).fill(password);
+  await device.getByRole("button", { name: "Sign in", exact: true }).click();
+  await device.waitForURL(/#\/2fa/);
+  await device.getByRole("textbox", { name: /Verification code/ }).fill(totp(key, Date.now() + 30_000));
+  await device.getByRole("button", { name: "Continue" }).click();
+  await device.waitForURL(/#\/vault/, { timeout: 60_000 });
+}
+
+/** "I lost my second step", from the page that asks for it, to the wait. */
+async function losesSecondStep(device: Page, email: string) {
+  await device.getByRole("button", { name: "I lost my second step" }).click();
+  await device.getByTestId("keykeeper-lost-second-step-send").click();
+  await device.getByLabel("Code from the email").fill(await emailedCode(email));
+  await device.getByRole("button", { name: "Continue" }).click();
+  await expect(device.getByTestId("keykeeper-recovery-opens")).toBeVisible({ timeout: 30_000 });
+  await expect(device.getByTestId("keykeeper-recovery-ends-two-step")).toBeVisible();
+}
+
+const requestOf = (email: string) =>
+  server.read(
+    `SELECT r.uuid FROM keykeeper_recovery_requests r JOIN users u ON u.uuid = r.user_uuid
+     WHERE u.email = ? ORDER BY r.created_at DESC`,
+    email,
+  ) as Promise<string>;
+
+/** Back on the device whose wait is over, up to Continue. */
+async function comesBack(device: Page, email: string) {
+  await device.goto(`${withEmail}/#/login`);
+  await device.getByLabel(/Email address/).fill(email);
+  await device.getByRole("button", { name: "Continue" }).click();
+  await device.getByRole("button", { name: "Go to it" }).click();
+  await expect(device.getByText("Your wait is over.")).toBeVisible({ timeout: 30_000 });
+  await device.getByRole("button", { name: "Continue" }).click();
+}
+
+/** What making a Business sends, as the web vault makes one: its preset requires two-step login of its admins. */
+async function business(owner: { email: string; token: string; userId: string; kem: Person["kem"] }) {
+  const made = newOrganizationKeys(owner);
+  const created = await server.http.post("/api/keykeeper/organizations", {
+    headers: { Authorization: `Bearer ${owner.token}` },
+    data: {
+      name: "Acme Dental",
+      preset: "business",
+      billingEmail: owner.email,
+      collectionName: encrypt(made.key, "Everyone"),
+      adminsCollectionName: encrypt(made.key, "Admins"),
+      ...made.body,
+    },
+  });
+  expect(created.status(), await created.text()).toBe(200);
+  return made;
+}
+
+test("I lost my second step, for the only owner of a company that requires two-step login: the same wait, then setting it up again before the vault opens", async ({
+  browser,
+}) => {
+  const olive = await realAccount(server.http, "lost-olive");
+  await giveAuthenticator(server.http, { email: olive.email, password: olive.password });
+  await business(olive);
+
+  const device = await anotherDevice(browser, withEmail, olive.email);
+  await device.getByRole("textbox", { name: /Master password/ }).fill(olive.password);
+  await device.getByRole("button", { name: "Sign in", exact: true }).click();
+  await losesSecondStep(device, olive.email);
+
+  // Seven days pass.
+  await server.age(await requestOf(olive.email), 169);
+  await comesBack(device, olive.email);
+  await device.getByTestId("keykeeper-recovery-master-password").fill(olive.password);
+  await device.getByTestId("keykeeper-recovery-sign-in").click();
+
+  // Two-step login is set up before anything opens, then she signs in with it.
+  const key = await setsUpAgain(device, olive.password);
+  await signsIn(device, olive.email, olive.password, key);
+
+  // Security, "Getting back in" says the least she waits, and because of whom.
+  await device.goto(`${withEmail}/#/settings/security/getting-back-in`);
+  await expect(device.getByTestId("getting-back-in-second-step-wait-at-least")).toHaveText(
+    "While Acme Dental requires two-step login of you, this is at least 7 days.",
+    { timeout: 30_000 },
+  );
+});
+
+/**
+ * Olive and Omar, both owners of a Business that requires two-step login, with
+ * account recovery on and Olive in it, each with an authenticator app. Made
+ * with real keys over the API; Olive's recovery code is one a page takes.
+ */
+async function twoOwners(tag: string) {
+  const [olives, omars] = [`reset-olive-${tag}`, `reset-omar-${tag}`];
+  const olive = await server.person(olives, recoveryVectors().codes[0].code as string);
+  const omar = await server.person(omars);
+  for (const [who, name] of [
+    [olive, olives],
+    [omar, omars],
+  ] as const) {
+    await giveAuthenticator(server.http, { email: who.email, password: typedPassword(name) });
+  }
+  const org = await business(omar);
+  const at = `/api/organizations/${org.id}`;
+  const call = async (as: Person, method: "POST" | "PUT", to: string, data: object) => {
+    const answer = await server.api.call(as, method, to, data);
+    expect(answer.status, `${to}: ${JSON.stringify(answer.body)}`).toBe(200);
+  };
+  await call(omar, "PUT", `${at}/policies/8`, { policy: { enabled: true, data: { autoEnrollEnabled: true } } });
+  await call(omar, "POST", `${at}/users/invite`, {
+    emails: [olive.email],
+    type: 0,
+    collections: [],
+    groups: [],
+    permissions: {},
+  });
+  const link = inviteParams(await waitForMessage(olive.email, /Join Acme Dental/));
+  const place = `${at}/users/${link.get("organizationUserId")}`;
+  await call(olive, "POST", `${place}/accept`, {
+    token: link.get("token"),
+    resetPasswordKey: wrapForRecovery(org, olive.userId, olive.userKey),
+  });
+  await call(omar, "POST", `${place}/confirm`, { key: wrapOrganizationKey(olive, org.id, org.key) });
+  return { olive, password: typedPassword(olives), omar, omarsPassword: typedPassword(omars), org };
+}
+
+/** Omar resets Olive's two-step login alone, in Members in his web vault. */
+async function omarResetsIt(browser: Browser, { olive, omar, omarsPassword, org }: Awaited<ReturnType<typeof twoOwners>>) {
+  const context = await browser.newContext({ baseURL: withEmail, ignoreHTTPSErrors: true });
+  const admin = await context.newPage();
+  await signInWithPassword(admin, { email: omar.email, password: omarsPassword });
+  await answerTwoStep(admin, omar.email);
+  await admin.waitForURL(/#\/vault/, { timeout: 60_000 });
+  await admin.goto(`${withEmail}/#/organizations/${org.id}/members`);
+  await admin.getByRole("row").filter({ hasText: olive.email }).getByRole("button", { name: "Options" }).click();
+  await admin.getByRole("menuitem", { name: "Recover account" }).click();
+  const dialog = admin.getByRole("dialog", { name: /Recover account/ });
+  const resetPassword = dialog.getByRole("checkbox", { name: "Reset master password" });
+  if (await resetPassword.isChecked()) {
+    await resetPassword.uncheck();
+  }
+  await dialog.getByRole("checkbox", { name: "Reset two-step login" }).check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  const done = admin.getByRole("dialog").filter({ hasText: "Two-step login reset" });
+  await expect(done).toBeVisible({ timeout: 30_000 });
+  await done.getByRole("button", { name: "Ok" }).click();
+  await context.close();
+}
+
+test("another owner resets her two-step login on day 2 of I lost my second step: the device that waits says so, and she sets it up again at once", async ({
+  browser,
+}) => {
+  const both = await twoOwners("lost");
+  const { olive, password } = both;
+  const device = await anotherDevice(browser, withEmail, olive.email);
+  await device.getByRole("textbox", { name: /Master password/ }).fill(password);
+  await device.getByRole("button", { name: "Sign in", exact: true }).click();
+  await losesSecondStep(device, olive.email);
+  const told = await waitForMessage(both.omar.email, /An owner of Acme Dental is getting past a lost second step/);
+  expect(told.text).toContain(
+    "If you've talked to them and it's really them, you can get them in sooner: in Members for Acme Dental, use Recover account to reset their two-step login.",
+  );
+
+  await server.age(await requestOf(olive.email), 48);
+  await omarResetsIt(browser, both);
+
+  // The page asks how it stands every minute.
+  await expect(
+    device.getByText("An admin reset your two-step login, so this isn't needed any more. Sign in with your master password."),
+  ).toBeVisible({ timeout: 90_000 });
+  await waitForMessage(olive.email, /was canceled/);
+  await device.goto(`${withEmail}/#/login`);
+  await device.getByLabel(/Email address/).fill(olive.email);
+  await device.getByRole("button", { name: "Continue" }).click();
+  await device.getByRole("textbox", { name: /Master password/ }).fill(password);
+  await device.getByRole("button", { name: "Sign in", exact: true }).click();
+  const key = await setsUpAgain(device, password);
+  await signsIn(device, olive.email, password, key);
+});
+
+test("another owner resets her two-step login on day 2 of a recovery code's wait: it keeps its date, and the second step she sets up meanwhile is asked for at the end", async ({
+  browser,
+}) => {
+  const both = await twoOwners("code");
+  const { olive, password } = both;
+  const device = await anotherDevice(browser, withEmail, olive.email);
+  await device.getByRole("button", { name: "Forgot your master password?" }).click();
+  await device.getByRole("button", { name: "Use my recovery code" }).click();
+  await device.getByTestId("keykeeper-recovery-code-words").fill(olive.code.words);
+  await device.getByRole("button", { name: "Continue" }).click();
+  await losesSecondStep(device, olive.email);
+
+  const id = await requestOf(olive.email);
+  await server.age(id, 48);
+  await omarResetsIt(browser, both);
+
+  // The page asks how it stands every minute: the wait goes on, and it no
+  // longer ends with two-step login off.
+  await expect(device.getByTestId("keykeeper-recovery-ends-two-step")).toHaveCount(0, { timeout: 90_000 });
+  await expect(device.getByTestId("keykeeper-recovery-opens")).toBeVisible();
+  const hours = "SELECT round((julianday(ends_at) - julianday(started_at)) * 24) FROM keykeeper_recovery_requests WHERE uuid = ?";
+  expect(await server.read(hours, id), "its own date").toBe(168);
+
+  // She finds her master password meanwhile, and sets a second step up.
+  const laptop = await anotherDevice(browser, withEmail, olive.email);
+  await laptop.getByRole("textbox", { name: /Master password/ }).fill(password);
+  await laptop.getByRole("button", { name: "Sign in", exact: true }).click();
+  const key = await setsUpAgain(laptop, password);
+
+  await server.age(id, 121);
+  await comesBack(device, olive.email);
+  await device.getByTestId("keykeeper-recovery-finish-words").fill(olive.code.words);
+  await device.getByTestId("keykeeper-recovery-finish-open").click();
+  const newPassword = "the second long walk home from the lighthouse";
+  await device.getByRole("textbox", { name: /^New master password/ }).first().fill(newPassword);
+  await device.getByRole("textbox", { name: /Confirm new master password/ }).fill(newPassword);
+  await device.getByTestId("keykeeper-recovery-finish-password").getByRole("button", { name: "Continue" }).click();
+  await saveRecoveryCode(device);
+  await expect(device.getByTestId("keykeeper-recovery-finish-saved")).toContainText(
+    "Your new master password is set. Sign in with it.",
+    { timeout: 30_000 },
+  );
+  await device.getByTestId("keykeeper-recovery-finish-sign-in").click();
+  await signsIn(device, olive.email, newPassword, key);
 });
 
 test("the cancel email's link asks what it cancels before the yes, then cancels it", async ({ page, browser }) => {
