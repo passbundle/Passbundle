@@ -700,3 +700,136 @@ test("an owner whose open vault a two-step rule signs out reads who requires it 
   await startSettingUp(page, { email: opal.email, name: "out-opal", password: opal.password });
   await context.close();
 });
+
+for (const both of [false, true]) {
+  test(`after her admin resets ${both ? "her master password and her two-step login" : "only her two-step login"}, a new device a minute later: every screen to her vault`, async ({
+    browser,
+  }, testInfo) => {
+    const tag = both ? "both" : "two-step";
+    const { account: olivia, org } = await businessOwner(`screens-olivia-${tag}`, "Juniper Dental");
+    const asOlivia = { Authorization: `Bearer ${olivia.token}` };
+    const policy = await api.put(`/api/organizations/${org.id}/policies/8`, {
+      headers: asOlivia,
+      data: { policy: { enabled: true, data: { autoEnrollEnabled: true } } },
+    });
+    expect(policy.status(), await policy.text()).toBe(200);
+    const mia = await realAccount(api, `screens-mia-${tag}`);
+    await turnOnAuthenticator(mia);
+    await realPersonalLogin(api, mia, {
+      name: "Mia's own bank",
+      username: "mia",
+      password: "bank-secret",
+      uri: "https://bank.example.test",
+    });
+    const invited = await api.post(`/api/organizations/${org.id}/users/invite`, {
+      headers: asOlivia,
+      data: { emails: [mia.email], type: 1, collections: [], groups: [], permissions: {} },
+    });
+    expect(invited.status(), await invited.text()).toBe(200);
+    const link = inviteParams(await waitForMessage(mia.email, /Join Juniper Dental/));
+    const place = `/api/organizations/${org.id}/users/${link.get("organizationUserId")}`;
+    const accepted = await api.post(`${place}/accept`, {
+      headers: { Authorization: `Bearer ${mia.token}` },
+      data: { token: link.get("token"), resetPasswordKey: wrapForRecovery(org, mia.userId, mia.userKey) },
+    });
+    expect(accepted.status(), await accepted.text()).toBe(200);
+    const confirmed = await api.post(`${place}/confirm`, {
+      headers: asOlivia,
+      data: { key: wrapOrganizationKey(mia, org.id, org.key) },
+    });
+    expect(confirmed.status(), await confirmed.text()).toBe(200);
+
+    // Olivia's Recover account.
+    const GIVEN = "a passphrase Olivia made up for Mia 2026";
+    const OWN = "only Mia knows this passphrase now 2026";
+    const given = masterKeys(mia.email, GIVEN);
+    const recovered = await api.put(`${place}/recover-account`, {
+      headers: asOlivia,
+      data: both
+        ? {
+            newMasterPasswordHash: given.passwordHash,
+            key: encrypt(given.stretched, mia.userKey),
+            resetMasterPassword: true,
+            resetTwoFactor: true,
+          }
+        : { resetMasterPassword: false, resetTwoFactor: true },
+    });
+    expect(recovered.status(), await recovered.text()).toBe(200);
+    const password = both ? GIVEN : mia.password;
+
+    // Each screen she sees, and what she does there.
+    const screens: string[] = [];
+    const { context, page } = await newBrowser(browser);
+    const seen = async (what: string) => {
+      await page.waitForLoadState("networkidle").catch(() => {});
+      const where = new URL(page.url()).hash.replace(/\?.*$/, "");
+      const heading = (await page.locator("main h1, main h2, h1, h2").first().innerText().catch(() => "")).trim();
+      screens.push(`${screens.length + 1}. ${where} "${heading}": ${what}`);
+      await page.screenshot({ path: testInfo.outputPath(`${tag}-${screens.length}.png`), fullPage: true });
+    };
+
+    await page.goto("/#/login");
+    await seen("types her email, Continue");
+    await page.getByLabel(/Email address/).fill(mia.email);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("textbox", { name: /Master password/ }).waitFor();
+    await seen(`types the master password ${both ? "Olivia gave her" : "she knows"}, Sign in`);
+    await page.getByRole("textbox", { name: /Master password/ }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.waitForURL(/#\/device-verification/, { timeout: 30_000 });
+    await seen("Send code");
+    await page.getByTestId("keykeeper-new-device-send-code").click();
+    const mail = await waitForMessage(mia.email, /Your code to sign in on a new device/);
+    await seen("types the emailed code, Continue signing in");
+    await page.getByTestId("keykeeper-new-device-code").fill(/\b(\d{8})\b/.exec(mail.text)![1]);
+    await page.getByRole("button", { name: "Continue signing in" }).click();
+
+    await page.waitForURL(/#\/two-step-setup/, { timeout: 30_000 });
+    const asks = await page.getByTestId("two-step-setup-password").isVisible().catch(() => false);
+    await seen(`${asks ? "types her master password again, " : ""}picks an authenticator app`);
+    if (asks) {
+      await page.getByTestId("two-step-setup-password").fill(password);
+    }
+    await page.getByTestId("two-step-setup-authenticator").click();
+    const key = (await page.getByTestId("two-step-setup-key").innerText()).trim();
+    await seen("scans the code with her phone, types its code, Turn on");
+    const setUp = await codeAfter(page, key, 0);
+    await page.getByTestId("two-step-setup-code").fill(setUp.code);
+    await page.getByRole("button", { name: "Turn on" }).click();
+    await expect(page.getByTestId("two-step-setup-done")).toBeVisible();
+    await seen("keeps her new two-step recovery code, Continue");
+    await page.getByTestId("two-step-setup-continue").click();
+
+    // Then wherever it goes, until her vault.
+    let step = setUp.step;
+    let chosen = false;
+    for (let i = 0; i < 6 && !/#\/vault/.test(page.url()); i++) {
+      await page.waitForURL(/#\/(login|2fa|vault|update-temp-password|set-password|change-password)/, { timeout: 30_000 });
+      const at = new URL(page.url()).hash;
+      if (/#\/vault/.test(at)) {
+        break;
+      }
+      if (/#\/login/.test(at)) {
+        await seen("types her master password again, Sign in");
+        await signInAgain(page, mia.email, chosen ? OWN : password);
+      } else if (/#\/2fa/.test(at)) {
+        await seen("types her authenticator app's code, Continue");
+        const next = await codeAfter(page, key, step);
+        step = next.step;
+        await page.getByRole("textbox", { name: /Verification code/ }).fill(next.code);
+        await page.getByRole("button", { name: "Continue" }).click();
+      } else {
+        await seen("types the given one, then her own twice, Change master password");
+        await chooseOwnPassword(page, GIVEN, OWN);
+        chosen = true;
+      }
+      await page.waitForURL((url) => url.hash !== at, { timeout: 30_000 }).catch(() => {});
+    }
+    await page.waitForURL(/#\/vault/, { timeout: 30_000 });
+    await expect(page.getByText("Mia's own bank").first()).toBeVisible({ timeout: 60_000 });
+    await seen("her vault");
+    console.log(`SCREENS ${tag}:\n${screens.join("\n")}`);
+    fs.writeFileSync(testInfo.outputPath(`${tag}-screens.txt`), screens.join("\n") + "\n");
+    await context.close();
+  });
+}
