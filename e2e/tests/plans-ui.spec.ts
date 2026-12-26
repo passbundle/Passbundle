@@ -94,7 +94,7 @@ test.describe("where plans are enforced", () => {
     await expect(page.locator("bit-container app-premium-badge")).toHaveCount(0);
 
     await add.click();
-    const dialog = page.getByRole("dialog", { name: /Invite emergency contact/ });
+    const dialog = page.getByRole("dialog", { name: /Invite legacy contact/ });
     await dialog.getByRole("textbox", { name: "Email" }).fill(contact.user.email);
     await dialog.getByText("View", { exact: true }).click();
     await dialog.getByRole("button", { name: "Save" }).click();
