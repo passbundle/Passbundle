@@ -13,8 +13,14 @@
 // - An MSP's own company's free seats are a second line at zero, made once
 //   too (DESIGN.md, "An MSP's own company"; who may mark one is in
 //   msp-own-company.spec.ts).
-// - A failed payment puts the pool in grace from that invoice's first failed
-//   attempt, and paying ends it.
+// - A failed payment puts the pool in grace from the moment the server first
+//   saw it failed, and paying ends it.
+// - A bank account (D53): linked at once, or typed in and waiting for its
+//   small deposits, which the Plan page says until they're confirmed; a bank
+//   debit being processed isn't a failed payment, and one the bank turns
+//   down days later starts the grace then; a payment taken back after it went
+//   through is unpaid from when it was seen, and the invoice is made again
+//   once, paid when that one is.
 // - Only the days the plan was in effect are billed (decision 16): each daily
 //   reading says whether it was, so a pool whose trial ended with no card
 //   isn't billed for the days until its card.
@@ -127,6 +133,7 @@ type Call = {
 type Invoice = {
   id: string;
   status: string;
+  auto_advance: boolean;
   customer: string;
   attempted: boolean;
   amount_due: number;
@@ -170,8 +177,50 @@ class Stripe {
     return this.control("GET", `invoiceitems?customer=${encodeURIComponent(customer)}`);
   }
 
-  async collect(invoice: string, fail = false): Promise<Invoice> {
-    return this.control("POST", "collect", { invoice, fail });
+  async collect(invoice: string, fail = false, how: { processing?: boolean; finalizedAgo?: number } = {}): Promise<Invoice> {
+    return this.control("POST", "collect", { invoice, fail, ...how });
+  }
+
+  /** A bank debit being processed goes through, or the bank turns it down. */
+  async settle(invoice: string, fail = false): Promise<Invoice> {
+    return this.control("POST", "settle", { invoice, fail });
+  }
+
+  /** A typed-in bank account's small deposits confirmed, or not in time. */
+  async verify(setupIntent: string, fail = false) {
+    return this.control("POST", "verify", { setup_intent: setupIntent, fail });
+  }
+
+  /** A paid invoice's payment taken back. */
+  async dispute(invoice: string, status = "lost", reason = "insufficient_funds"): Promise<{ id: string; amount: number; created: number }> {
+    return this.control("POST", "dispute", { invoice, status, reason });
+  }
+
+  async disputeStatus(dispute: string, status: string) {
+    return this.control("POST", "dispute-status", { dispute, status });
+  }
+
+  /** A new card on file, made the default, as in the portal. */
+  async card(customer: string) {
+    return this.control("POST", "card", { customer });
+  }
+
+  /** Stripe's webhook about the customer, which makes the server look. */
+  async poke(customer: string) {
+    return this.control("POST", "send", { customer, type: "customer.updated" });
+  }
+
+  async setupIntentsOf(customer: string): Promise<{ id: string; status: string; payment_method: string | null }[]> {
+    return this.control("GET", `setup-intents?customer=${encodeURIComponent(customer)}`);
+  }
+
+  /** An invoice of the server's from before, already paid with the default payment method. */
+  async paidInvoice(customer: string, key: string, month: string, amount: number): Promise<Invoice> {
+    return this.control("POST", "paid-invoice", { customer, key, month, amount });
+  }
+
+  async chargesOf(customer: string): Promise<{ id: string; status: string; disputed: boolean; payment_method: string }[]> {
+    return this.control("GET", `charges?customer=${encodeURIComponent(customer)}`);
   }
 
   async fail(method: string, path: string, when: "before" | "after", times: number, forget = false) {
@@ -421,13 +470,23 @@ async function planOf(api: Api, as: Account, query: string): Promise<any> {
   return answer.body;
 }
 
-/** Opens a page of the stand-in's that the server handed out, and presses its one button. */
-async function press(browser: APIRequestContext, url: string): Promise<{ html: string; location: string }> {
+/**
+ * Opens a page of the stand-in's that the server handed out, and presses its
+ * one button: on a setup page, with a card, a bank account linked at once, or
+ * one typed in.
+ */
+async function press(
+  browser: APIRequestContext,
+  url: string,
+  chosen: "card" | "bank" | "bank-typed" = "card",
+): Promise<{ html: string; location: string }> {
   const opened = await browser.get(url);
   expect(opened.status(), url).toBe(200);
   const html = await opened.text();
   const action = html.match(/<form method="post" action="([^"]+)">/)![1].replaceAll("&amp;", "&");
-  const pressed = await browser.post(new URL(action, url).toString(), { maxRedirects: 0 });
+  const target = new URL(action, url);
+  target.searchParams.set("with", chosen);
+  const pressed = await browser.post(target.toString(), { maxRedirects: 0 });
   expect(pressed.status(), `pressing the button on ${url}`).toBe(303);
   return { html, location: pressed.headers().location };
 }
@@ -553,6 +612,8 @@ test.describe("where plans are enforced, Stripe is the payment provider, and bil
       "metadata[plan]": "msp",
       "setup_intent_data[metadata][whose]": whose,
       "setup_intent_data[metadata][plan]": "msp",
+      "payment_method_options[us_bank_account][financial_connections][permissions][]": "payment_method",
+      "payment_method_options[us_bank_account][verification_method]": "automatic",
       success_url: `${vault}/msp`,
       cancel_url: `${vault}/msp`,
     });
@@ -693,11 +754,18 @@ test.describe("where plans are enforced, Stripe is the payment provider, and bil
     expect(failed).toMatchObject({ status: "open", attempted: true });
     await expect.poll(async () => (await planOf(api, admin, `?msp=${mspId}`)).state).toBe("paymentDue");
     const due = await planOf(api, admin, `?msp=${mspId}`);
-    const firstFailed = failed.status_transitions.finalized_at! * SECOND;
-    expect(new Date(due.until).getTime()).toBe(firstFailed);
+    // Good through the moment the server first saw it failed: for a card,
+    // moments after the invoice was made.
+    const seen = new Date(due.until).getTime();
+    expect(seen).toBeGreaterThanOrEqual(failed.status_transitions.finalized_at! * SECOND);
+    expect(seen).toBeLessThanOrEqual(Date.now());
     // PLAN_GRACE_DAYS as the server ships it: 7 (the owner's answer, December 6, 2026).
-    expect(new Date(due.endsAt).getTime()).toBe(firstFailed + 7 * DAY);
+    expect(new Date(due.endsAt).getTime()).toBe(seen + 7 * DAY);
     expect(due.renews).toBe(true);
+    // Read again, it stays where it was.
+    await stripe.poke(customer);
+    await expect.poll(async () => (await stripe.callsFor(customer)).filter((c) => c.path === "/v1/charges").length).toBeGreaterThan(1);
+    expect((await planOf(api, admin, `?msp=${mspId}`)).until).toBe(due.until);
     // The clients keep everything through grace.
     const client = (await api.call(admin, "GET", "/api/sync?excludeDomains=true")).body.profile.organizations.find(
       (o: { id: string }) => o.id === clientId,
@@ -953,6 +1021,298 @@ test.describe("where plans are enforced, Stripe is the payment provider, and bil
     expect(invoice.lines.data[0].description).toBe(
       `Business, ${inWords(month)}: ${seatDays} seat-days over the month's ${days} days (its first 9 days free), ${(prorated / 100).toFixed(2)} seats at $2.00 a seat`,
     );
+  });
+
+  test("a Business organization types in a bank account: nothing is on file and the Plan page says what's missing until its small deposits are confirmed", async ({
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const api = new Api(request);
+    const owner = await api.account("invoices-bank-typed");
+    const orgId = await api.organization(owner, "Invoices Bank Typed Org");
+    const query = `?organization=${orgId}`;
+    const asked = await api.call(owner, "POST", "/api/keykeeper/plan/pay", { organization: orgId, plan: "business" });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+    const { html } = await press(browser, asked.body.url, "bank-typed");
+    // Stripe's page offers a bank account, since the server asked for one.
+    expect(html).toContain("Save a bank account or a card");
+    const customer = (await stripe.customerOf(`organization_${orgId}`)).id;
+
+    // Stripe's webhook makes the server look: the trial stands, nothing is
+    // on file, and the Plan page says the bank account isn't confirmed yet.
+    await expect.poll(async () => (await planOf(api, owner, query)).bankUnconfirmed, { timeout: 30_000 }).toBe(true);
+    expect(await planOf(api, owner, query)).toMatchObject({ plan: "business", state: "trial", freeWhy: "trial" });
+    expect((await stripe.customerOf(`organization_${orgId}`)).invoice_settings.default_payment_method).toBeNull();
+    // Someone who doesn't manage the plan isn't told: a member isn't shown the plan at all.
+    const member = await api.account("invoices-bank-typed-member");
+    await api.addMember(owner, orgId, member, "user");
+    expect((await api.call(member, "GET", `/api/keykeeper/plan${query}`)).status).toBe(404);
+
+    // The deposits are confirmed: Stripe's webhook, and the account is the
+    // default that invoices are charged to.
+    const intents = await stripe.setupIntentsOf(customer);
+    expect(intents.map((i) => i.status)).toEqual(["requires_action"]);
+    await stripe.verify(intents[0].id);
+    await expect.poll(async () => (await planOf(api, owner, query)).state, { timeout: 30_000 }).toBe("active");
+    expect((await planOf(api, owner, query)).bankUnconfirmed).toBe(false);
+    expect((await stripe.customerOf(`organization_${orgId}`)).invoice_settings.default_payment_method).toBe(intents[0].payment_method);
+  });
+
+  test("a bank debit being processed isn't a failed payment; turned down days later, the grace starts then, and a later read doesn't move it", async ({
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const api = new Api(request);
+    const admin = await api.account("invoices-bank-debit");
+    const mspId = await api.msp(admin, "Invoices Bank Debit MSP");
+    const clientId = await api.client(admin, mspId, "Invoices Bank Debit Client");
+    await billedByTheDay("msps", mspId, "msp");
+    const asked = await api.call(admin, "POST", "/api/keykeeper/plan/pay", { msp: mspId, plan: "msp" });
+    await press(browser, asked.body.url, "bank");
+    const query = `?msp=${mspId}`;
+    await expect.poll(async () => (await planOf(api, admin, query)).state, { timeout: 30_000 }).toBe("active");
+    const customer = (await stripe.customerOf(`msp_${mspId}`)).id;
+    (await database(server!)).clientSeats(mspId, clientId, "Invoices Bank Debit Client", lastMonth(), () => 4);
+    await expect.poll(async () => (await stripe.invoicesOf(customer)).length, { timeout: 30_000 }).toBe(1);
+    const [invoice] = await stripe.invoicesOf(customer);
+
+    // The debit is made, finalized four days ago, and still being processed.
+    const processing = await stripe.collect(invoice.id, false, { processing: true, finalizedAgo: 4 * 86_400 });
+    expect(processing).toMatchObject({ status: "open", attempted: true });
+    const looked = (await stripe.callsFor(customer)).filter((c) => c.path === "/v1/charges").length;
+    await stripe.poke(customer);
+    await expect.poll(async () => (await stripe.callsFor(customer)).filter((c) => c.path === "/v1/charges").length, { timeout: 30_000 }).toBeGreaterThan(looked);
+    expect(await planOf(api, admin, query)).toMatchObject({ state: "active", until: null, renews: true });
+
+    // The bank turns it down: grace from now, not from when the invoice was made.
+    const before = Date.now() - SECOND;
+    await stripe.settle(invoice.id, true);
+    await expect.poll(async () => (await planOf(api, admin, query)).state, { timeout: 30_000 }).toBe("paymentDue");
+    const due = await planOf(api, admin, query);
+    const seen = new Date(due.until).getTime();
+    expect(seen).toBeGreaterThanOrEqual(before);
+    expect(seen).toBeLessThanOrEqual(Date.now());
+    expect(new Date(due.endsAt).getTime()).toBe(seen + 7 * DAY);
+    // Looked at again, it stays.
+    const again = (await stripe.callsFor(customer)).filter((c) => c.path === "/v1/charges").length;
+    await stripe.poke(customer);
+    await expect.poll(async () => (await stripe.callsFor(customer)).filter((c) => c.path === "/v1/charges").length, { timeout: 30_000 }).toBeGreaterThan(again);
+    expect((await planOf(api, admin, query)).until).toBe(due.until);
+
+    // A retry goes through: good with no end.
+    await stripe.collect(invoice.id);
+    await expect.poll(async () => (await planOf(api, admin, query)).state, { timeout: 30_000 }).toBe("active");
+  });
+
+  /** An MSP's pool billed by the day with a payment method from Stripe's page, and one client. */
+  async function poolWith(api: Api, prefix: string, chosen: "card" | "bank") {
+    const admin = await api.account(prefix);
+    const mspId = await api.msp(admin, `${prefix} MSP`);
+    const clientId = await api.client(admin, mspId, `${prefix} Client`);
+    await billedByTheDay("msps", mspId, "msp");
+    const asked = await api.call(admin, "POST", "/api/keykeeper/plan/pay", { msp: mspId, plan: "msp" });
+    await press(browser, asked.body.url, chosen);
+    const query = `?msp=${mspId}`;
+    await expect.poll(async () => (await planOf(api, admin, query)).state, { timeout: 30_000 }).toBe("active");
+    const customer = (await stripe.customerOf(`msp_${mspId}`)).id;
+    return { admin, mspId, clientId, query, customer };
+  }
+
+  /** Stripe's webhook about the customer, and the server's look it brings, done. */
+  async function looked(customer: string) {
+    const charges = async () => (await stripe.callsFor(customer)).filter((c) => c.path === "/v1/charges").length;
+    const before = await charges();
+    await stripe.poke(customer);
+    await expect.poll(charges, { timeout: 30_000 }).toBeGreaterThan(before);
+    // The look writes after it reads: give it its moment.
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+
+  /** The calls that made, finalized, or stopped collecting invoices for the customer. */
+  async function invoiceCalls(customer: string, invoiceIds: string[]) {
+    return (await stripe.calls()).filter(
+      (c) =>
+        c.method === "POST" &&
+        ((c.path === "/v1/invoices" && c.form.customer === customer) || invoiceIds.some((id) => c.path.startsWith(`/v1/invoices/${id}`))),
+    );
+  }
+
+  /** The calls that made and finalized the invoice made again, and nothing else. */
+  async function madeAgainCalls(customer: string, again: Invoice) {
+    return (await invoiceCalls(customer, [again.id])).filter(
+      (c) => c.path !== "/v1/invoices" || c.form["metadata[invoice]"] === again.metadata.invoice,
+    );
+  }
+
+  test("a card payment disputed: nothing owed while it's undecided; lost, the invoice is made again for them to pay, never charged by itself, once over two looks, and nothing more once it's paid", async ({
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const api = new Api(request);
+    const { admin, mspId, clientId, query, customer } = await poolWith(api, "invoices-card-disputed", "card");
+    const month = lastMonth();
+    (await database(server!)).clientSeats(mspId, clientId, "invoices-card-disputed Client", month, () => 6);
+    await expect.poll(async () => (await stripe.invoicesOf(customer)).length, { timeout: 30_000 }).toBe(1);
+    const [invoice] = await stripe.invoicesOf(customer);
+    await stripe.collect(invoice.id);
+    await expect.poll(async () => (await stripe.invoicesOf(customer))[0].status).toBe("paid");
+    const card = (await stripe.customerOf(`msp_${mspId}`)).invoice_settings.default_payment_method!;
+
+    // Disputed, not decided: nothing to pay, so no grace; the Plan page says
+    // it's being looked at. Nothing is made.
+    const disputed = await stripe.dispute(invoice.id, "needs_response", "fraudulent");
+    await looked(customer);
+    await expect.poll(async () => (await planOf(api, admin, query)).paymentNote, { timeout: 30_000 }).toBe("disputed");
+    expect(await planOf(api, admin, query)).toMatchObject({ state: "active", until: null, paymentNote: "disputed" });
+    expect(await stripe.invoicesOf(customer)).toHaveLength(1);
+
+    // Lost: unpaid from when the server saw it, with the usual grace, and
+    // the invoice made again for the amount, which Stripe doesn't charge.
+    await stripe.disputeStatus(disputed.id, "lost");
+    const lost = Date.now() - SECOND;
+    await looked(customer);
+    await expect.poll(async () => (await planOf(api, admin, query)).state, { timeout: 30_000 }).toBe("paymentDue");
+    const due = await planOf(api, admin, query);
+    expect(due).toMatchObject({ state: "paymentDue", paymentNote: "not_charged_card" });
+    expect(new Date(due.until).getTime()).toBeGreaterThanOrEqual(lost);
+    expect(new Date(due.endsAt).getTime()).toBe(new Date(due.until).getTime() + 7 * DAY);
+    const invoices = await stripe.invoicesOf(customer);
+    expect(invoices).toHaveLength(2);
+    const again = invoices.find((i) => i.id !== invoice.id)!;
+    expect(again).toMatchObject({ status: "open", attempted: false, auto_advance: false });
+    expect(again.metadata).toMatchObject({ invoice: `${invoice.metadata.invoice}-returned`, month });
+    expect(again.lines.data.map((l) => [l.amount, l.description])).toEqual([
+      [disputed.amount, `PassBundle, ${inWords(month)}: the earlier payment was returned`],
+    ]);
+    // What Stripe was asked: made with auto_advance=false and finalized with
+    // it kept, never paid, and no charge on the disputed card.
+    const asked = await madeAgainCalls(customer, again);
+    expect(asked.map((c) => [c.path, c.form.auto_advance])).toEqual([
+      ["/v1/invoices", "false"],
+      [`/v1/invoices/${again.id}/finalize`, "false"],
+    ]);
+    expect((await stripe.chargesOf(customer)).filter((c) => c.payment_method === card)).toHaveLength(1);
+
+    // Two more looks: still made once, finalized once, the date unchanged.
+    await looked(customer);
+    await looked(customer);
+    expect(await stripe.invoicesOf(customer)).toHaveLength(2);
+    expect(await madeAgainCalls(customer, again)).toHaveLength(2);
+    expect((await planOf(api, admin, query)).until).toBe(due.until);
+
+    // They add another card in the portal and pay it there: good with no end,
+    // and looks after make nothing more.
+    await stripe.card(customer);
+    await stripe.collect(again.id);
+    await expect.poll(async () => (await planOf(api, admin, query)).state, { timeout: 30_000 }).toBe("active");
+    await looked(customer);
+    expect(await planOf(api, admin, query)).toMatchObject({ state: "active", until: null, paymentNote: null });
+    expect(await stripe.invoicesOf(customer)).toHaveLength(2);
+    expect(await madeAgainCalls(customer, again)).toHaveLength(2);
+  });
+
+  test("a bank debit returned after it went through: unpaid from when the server saw it, the invoice made again and never debited by itself, and paid with another method", async ({
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const api = new Api(request);
+    const { admin, mspId, clientId, query, customer } = await poolWith(api, "invoices-bank-returned", "bank");
+    const month = lastMonth();
+    (await database(server!)).clientSeats(mspId, clientId, "invoices-bank-returned Client", month, () => 6);
+    await expect.poll(async () => (await stripe.invoicesOf(customer)).length, { timeout: 30_000 }).toBe(1);
+    const [invoice] = await stripe.invoicesOf(customer);
+    await stripe.collect(invoice.id, false, { processing: true });
+    await stripe.settle(invoice.id);
+    await expect.poll(async () => (await stripe.invoicesOf(customer))[0].status).toBe("paid");
+    const bank = (await stripe.customerOf(`msp_${mspId}`)).invoice_settings.default_payment_method!;
+
+    // The bank returns it: final at once.
+    await stripe.dispute(invoice.id, "lost", "insufficient_funds");
+    const seen = Date.now() - SECOND;
+    await looked(customer);
+    await expect.poll(async () => (await planOf(api, admin, query)).state, { timeout: 30_000 }).toBe("paymentDue");
+    const due = await planOf(api, admin, query);
+    expect(due).toMatchObject({ state: "paymentDue", paymentNote: "not_charged_bank_account" });
+    expect(new Date(due.until).getTime()).toBeGreaterThanOrEqual(seen);
+    const again = (await stripe.invoicesOf(customer)).find((i) => i.id !== invoice.id)!;
+    expect(again).toMatchObject({ status: "open", attempted: false, auto_advance: false });
+    expect((await madeAgainCalls(customer, again)).map((c) => [c.path, c.form.auto_advance])).toEqual([
+      ["/v1/invoices", "false"],
+      [`/v1/invoices/${again.id}/finalize`, "false"],
+    ]);
+    // Looked at twice more: nothing more made, and the account isn't debited.
+    await looked(customer);
+    await looked(customer);
+    expect(await stripe.invoicesOf(customer)).toHaveLength(2);
+    expect((await stripe.chargesOf(customer)).filter((c) => c.payment_method === bank)).toHaveLength(1);
+
+    // Paid with a card they add: good with no end, nothing more made.
+    await stripe.card(customer);
+    await stripe.collect(again.id);
+    await expect.poll(async () => (await planOf(api, admin, query)).state, { timeout: 30_000 }).toBe("active");
+    await looked(customer);
+    expect(await stripe.invoicesOf(customer)).toHaveLength(2);
+    expect(await planOf(api, admin, query)).toMatchObject({ until: null, paymentNote: null });
+  });
+
+  test("after a payment was taken back, a month isn't charged by itself to that method, Stripe stops collecting open ones with it, and with another method made the default it is again", async ({
+    request,
+  }) => {
+    test.setTimeout(240_000);
+    const api = new Api(request);
+    const month = lastMonth();
+    const older = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7);
+
+    // The only method on file had an earlier payment returned: the month is
+    // made for them to pay, and the Plan page says why.
+    const only = await poolWith(api, "invoices-next-month", "card");
+    await stripe.paidInvoice(only.customer, `older-${only.mspId}`, older, 300);
+    const [paidBefore] = await stripe.invoicesOf(only.customer);
+    await stripe.dispute(paidBefore.id, "lost");
+    await looked(only.customer);
+    await expect.poll(async () => (await stripe.invoicesOf(only.customer)).length, { timeout: 30_000 }).toBe(2);
+    (await database(server!)).clientSeats(only.mspId, only.clientId, "invoices-next-month Client", month, () => 4);
+    await expect.poll(async () => (await stripe.invoicesOf(only.customer)).length, { timeout: 30_000 }).toBe(3);
+    const monthInvoice = (await stripe.invoicesOf(only.customer)).find((i) => i.metadata.month === month)!;
+    expect(monthInvoice).toMatchObject({ status: "open", attempted: false, auto_advance: false });
+    expect((await invoiceCalls(only.customer, [monthInvoice.id])).filter((c) => c.path !== "/v1/invoices" || c.form["metadata[month]"] === month).map((c) => [c.path, c.form.auto_advance])).toEqual([
+      ["/v1/invoices", "false"],
+      [`/v1/invoices/${monthInvoice.id}/finalize`, "false"],
+    ]);
+    await looked(only.customer);
+    await expect.poll(async () => (await planOf(api, only.admin, only.query)).paymentNote, { timeout: 30_000 }).toBe("not_charged_card");
+    expect((await planOf(api, only.admin, only.query)).state).toBe("paymentDue");
+
+    // Another card made the default before the month: charged by itself again.
+    const moved = await poolWith(api, "invoices-next-month-moved", "card");
+    await stripe.paidInvoice(moved.customer, `older-${moved.mspId}`, older, 300);
+    const [paidThen] = await stripe.invoicesOf(moved.customer);
+    await stripe.dispute(paidThen.id, "lost");
+    await looked(moved.customer);
+    await expect.poll(async () => (await stripe.invoicesOf(moved.customer)).length, { timeout: 30_000 }).toBe(2);
+    await stripe.card(moved.customer);
+    (await database(server!)).clientSeats(moved.mspId, moved.clientId, "invoices-next-month-moved Client", month, () => 4);
+    await expect.poll(async () => (await stripe.invoicesOf(moved.customer)).length, { timeout: 30_000 }).toBe(3);
+    const charged = (await stripe.invoicesOf(moved.customer)).find((i) => i.metadata.month === month)!;
+    expect(charged).toMatchObject({ status: "draft", auto_advance: true });
+    expect((await invoiceCalls(moved.customer, [charged.id])).filter((c) => c.path.startsWith(`/v1/invoices/${charged.id}`))).toEqual([]);
+
+    // An open month being retried when the dispute comes: Stripe stops collecting it.
+    const open = await poolWith(api, "invoices-next-month-open", "card");
+    (await database(server!)).clientSeats(open.mspId, open.clientId, "invoices-next-month-open Client", month, () => 4);
+    await expect.poll(async () => (await stripe.invoicesOf(open.customer)).length, { timeout: 30_000 }).toBe(1);
+    const [retrying] = await stripe.invoicesOf(open.customer);
+    await stripe.collect(retrying.id, true);
+    await stripe.paidInvoice(open.customer, `older-${open.mspId}`, older, 300);
+    const disputedOne = (await stripe.invoicesOf(open.customer)).find((i) => i.metadata.month === older)!;
+    await stripe.dispute(disputedOne.id, "lost");
+    await looked(open.customer);
+    await expect
+      .poll(async () => (await stripe.invoicesOf(open.customer)).find((i) => i.id === retrying.id)?.auto_advance, { timeout: 30_000 })
+      .toBe(false);
+    expect((await invoiceCalls(open.customer, [retrying.id])).filter((c) => c.path === `/v1/invoices/${retrying.id}`).map((c) => c.form)).toEqual([
+      { auto_advance: "false" },
+    ]);
   });
 
   test("the invoices are for whoever may pay for the plan, and 404 for everyone else", async ({ request }) => {

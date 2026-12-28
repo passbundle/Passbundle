@@ -21,8 +21,14 @@
 //   DELETE /v1/subscriptions/<id>       -> the subscription, canceled at once
 //   GET    /v1/invoiceitems             -> a page of a customer's invoice items
 //   POST   /v1/invoiceitems             -> an invoice item, for the customer's next invoice
-//   GET    /v1/invoices                 -> a page of a customer's invoices
+//   GET    /v1/invoices                 -> a page of a customer's invoices, each with its
+//                                         payments if asked (expand[]=data.payments)
 //   POST   /v1/invoices                 -> a draft invoice, taking the pending items if asked
+//   POST   /v1/invoices/<id>            -> the invoice, its automatic collection turned off
+//   POST   /v1/invoices/<id>/finalize   -> the invoice, open, kept from being collected
+//                                         by itself when auto_advance=false
+//   GET    /v1/charges                  -> a page of a customer's charges
+//   GET    /v1/disputes                 -> a page of a charge's disputes
 // Anything else, a parameter Stripe wouldn't take, a wrong key, or another
 // version is answered with Stripe's error shape and status. A POST with an
 // `Idempotency-Key` is answered as the first one with that key was, as long
@@ -33,7 +39,10 @@
 // page whose button pays for a year (the subscription goes active, and Stripe's
 // webhooks are sent: checkout.session.completed and
 // customer.subscription.created), or in setup mode saves a card to the
-// customer (checkout.session.completed), and a
+// customer (checkout.session.completed), or a US bank account: linked at
+// once, or typed in and waiting for its two small deposits to be confirmed
+// (the SetupIntent `requires_action`, verify_with_microdeposits) until a test
+// says how that went (/control/verify), and a
 // portal whose button cancels at the period's end
 // (customer.subscription.updated). Each goes back where the server asked.
 //
@@ -42,6 +51,11 @@
 // card on file, with the webhook Stripe sends for it (invoice.paid or
 // invoice.payment_failed). It sends only the events the server's endpoint is
 // set to take (deploy/README.md, "Stripe").
+//
+// A bank debit is `processing` (its charge `pending`) when a test collects
+// with `processing`, until /control/settle says it went through or failed; a
+// paid one can be disputed (/control/dispute), which takes the payment back,
+// and for a bank account ends its mandate, so it can't be charged again.
 //
 // A test's controls (/control/...): reset, refuse every call, fail one kind
 // of call before or after it's done, forget the idempotency keys (as a day
@@ -125,6 +139,10 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
   const invoiceItems = new Map();
   /** id -> invoice object */
   const invoices = new Map();
+  /** id -> charge object, one for each attempt to pay an invoice */
+  const charges = new Map();
+  /** id -> dispute object */
+  const disputes = new Map();
   /** Idempotency-Key -> { method, path, form, status, body }, the first answer for that key. */
   const idempotent = new Map();
   /** Calls to fail: { method, path, when: "before" | "after", times, forget }. */
@@ -300,6 +318,8 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
       paymentMethods.clear();
       invoiceItems.clear();
       invoices.clear();
+      charges.clear();
+      disputes.clear();
       idempotent.clear();
       failures = [];
       calls.length = 0;
@@ -333,14 +353,145 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
     }
     if (path === "/control/collect" && req.method === "POST") {
       // Stripe's automatic collection of an invoice: finalized (if it's a
-      // draft) and an attempt on the customer's default card, which pays it,
-      // or fails when `fail` is set or there's no card; with webhooks.
-      const { invoice: invoiceId, fail } = await read();
+      // draft) and an attempt on the customer's default payment method, which
+      // pays it, or fails when `fail` is set or there's nothing to charge;
+      // with webhooks. With `processing`, a bank debit: the charge is
+      // pending, the invoice stays open, and nothing is sent until
+      // /control/settle. `finalizedAgo` (seconds) dates its finalizing back.
+      const { invoice: invoiceId, fail, processing, finalizedAgo } = await read();
       const invoice = invoices.get(invoiceId);
       if (!invoice) {
         return json(res, 404, { error: "no such invoice" });
       }
-      return json(res, 200, await collect(invoice, !!fail));
+      return json(res, 200, await collect(invoice, !!fail, !!processing, finalizedAgo ?? 0));
+    }
+    if (path === "/control/settle" && req.method === "POST") {
+      // A bank debit being processed settles: it goes through (the invoice is
+      // paid) or the bank says no (`fail`), days after it was made.
+      const { invoice: invoiceId, fail } = await read();
+      const invoice = invoices.get(invoiceId);
+      const charge = [...charges.values()].find((c) => c._invoice === invoiceId && c.status === "pending");
+      if (!invoice || !charge) {
+        return json(res, 404, { error: "no debit of that invoice being processed" });
+      }
+      return json(res, 200, await settle(invoice, charge, !!fail));
+    }
+    if (path === "/control/verify" && req.method === "POST") {
+      // The person confirms a typed-in bank account's small deposits (it's
+      // saved to the customer), or doesn't in time (`fail`: the SetupIntent
+      // asks for a payment method again), with Stripe's webhook.
+      const { setup_intent: intentId, fail } = await read();
+      const intent = setupIntents.get(intentId);
+      if (!intent || intent.status !== "requires_action") {
+        return json(res, 404, { error: "no setup waiting for its small deposits" });
+      }
+      const method = paymentMethods.get(intent.payment_method);
+      if (fail) {
+        Object.assign(intent, { status: "requires_payment_method", next_action: null, payment_method: null, last_setup_error: { code: "payment_method_microdeposit_verification_timeout" } });
+        await sendEvent("setup_intent.setup_failed", intent, intent.customer);
+      } else {
+        method.customer = intent.customer;
+        Object.assign(intent, { status: "succeeded", next_action: null });
+        await sendEvent("setup_intent.succeeded", intent, intent.customer);
+      }
+      return json(res, 200, intent);
+    }
+    if (path === "/control/dispute" && req.method === "POST") {
+      // A paid invoice's payment taken back: a bank debit returned after it
+      // went through, or a chargeback, as a dispute in `status` (lost by
+      // default, as a bank debit's is final). A bank account's mandate ends
+      // with it. Stripe's charge.dispute.created names no customer.
+      const { invoice: invoiceId, status, reason } = await read();
+      const charge = [...charges.values()].find((c) => c._invoice === invoiceId && c.status === "succeeded");
+      if (!charge) {
+        return json(res, 404, { error: "no payment of that invoice that went through" });
+      }
+      charge.disputed = true;
+      const dispute = {
+        id: id("du"),
+        object: "dispute",
+        amount: charge.amount,
+        charge: charge.id,
+        created: now(),
+        currency: "usd",
+        livemode: false,
+        metadata: {},
+        payment_intent: charge.payment_intent,
+        reason: reason ?? "insufficient_funds",
+        status: status ?? "lost",
+      };
+      disputes.set(dispute.id, dispute);
+      const method = paymentMethods.get(charge.payment_method);
+      if (method?.type === "us_bank_account") method._mandateEnded = true;
+      await sendEvent("charge.dispute.created", dispute, charge.customer);
+      return json(res, 200, dispute);
+    }
+    if (path === "/control/dispute-status" && req.method === "POST") {
+      // A dispute decided: `won` or `lost`.
+      const { dispute: disputeId, status } = await read();
+      const dispute = disputes.get(disputeId);
+      if (!dispute) {
+        return json(res, 404, { error: "no such dispute" });
+      }
+      dispute.status = status;
+      return json(res, 200, dispute);
+    }
+    if (path === "/control/card" && req.method === "POST") {
+      // A new card put on file and made the default, as in the customer portal.
+      const { customer: customerId } = await read();
+      const customer = customers.get(customerId);
+      if (!customer) {
+        return json(res, 404, { error: "no such customer" });
+      }
+      const card = makeMethod("card", customer.id);
+      customer.invoice_settings.default_payment_method = card.id;
+      await sendEvent("customer.updated", customer, customer.id);
+      return json(res, 200, card);
+    }
+    if (path === "/control/paid-invoice" && req.method === "POST") {
+      // An invoice of the server's from before, already paid with the
+      // customer's default payment method: `key` and `month` in its metadata.
+      const { customer: customerId, key, month, amount } = await read();
+      const customer = customers.get(customerId);
+      const methodId = customer?.invoice_settings.default_payment_method;
+      if (!customer || !methodId) {
+        return json(res, 404, { error: "no such customer with a payment method" });
+      }
+      const invoice = {
+        id: id("in"),
+        object: "invoice",
+        amount_due: 0,
+        amount_paid: 0,
+        amount_remaining: 0,
+        attempt_count: 0,
+        attempted: false,
+        auto_advance: true,
+        billing_reason: "manual",
+        collection_method: "charge_automatically",
+        created: now() - 40 * DAY,
+        currency: "usd",
+        customer: customer.id,
+        livemode: false,
+        metadata: { invoice: key, month },
+        next_payment_attempt: null,
+        number: null,
+        status: "draft",
+        status_transitions: { finalized_at: null, marked_uncollectible_at: null, paid_at: null, voided_at: null },
+        subtotal: 0,
+        total: 0,
+      };
+      invoices.set(invoice.id, invoice);
+      const item = { id: id("ii"), object: "invoiceitem", amount, currency: "usd", customer: customer.id, description: `PassBundle, ${month}`, invoice: invoice.id, metadata: { invoice: key, month }, period: { start: 0, end: 0 } };
+      invoiceItems.set(item.id, item);
+      return json(res, 200, await collect(invoice, false));
+    }
+    if (path === "/control/setup-intents" && req.method === "GET") {
+      const customer = url.searchParams.get("customer");
+      return json(res, 200, [...setupIntents.values()].filter((i) => customer === null || i.customer === customer));
+    }
+    if (path === "/control/charges" && req.method === "GET") {
+      const customer = url.searchParams.get("customer");
+      return json(res, 200, [...charges.values()].filter((c) => customer === null || c.customer === customer).map(publicCharge));
     }
     if (path === "/control/detach" && req.method === "POST") {
       // The card taken off its customer, as in the customer portal.
@@ -427,6 +578,8 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
       /^line_items\[\d+\]\[(price|quantity)\]$/,
       /^subscription_data\[metadata\]\[[a-z_]+\]$/,
       /^setup_intent_data\[metadata\]\[[a-z_]+\]$/,
+      /^payment_method_options\[us_bank_account\]\[financial_connections\]\[permissions\]\[\]$/,
+      /^payment_method_options\[us_bank_account\]\[verification_method\]$/,
       /^success_url$/,
       /^cancel_url$/,
       /^metadata\[[a-z_]+\]$/,
@@ -435,7 +588,9 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
     list: [/^customer$/, /^status$/, /^limit$/, /^starting_after$/, /^ending_before$/],
     sessionList: [/^customer$/, /^status$/, /^limit$/, /^starting_after$/, /^expand\[\]$/],
     itemList: [/^customer$/, /^pending$/, /^limit$/, /^starting_after$/],
-    invoiceList: [/^customer$/, /^status$/, /^limit$/, /^starting_after$/],
+    invoiceList: [/^customer$/, /^status$/, /^limit$/, /^starting_after$/, /^expand\[\]$/],
+    chargeList: [/^customer$/, /^limit$/, /^starting_after$/, /^ending_before$/],
+    disputeList: [/^charge$/, /^payment_intent$/, /^limit$/, /^starting_after$/, /^ending_before$/],
     item: [
       /^customer$/,
       /^amount$/,
@@ -453,6 +608,8 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
       /^description$/,
       /^metadata\[[a-z_]+\]$/,
     ],
+    invoiceUpdate: [/^auto_advance$/],
+    finalize: [/^auto_advance$/],
   };
   /** The metadata a form sets, from its `metadata[...]` fields. */
   const metadataOf = (form, prefix = "metadata") => {
@@ -500,27 +657,115 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
     Object.assign(invoice, { subtotal: total, total, amount_due: total - invoice.amount_paid, amount_remaining: total - invoice.amount_paid });
     return invoice;
   }
-  /** Stripe's automatic collection of `invoice`: finalized, then one attempt on the default card. */
-  async function collect(invoice, fail) {
+  /** A payment method saved to `customer`: a card, or a US bank account. */
+  function makeMethod(type, customer) {
+    const method = {
+      id: id("pm"),
+      object: "payment_method",
+      created: now(),
+      customer,
+      livemode: false,
+      metadata: {},
+      type,
+      ...(type === "card"
+        ? { card: { brand: "visa", exp_month: 12, exp_year: 2030, last4: "4242" } }
+        : { us_bank_account: { account_holder_type: "company", account_type: "checking", bank_name: "STRIPE TEST BANK", last4: "6789", routing_number: "110000000" } }),
+    };
+    paymentMethods.set(method.id, method);
+    return method;
+  }
+  /** A charge as Stripe answers it, without what the stand-in keeps for itself. */
+  const publicCharge = (charge) => Object.fromEntries(Object.entries(charge).filter(([key]) => !key.startsWith("_")));
+  /** Stripe's automatic collection of `invoice`: finalized, then one attempt on the default payment method. */
+  async function collect(invoice, fail, processing = false, finalizedAgo = 0) {
+    invoiceLines(invoice);
     if (invoice.status === "draft") {
       Object.assign(invoice, { status: "open", number: `STANDIN-${(next += 1).toString().padStart(4, "0")}` });
-      invoice.status_transitions.finalized_at = now();
+      invoice.status_transitions.finalized_at = now() - finalizedAgo;
     }
     if (!["open", "uncollectible"].includes(invoice.status)) {
       return invoice;
     }
-    const card = customers.get(invoice.customer)?.invoice_settings.default_payment_method;
+    const methodId = customers.get(invoice.customer)?.invoice_settings.default_payment_method;
+    const method = methodId ? paymentMethods.get(methodId) : undefined;
     invoice.attempted = true;
     invoice.attempt_count += 1;
-    if (fail || !card) {
+    // One payment intent pays the invoice, attempt after attempt (its default
+    // invoice payment); each attempt is a charge.
+    if (!invoice._intent) {
+      invoice._intent = id("pi");
+    }
+    if (!method || method._mandateEnded) {
+      invoice.next_payment_attempt = now() + 3 * DAY;
+      await sendEvent("invoice.payment_failed", invoiceLines(invoice), invoice.customer);
+      return invoiceLines(invoice);
+    }
+    const charge = {
+      id: id("ch"),
+      object: "charge",
+      amount: invoice.total,
+      created: now(),
+      currency: "usd",
+      customer: invoice.customer,
+      disputed: false,
+      livemode: false,
+      paid: false,
+      payment_intent: invoice._intent,
+      payment_method: method.id,
+      payment_method_details: { type: method.type },
+      refunded: false,
+      status: "pending",
+      _invoice: invoice.id,
+    };
+    charges.set(charge.id, charge);
+    if (processing) {
+      return invoiceLines(invoice);
+    }
+    return settle(invoice, charge, fail);
+  }
+  /** A charge settles: the invoice paid, or the attempt failed, with Stripe's webhook. */
+  async function settle(invoice, charge, fail) {
+    if (fail) {
+      Object.assign(charge, { status: "failed", failure_code: charge.payment_method_details.type === "card" ? "card_declined" : "insufficient_funds" });
       invoice.next_payment_attempt = now() + 3 * DAY;
       await sendEvent("invoice.payment_failed", invoiceLines(invoice), invoice.customer);
     } else {
+      Object.assign(charge, { status: "succeeded", paid: true });
       Object.assign(invoice, { status: "paid", amount_paid: invoice.total, next_payment_attempt: null });
       invoice.status_transitions.paid_at = now();
       await sendEvent("invoice.paid", invoiceLines(invoice), invoice.customer);
     }
     return invoiceLines(invoice);
+  }
+  /** An invoice with its payments, as `expand[]=data.payments` gives them. */
+  function withPayments(invoice) {
+    const shown = { ...invoiceLines(invoice) };
+    const intent = invoice._intent;
+    shown.payments = {
+      object: "list",
+      data: intent
+        ? [
+            {
+              id: `inpay_${intent}`,
+              object: "invoice_payment",
+              amount_paid: invoice.status === "paid" ? invoice.total : null,
+              amount_requested: invoice.total,
+              created: invoice.status_transitions.finalized_at ?? invoice.created,
+              currency: "usd",
+              invoice: invoice.id,
+              is_default: true,
+              livemode: false,
+              payment: { type: "payment_intent", payment_intent: intent },
+              status: invoice.status === "paid" ? "paid" : "open",
+              status_transitions: { canceled_at: null, paid_at: invoice.status_transitions.paid_at },
+            },
+          ]
+        : [],
+      has_more: false,
+      total_count: intent ? 1 : 0,
+      url: "/v1/invoice_payments",
+    };
+    return shown;
   }
   const unknownParameter = (res, params, rules) => {
     for (const name of Object.keys(params)) {
@@ -706,6 +951,10 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
           ui_mode: "hosted_page",
           url: `${pages}/c/pay/${sessionId}`,
           _intentMetadata: metadataOf(form, "setup_intent_data[metadata]"),
+          // Whether the page offers a US bank account: Stripe offers one only
+          // to be saved with Financial Connections' payment_method permission.
+          _bankAccounts:
+            form["payment_method_options[us_bank_account][financial_connections][permissions][]"] === "payment_method",
         };
         sessions.set(sessionId, session);
         hooks.set(form.customer, hookFor(form.success_url));
@@ -847,11 +1096,31 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
 
     if (path === "/v1/invoices" && req.method === "GET") {
       if (unknownParameter(res, query, allowed.invoiceList)) return;
+      const expand = query["expand[]"];
+      if (expand !== undefined && expand !== "data.payments") {
+        return error(res, 400, "invalid_request_error", `This property cannot be expanded (${expand}).`, { param: "expand" });
+      }
       const listed = [...invoices.values()]
         .filter((invoice) => query.customer === undefined || invoice.customer === query.customer)
         .filter((invoice) => query.status === undefined || invoice.status === query.status)
-        .map(invoiceLines);
+        .map((invoice) => (expand ? withPayments(invoice) : invoiceLines(invoice)))
+        .map((invoice) => Object.fromEntries(Object.entries(invoice).filter(([key]) => !key.startsWith("_"))));
       return listPage(res, listed, query, "/v1/invoices");
+    }
+    if (path === "/v1/charges" && req.method === "GET") {
+      if (unknownParameter(res, query, allowed.chargeList)) return;
+      if (query.customer !== undefined && !customers.has(query.customer)) {
+        return missing(res, "customer", query.customer);
+      }
+      const listed = [...charges.values()].filter((c) => query.customer === undefined || c.customer === query.customer).map(publicCharge);
+      return listPage(res, listed, query, "/v1/charges");
+    }
+    if (path === "/v1/disputes" && req.method === "GET") {
+      if (unknownParameter(res, query, allowed.disputeList)) return;
+      const listed = [...disputes.values()]
+        .filter((d) => query.charge === undefined || d.charge === query.charge)
+        .filter((d) => query.payment_intent === undefined || d.payment_intent === query.payment_intent);
+      return listPage(res, listed, query, "/v1/disputes");
     }
     if (path === "/v1/invoices" && req.method === "POST") {
       if (unknownParameter(res, form, allowed.invoice)) return;
@@ -897,6 +1166,35 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
       return json(res, 200, invoiceLines(invoice));
     }
 
+    const finalizing = /^\/v1\/invoices\/([A-Za-z0-9_]+)\/finalize$/.exec(path);
+    if (finalizing && req.method === "POST") {
+      if (unknownParameter(res, form, allowed.finalize)) return;
+      const invoice = invoices.get(finalizing[1]);
+      if (!invoice) {
+        return missing(res, "invoice", finalizing[1]);
+      }
+      if (invoice.status !== "draft") {
+        return error(res, 400, "invalid_request_error", "This invoice is already finalized.", { code: "invoice_already_finalized" });
+      }
+      if ("auto_advance" in form) invoice.auto_advance = form.auto_advance === "true";
+      Object.assign(invoice, { status: "open", number: `STANDIN-${(next += 1).toString().padStart(4, "0")}` });
+      invoice.status_transitions.finalized_at = now();
+      return json(res, 200, invoiceLines(invoice));
+    }
+    const updating = /^\/v1\/invoices\/([A-Za-z0-9_]+)$/.exec(path);
+    if (updating && req.method === "POST") {
+      if (unknownParameter(res, form, allowed.invoiceUpdate)) return;
+      const invoice = invoices.get(updating[1]);
+      if (!invoice) {
+        return missing(res, "invoice", updating[1]);
+      }
+      if (!["draft", "open"].includes(invoice.status)) {
+        return error(res, 400, "invalid_request_error", "Only a draft or open invoice's automatic collection can be changed.");
+      }
+      if ("auto_advance" in form) invoice.auto_advance = form.auto_advance === "true";
+      return json(res, 200, invoiceLines(invoice));
+    }
+
     const cancel = /^\/v1\/subscriptions\/([A-Za-z0-9_]+)$/.exec(path);
     if (cancel && req.method === "DELETE") {
       const subscription = subscriptions.get(cancel[1]);
@@ -937,18 +1235,12 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
       if (session.mode === "setup") {
         if (checkout[2] && req.method === "POST") {
           if (session.status === "open") {
-            // A card saved to the customer, as Checkout's setup mode does.
-            const card = {
-              id: id("pm"),
-              object: "payment_method",
-              card: { brand: "visa", exp_month: 12, exp_year: 2030, last4: "4242" },
-              created: now(),
-              customer: session.customer,
-              livemode: false,
-              metadata: {},
-              type: "card",
-            };
-            paymentMethods.set(card.id, card);
+            // A card or a bank account saved to the customer, as Checkout's
+            // setup mode does (`?with=` says which: card, bank linked at once,
+            // or bank typed in, waiting for its small deposits).
+            const chosen = url.searchParams.get("with") ?? "card";
+            const typed = chosen === "bank-typed";
+            const method = makeMethod(chosen === "card" ? "card" : "us_bank_account", typed ? null : session.customer);
             const intent = {
               id: id("seti"),
               object: "setup_intent",
@@ -956,8 +1248,18 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
               customer: session.customer,
               livemode: false,
               metadata: session._intentMetadata,
-              payment_method: card.id,
-              status: "succeeded",
+              payment_method: method.id,
+              status: typed ? "requires_action" : "succeeded",
+              next_action: typed
+                ? {
+                    type: "verify_with_microdeposits",
+                    verify_with_microdeposits: {
+                      arrival_date: now() + 2 * DAY,
+                      hosted_verification_url: `${pages}/v/${method.id}`,
+                      microdeposit_type: "descriptor_code",
+                    },
+                  }
+                : null,
               usage: "off_session",
             };
             setupIntents.set(intent.id, intent);
@@ -966,10 +1268,11 @@ export async function startStripeStandin({ port, pagesPort, apiKey, webhookSecre
           }
           return back(res, session.success_url);
         }
+        const bank = session._bankAccounts ? "a bank account or " : "";
         return page(
           res,
           "Stand-in Stripe Checkout",
-          `<p>Save a card for ${escape(session.client_reference_id)}. Nothing is charged now.</p><form method="post" action="/c/pay/${escape(session.id)}/pay"><button type="submit">Save card</button></form>${session.cancel_url ? `<p><a href="${escape(session.cancel_url)}">Back</a></p>` : ""}`,
+          `<p>Save ${bank}a card for ${escape(session.client_reference_id)}. Nothing is charged now.</p><form method="post" action="/c/pay/${escape(session.id)}/pay"><button type="submit">Save card</button></form>${session.cancel_url ? `<p><a href="${escape(session.cancel_url)}">Back</a></p>` : ""}`,
         );
       }
       if (checkout[2] && req.method === "POST") {
